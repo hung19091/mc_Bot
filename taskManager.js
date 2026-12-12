@@ -69,6 +69,7 @@ let currentState = STATES.IDLE;
 let isTaskLoopRunning = false;
 let checkInterval = null;
 let lastSkipTime = 0;
+let lastUnknownTarget = ''; // 已提示過的未知任務目標，避免每 5 秒重複洗版
 let lastTargetString = ''; // 紀錄上一次的目標字串，用來比對任務是否真的「換了」
 
 /**
@@ -257,9 +258,15 @@ function startTaskLoop(bot, miningModule) {
             }
 
             if (!allowedAction) {
-                console.log(`⚠️ [任務決策] 未包含在黑名單/白名單，請手動新增任務清單`);
+                // 不能直接 return：那樣不會排下一次檢查，任務循環會悄悄停掉
+                if (lastUnknownTarget !== taskInfo.target) {
+                    console.log(`⚠️ [任務決策] 【${taskInfo.target}】未包含在黑名單/白名單，請手動新增任務清單（持續等待任務變更）`);
+                    lastUnknownTarget = taskInfo.target;
+                }
+                checkInterval = setTimeout(runCheck, 5000);
                 return;
             }
+            lastUnknownTarget = '';
 
             // 3. 狀況 3：有目標且需要傳送
             if (allowedAction.actionType === 'warp') {
@@ -378,6 +385,7 @@ function stopTaskLoop() {
     isTaskLoopRunning = false;
     currentState = STATES.IDLE;
     lastTargetString = '';
+    lastUnknownTarget = '';
     console.log('🛑 [任務] 任務自動管理系統已停止。');
 }
 
