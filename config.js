@@ -20,7 +20,7 @@ module.exports = {
     RECONNECT_MAX_DELAY_MS: 300000,
 
     BOT_OPTIONS: {
-        host: 'mcfallout.net', // 台灣主站；日本節點為 jp.mcfallout.net
+        host: 'jp.mcfallout.net', // 台灣主站：mcfallout.net
         port: 25565,
         username: 'HIRO_NAGA',
         auth: 'microsoft',
