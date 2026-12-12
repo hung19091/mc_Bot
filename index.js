@@ -6,6 +6,7 @@ const fsm = require('./fsm');
 const taskManager = require('./taskManager');
 const { tossAllItems } = require('./items');
 const { parseMasterMessage, isMasterTeleportRequest } = require('./chatCommands');
+const { readSidebar } = require('./scoreboard');
 
 let reconnectAttempts = 0;
 // 斷線時若主循環正在跑，重連後自動恢復
@@ -95,8 +96,34 @@ function logChatMessage(msg, position) {
 }
 
 const MASTER_REPLIES = {
-  help: '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物）、throw（停止並丟出身上所有物品）'
+  help: '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）'
 };
+
+/**
+ * 把側邊欄每一行原文照畫面順序印到小黑窗，用來收集任務格式。
+ * @param {import('mineflayer').Bot} bot
+ */
+function dumpSidebar(bot) {
+  const sidebar = readSidebar(bot);
+  if (!sidebar) {
+    console.log('📋 [側邊欄] 目前沒有側邊欄。');
+    replyMaster(bot, '目前讀不到側邊欄。');
+    return;
+  }
+
+  console.log(`📋 [側邊欄] ===== ${sidebar.title} =====`);
+  for (const { score, text } of sidebar.lines) {
+    console.log(`  ${String(score).padStart(2)} | ${text}`);
+  }
+  console.log('📋 [側邊欄] ===== 結束 =====');
+
+  const taskLines = sidebar.lines
+    .map(line => line.text)
+    .filter(text => /^(任務|目標)/.test(text.replace(/^[^一-龥]+/, '')));
+  replyMaster(bot, taskLines.length > 0
+    ? `側邊欄已印在小黑窗。${taskLines.join(' ｜ ')}`
+    : `側邊欄已印在小黑窗（共 ${sidebar.lines.length} 行）。`);
+}
 
 function replyMaster(bot, text) {
   bot.chat(`/m ${config.MY_MASTER_ID} ${text}`);
@@ -161,6 +188,10 @@ function handleChatMessage(bot, msg, position) {
 
     case 'throw':
       throwAllItems(bot);
+      return;
+
+    case 'board':
+      dumpSidebar(bot);
       return;
 
     default:

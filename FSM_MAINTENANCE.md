@@ -88,6 +88,7 @@ flowchart TD
 - storage：要求 FSM 進入手動存倉流程
 - stop：停止主循環
 - throw：停止循環並丟出身上所有物品（含工具、牛排、盔甲、副手），沒丟乾淨會再丟一輪
+- board：把右側側邊欄每一行原文依畫面順序印在小黑窗（scoreboard.js 的 readSidebar），並私訊回報任務／目標行；用來收集任務格式
 - 其他文字：回覆可用指令清單
 - 傳送請求：系統訊息「[系統] HIRO_QQX 想要...傳送...」時自動 /tpaccept（tpa 與 tpahere 都適用）
 
