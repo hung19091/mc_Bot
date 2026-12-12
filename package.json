@@ -1,7 +1,10 @@
 {
   "dependencies": {
     "mineflayer": "^4.37.1",
-    "mineflayer-collectblock": "^1.6.0",
     "mineflayer-pathfinder": "^2.4.5"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test --test-isolation=none"
   }
 }

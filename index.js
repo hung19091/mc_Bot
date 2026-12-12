@@ -1,82 +1,171 @@
 const mineflayer = require('mineflayer');
 const { pathfinder, Movements } = require('mineflayer-pathfinder');
-const collectBlock = require('mineflayer-collectblock').plugin;
 
 const config = require('./config');
-const mining = require('./mining');
-const storage = require('./storage');
+const fsm = require('./fsm');
 const taskManager = require('./taskManager');
+const { tossAllItems } = require('./items');
+const { parseMasterMessage, isMasterTeleportRequest } = require('./chatCommands');
 
-// 創建 BOT 實例
-const bot = mineflayer.createBot(config.BOT_OPTIONS);
+let reconnectAttempts = 0;
+// 斷線時若主循環正在跑，重連後自動恢復
+let resumeLoopAfterReconnect = false;
 
-// 載入套件
-bot.loadPlugin(pathfinder);
-bot.loadPlugin(collectBlock);
+/**
+ * 建立 bot 實例並安裝插件與事件；斷線重連時會再呼叫一次。
+ * @returns {import('mineflayer').Bot}
+ */
+function createBotInstance() {
+  const bot = mineflayer.createBot(config.BOT_OPTIONS);
+  bot.loadPlugin(pathfinder);
+  installBotEventHandlers(bot);
+  return bot;
+}
 
-bot.once('spawn', () => {
-  console.log('🤖 [系統] BOT 已經成功進入廢土伺服器！');
+/**
+ * 安裝 bot 事件監聽，包含 spawn、私訊指令、錯誤與斷線處理。
+ * @param {import('mineflayer').Bot} bot
+ */
+function installBotEventHandlers(bot) {
+  bot.once('spawn', () => {
+    console.log('🤖 [系統] BOT 已經成功進入廢土伺服器！');
+    reconnectAttempts = 0;
+    bot.pathfinder.setMovements(new Movements(bot));
 
-  const mcData = require('minecraft-data')(bot.version);
-  const defaultMove = new Movements(bot, mcData);
+    // BOT 登入後自動開啟任務循環；任務需要挖土時透過 fsm 啟動主循環
+    taskManager.startTaskLoop(bot, fsm);
 
-  bot.pathfinder.setMovements(defaultMove);
+    if (resumeLoopAfterReconnect) {
+      resumeLoopAfterReconnect = false;
+      console.log('🔁 [系統] 重連成功，恢復主循環。');
+      fsm.startLoop(bot);
+      return;
+    }
+    console.log(`📡 [系統] 正在等待主人 ${config.MY_MASTER_ID} 的私訊指令...`);
+  });
 
-  console.log(`📡 [系統] 正在等待主人 ${config.MY_MASTER_ID} 的私訊指令...`);
+  bot.on('messagestr', (message, position) => {
+    const msg = message.trim();
+    logChatMessage(msg, position);
+    handleChatMessage(bot, msg, position);
+  });
 
-  taskManager.startTaskLoop(bot, mining); // 💡 BOT 登入後，自動開啟任務循環監聽
-});
+  bot.on('error', (err) => {
+    if (err.message && err.message.includes('Read error')) return;
+    console.log('❌ [BOT錯誤]：', err);
+  });
 
-// ==================== 功能：監聽來自你的私訊 ====================
-bot.on('messagestr', (message, position) => {
-  const msg = message.trim();
+  bot.on('kicked', (reason) => console.log('🚪 [斷線] 被伺服器踢出：', reason));
 
-  // 如果是 BOT 自己的名字出現在發言者位置，直接忽略
-  if (msg.startsWith(config.BOT_OPTIONS.username)) return;
+  bot.on('end', (reason) => {
+    console.log('🔌 [斷線] 連線結束：', reason);
+    // 任務循環綁著舊的 bot，重連後會在新 bot 的 spawn 重新啟動
+    taskManager.stopTaskLoop();
+    if (fsm.state.isLoopRunning) {
+      resumeLoopAfterReconnect = true;
+      fsm.stopLoop();
+    }
+    scheduleReconnect();
+  });
+}
 
-  const isFromMaster = msg.includes(config.MY_MASTER_ID);
-  const isPrivateMessage = msg.includes('說') || msg.includes('私訊') || msg.includes('->') || msg.includes('密語') || msg.includes('w');
+function scheduleReconnect() {
+  const delay = Math.min(
+    config.RECONNECT_BASE_DELAY_MS * 2 ** reconnectAttempts,
+    config.RECONNECT_MAX_DELAY_MS
+  );
+  reconnectAttempts += 1;
+  console.log(`⏳ [系統] ${delay / 1000} 秒後嘗試重連（第 ${reconnectAttempts} 次）...`);
+  setTimeout(createBotInstance, delay);
+}
 
-  if (isFromMaster && isPrivateMessage) {
-    const lowerMsg = msg.toLowerCase();
+/**
+ * 依 config.CHAT_LOG 把收到的聊天訊息印到小黑窗。
+ * @param {string} msg
+ * @param {string} position chat / system / game_info
+ */
+function logChatMessage(msg, position) {
+  if (!msg || position === 'game_info') return; // game_info 是快捷欄上方的動作列文字，會洗版
 
-    // 1. 執行 go（挖土）
-    if (lowerMsg.includes('go')) {
-      if (mining.state.isLoopRunning) {
-        bot.chat(`/m ${config.MY_MASTER_ID} 我已經在挖土了，不要催我！`);
+  const mode = config.CHAT_LOG;
+  if (mode === 'off') return;
+  if (mode === 'related' && !msg.includes(config.MY_MASTER_ID) && !msg.includes(config.BOT_OPTIONS.username)) return;
+
+  console.log(`💬 [聊天:${position}] ${msg}`);
+}
+
+const MASTER_REPLIES = {
+  help: '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物）、throw（停止並丟出身上所有物品）'
+};
+
+function replyMaster(bot, text) {
+  bot.chat(`/m ${config.MY_MASTER_ID} ${text}`);
+}
+
+/**
+ * 停止工作並丟出身上所有物品。必須先停止循環，否則 BOT 會立刻因為缺工具跑去補給。
+ * @param {import('mineflayer').Bot} bot
+ */
+async function throwAllItems(bot) {
+  if (fsm.state.isLoopRunning) {
+    fsm.stopLoop();
+  }
+  replyMaster(bot, '收到，停止工作並丟出身上所有物品。');
+
+  try {
+    const { tossed, remaining } = await tossAllItems(bot);
+    replyMaster(bot, remaining === 0
+      ? `🗑️ 已丟出 ${tossed} 疊物品，身上清空了。`
+      : `⚠️ 丟出 ${tossed} 疊，還有 ${remaining} 疊丟不掉。`);
+  } catch (err) {
+    console.error('❌ [丟棄錯誤]', err);
+    replyMaster(bot, '❌ 丟棄物品時發生錯誤。');
+  }
+}
+
+function handleChatMessage(bot, msg, position) {
+  // 主人送 /tpa 或 /tpahere 時自動同意
+  if (isMasterTeleportRequest(msg, position, config.MY_MASTER_ID)) {
+    console.log('🌀 [指令] 主人傳送請求，自動同意。');
+    bot.chat('/tpaccept');
+    return;
+  }
+
+  const parsed = parseMasterMessage(msg, position, config.MY_MASTER_ID);
+  if (!parsed) return;
+
+  console.log(`📨 [指令] 主人私訊：${parsed.text}`);
+
+  switch (parsed.command) {
+    case 'go':
+      if (fsm.state.isLoopRunning) {
+        replyMaster(bot, '我已經在執行中了。');
         return;
       }
+      replyMaster(bot, '收到，準備開始挖土。');
+      fsm.startLoop(bot);
+      return;
 
-      bot.chat(`/m ${config.MY_MASTER_ID} 收到指令！立即開始隨機傳送並挖泥土。`);
-      console.log(`🚀 [指令] 偵測到主人私訊關鍵字，啟動主循環！`);
+    case 'storage':
+      if (!fsm.state.isLoopRunning) {
+        fsm.startLoop(bot);
+      }
+      fsm.requestStorage();
+      replyMaster(bot, '收到，準備儲存物品。');
+      return;
 
-      mining.state.isLoopRunning = true;
-      mining.state.hasNotifiedNoShovel = false;
-      mining.startLoop(bot);
-    }
+    case 'stop':
+      fsm.stopLoop();
+      replyMaster(bot, '收到，已停止工作。');
+      return;
 
-    // 2. 執行 storage（清空背包到告示牌箱子）
-    else if (lowerMsg.includes('storage')) {
-      bot.chat(`/m ${config.MY_MASTER_ID} 收到儲存指令，正在尋找 ${config.BOT_OPTIONS.username} 的告示牌箱子...`);
-      storage.storeAllItemsToSignChest(bot);
-    }
+    case 'throw':
+      throwAllItems(bot);
+      return;
+
+    default:
+      replyMaster(bot, MASTER_REPLIES.help);
   }
-});
+}
 
-// ==================== 功能：自動同意 TPA ====================
-bot.on('messagestr', (message, position) => {
-  if (message.includes(config.MY_MASTER_ID) && (message.includes('請求') || message.includes('傳送'))) {
-    bot.chat('/tpaccept');
-  }
-
-  console.log(message);
-});
-
-// ==================== 基礎錯誤與斷線處理 ====================
-bot.on('error', (err) => {
-  if (err.message && err.message.includes('Read error')) return;
-  console.log('❌ [BOT錯誤]：', err);
-});
-
-
-bot.on('kicked', (reason) => console.log('🚪 [斷線] 被伺服器踢出：', reason));
+createBotInstance();

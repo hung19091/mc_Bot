@@ -357,8 +357,8 @@ function startTaskLoop(bot, miningModule) {
             else if (allowedAction.actionType === 'execute' && allowedAction.target === 'go') {
                 lastTargetString = cleanTargetText;
                 currentState = STATES.MINING;
+                // fsm.startLoop 會自己設定 isLoopRunning，先設成 true 會讓它以為已在運行而略過
                 if (!miningModule.state.isLoopRunning) {
-                    miningModule.state.isLoopRunning = true;
                     miningModule.startLoop(bot);
                 }
             }

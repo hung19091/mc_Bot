@@ -1,171 +1,129 @@
-const { goals } = require('mineflayer-pathfinder');
-const { MY_MASTER_ID } = require('./config');
+// 補給模組：缺少三件套時從「裝備區」告示牌旁的箱子拿取。
+const { WARP_BASE_COMMAND, TELEPORT_WAIT_MS, SUPPLY_SIGN_KEYWORD } = require('./config');
+const { findSignChest, runChestTransaction } = require('./signChest');
+const { SUPPLY_REQUIREMENTS, getItemCount, hasItem, hasRequiredSupplies, describeMissingSupplies } = require('./items');
+const { sleep, notifyMaster } = require('./utils');
 
-const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+const SUPPLY_CONFIG = {
+    actionPauseMs: 300
+};
 
 /**
- * 檢查身上是否有特定物品
- * @param {Object} bot Mineflayer 實例
- * @param {string} keyword 物品名稱關鍵字
- * @param {number} minCount 最少需要多少個
+ * 從箱子拿取指定物品；箱子內同類物品分多疊時會合併計算。
+ * @returns {Promise<number>} 實際要求拿取的數量
  */
-function hasItem(bot, keyword, minCount = 1) {
-    const items = bot.inventory.items().filter(item => item.name.includes(keyword));
-    const totalCount = items.reduce((sum, item) => sum + item.count, 0);
-    return totalCount >= minCount;
+async function withdrawFromChest(chest, matcher, wantedCount, label) {
+    const stacks = chest.containerItems().filter((item) => matcher(item.name));
+    if (stacks.length === 0) {
+        console.log(`⚠️ [補給警告] 箱子裡沒有${label}了！`);
+        return 0;
+    }
+
+    // 同一種物品（同 type）才能一次 withdraw，取數量最多的那種
+    const totals = new Map();
+    for (const item of stacks) {
+        totals.set(item.type, (totals.get(item.type) || 0) + item.count);
+    }
+    const [type, available] = [...totals.entries()].sort((a, b) => b[1] - a[1])[0];
+    const amount = Math.min(wantedCount, available);
+
+    console.log(`📥 [補給] 從箱子拿取${label} x${amount}`);
+    await chest.withdraw(type, null, amount);
+    await sleep(SUPPLY_CONFIG.actionPauseMs);
+    return amount;
+}
+
+function summarizeChest(chest) {
+    const count = (matcher) => chest.containerItems()
+        .filter((item) => matcher(item.name))
+        .reduce((sum, item) => sum + item.count, 0);
+    return `鏟子 ${count((n) => n.includes('shovel'))}、十字鎬 ${count((n) => n.includes('pickaxe'))}、牛排 ${count((n) => n === 'cooked_beef')}`;
 }
 
 /**
- * 取得身上特定物品的總數量
+ * 依缺少的項目從箱子拿取。箱子沒貨時回傳原因字串，讓重試流程直接停止。
+ * @returns {Promise<string|undefined>}
  */
-function getItemCount(bot, keyword) {
-    const items = bot.inventory.items().filter(item => item.name.includes(keyword));
-    return items.reduce((sum, item) => sum + item.count, 0);
+async function withdrawMissingSupplies(bot, chest, isCancelled) {
+    console.log(`📦 [補給] 箱子內容：${summarizeChest(chest)}；背包空格 ${bot.inventory.emptySlotCount()}`);
+    const outOfStock = [];
+
+    if (!hasItem(bot, 'shovel')) {
+        const taken = await withdrawFromChest(chest, (name) => name.includes('shovel'), 1, '鏟子');
+        if (taken === 0) outOfStock.push('鏟子');
+    }
+    if (!isCancelled() && !hasItem(bot, 'pickaxe')) {
+        const taken = await withdrawFromChest(chest, (name) => name.includes('pickaxe'), 1, '十字鎬');
+        if (taken === 0) outOfStock.push('十字鎬');
+    }
+    const steakCount = getItemCount(bot, 'cooked_beef');
+    const neededSteak = SUPPLY_REQUIREMENTS.steakTargetCount - steakCount;
+    if (!isCancelled() && neededSteak > 0) {
+        const taken = await withdrawFromChest(chest, (name) => name === 'cooked_beef', neededSteak, '牛排');
+        if (taken === 0 && steakCount < SUPPLY_REQUIREMENTS.steakMinToStart) outOfStock.push('牛排');
+    }
+
+    if (outOfStock.length > 0) {
+        return `裝備箱沒有${outOfStock.join('、')}了，請主人幫忙補貨`;
+    }
+    return undefined;
 }
 
 /**
- * 核心功能：檢查三件套，並在有缺時自動前往補給
- * @returns {Promise<boolean>} 是否成功備齊物資
+ * 檢查三件套，有缺時前往裝備區補給。
+ * @param {import('mineflayer').Bot} bot
+ * @param {{isCancelled?: () => boolean, skipWarp?: boolean}} [options]
+ *   skipWarp：已在基地時（例如剛存完倉）不必再傳送一次
+ * @returns {Promise<boolean>} 是否已備齊物資
  */
-async function checkAndSupply(bot) {
+async function checkAndSupply(bot, options = {}) {
+    const isCancelled = options.isCancelled || (() => false);
+
     try {
-        // 1. 檢查自己身上是否有三件套
-        const hasShovel = hasItem(bot, 'shovel', 1);
-        const hasPickaxe = hasItem(bot, 'pickaxe', 1);
-        const hasSteak = hasItem(bot, 'cooked_beef', 20);
-
-        if (hasShovel && hasPickaxe && hasSteak) {
+        if (hasRequiredSupplies(bot)) {
             console.log('✅ [補給檢查] 物品齊全，準備出發！');
             return true;
         }
 
-        console.log('⚠️ [補給檢查] 物資有缺少，準備前往裝備區補給...');
-
-        // 2. 執行傳送到裝備區
-        bot.chat('/warp HIRO_QQX_2');
-        await sleep(7000); // 等待傳送與地圖載入
-
-        // 3. 尋找告示牌
-        const mcData = require('minecraft-data')(bot.version);
-        const signBlockIds = mcData.blocksArray
-            .filter(b => b.name.includes('sign'))
-            .map(b => b.id);
-
-        const signBlocks = bot.findBlocks({
-            matching: signBlockIds,
-            maxDistance: 16,
-            count: 20
-        });
-
-        let targetChestBlock = null;
-
-        for (const pos of signBlocks) {
-            const block = bot.blockAt(pos);
-            let signText = '';
-            if (block.signText) {
-                signText = block.signText;
-            } else if (block.blockEntity && block.blockEntity.frontText) {
-                signText = block.blockEntity.frontText.messages.join(' ');
-            }
-
-            // 🔍 檢查告示牌是否包含指定文字
-            if (signText.includes('HIRO_NAGA') && signText.includes('裝備區')) {
-                console.log(`🎯 [補給] 找到「HIRO_NAGA 裝備區」告示牌，座標: ${pos}`);
-
-                // 尋找鄰近 1 格內的箱子
-                const directions = [
-                    pos.offset(1, 0, 0), pos.offset(-1, 0, 0),
-                    pos.offset(0, 1, 0), pos.offset(0, -1, 0),
-                    pos.offset(0, 0, 1), pos.offset(0, 0, -1)
-                ];
-
-                for (const adjPos of directions) {
-                    const adjBlock = bot.blockAt(adjPos);
-                    if (adjBlock && (adjBlock.name === 'chest' || adjBlock.name === 'trapped_chest')) {
-                        targetChestBlock = adjBlock;
-                        break;
-                    }
-                }
-                if (targetChestBlock) break;
-            }
+        console.log(`⚠️ [補給檢查] 缺少：${describeMissingSupplies(bot).join('、')}，準備前往裝備區補給...`);
+        if (!options.skipWarp) {
+            bot.chat(WARP_BASE_COMMAND);
+            await sleep(TELEPORT_WAIT_MS);
         }
-
-        if (!targetChestBlock) {
-            console.log('❌ [補給錯誤] 找不到對應的補給箱子！');
-            bot.chat(`/m ${MY_MASTER_ID} ❌ 找不到「HIRO_NAGA 裝備區」的箱子！`);
+        if (isCancelled()) {
             return false;
         }
 
-        // 4. 走向箱子並打開
+        const { chest: chestBlock, reason } = findSignChest(bot, SUPPLY_SIGN_KEYWORD);
+        if (!chestBlock) {
+            console.log(`❌ [補給錯誤] ${reason}`);
+            notifyMaster(bot, `❌ ${reason}！`);
+            return false;
+        }
+
         console.log('🚶 [補給] 正在走向補給箱子...');
-        await bot.pathfinder.goto(new goals.GoalGetToBlock(targetChestBlock.position.x, targetChestBlock.position.y, targetChestBlock.position.z));
+        const result = await runChestTransaction(bot, chestBlock, {
+            label: '補給',
+            isCancelled,
+            isDone: () => hasRequiredSupplies(bot),
+            work: (chest) => withdrawMissingSupplies(bot, chest, isCancelled)
+        });
 
-        const chest = await bot.openChest(targetChestBlock);
-        await sleep(500);
-
-        // 5. 根據缺少的東西，精準拿取
-        // 檢查箱子裡的物品清單
-        const chestItems = chest.containerItems();
-
-        // 🔨 補鏟子
-        if (!hasItem(bot, 'shovel', 1)) {
-            const chestShovel = chestItems.find(item => item.name.includes('shovel'));
-            if (chestShovel) {
-                console.log(`📥 [補給] 從箱子拿取鏟子: ${chestShovel.name}`);
-                await chest.withdraw(chestShovel.type, null, 1);
-                await sleep(300);
-            } else {
-                console.log('⚠️ [補給警告] 箱子裡沒有鏟子了！');
-            }
-        }
-
-        // ⛏️ 補十字鎬
-        if (!hasItem(bot, 'pickaxe', 1)) {
-            const chestPickaxe = chestItems.find(item => item.name.includes('pickaxe'));
-            if (chestPickaxe) {
-                console.log(`📥 [補給] 從箱子拿取十字鎬: ${chestPickaxe.name}`);
-                await chest.withdraw(chestPickaxe.type, null, 1);
-                await sleep(300);
-            } else {
-                console.log('⚠️ [補給警告] 箱子裡沒有十字鎬了！');
-            }
-        }
-
-        // 🍖 補牛排至 64 個
-        const currentSteakCount = getItemCount(bot, 'cooked_beef');
-        if (currentSteakCount < 64) {
-            const neededSteak = 64 - currentSteakCount;
-            const chestSteak = chestItems.find(item => item.name === 'cooked_beef');
-
-            if (chestSteak) {
-                // 如果箱子裡的牛排不夠我要的量，有多少拿多少
-                const amountToTake = Math.min(neededSteak, chestSteak.count);
-                console.log(`📥 [補給] 從箱子拿取牛排 x${amountToTake}`);
-                await chest.withdraw(chestSteak.type, null, amountToTake);
-                await sleep(300);
-            } else {
-                console.log('⚠️ [補給警告] 箱子裡沒有牛排了！');
-            }
-        }
-
-        // 關閉箱子
-        chest.close();
-        await sleep(500);
-
-        // 6. 最終驗證：拿完之後再次檢查，避免箱子沒資源導致死循環
-        const finalShovel = hasItem(bot, 'shovel', 1);
-        const finalPickaxe = hasItem(bot, 'pickaxe', 1);
-        const finalSteak = hasItem(bot, 'cooked_beef', 20); // 拿完後至少要有20個才給出發
-
-        if (finalShovel && finalPickaxe && finalSteak) {
+        if (result.ok) {
             console.log('✅ [補給檢查] 補給完畢，準備出發！');
             return true;
-        } else {
-            console.log('❌ [補給失敗] 箱子物資不足，無法補齊三件套！安全停工。');
-            bot.chat(`/m ${MY_MASTER_ID} ❌ 裝備箱物資不夠我補給，請主人幫忙手動補貨！`);
-            return false; // 物資有缺，回傳 false 防止無限循環
+        }
+        if (result.reason === 'cancelled') {
+            return false;
         }
 
+        const message = {
+            open_failed: '無法靠近或開啟補給箱',
+            unverified: `重試後仍缺少：${describeMissingSupplies(bot).join('、')}，請檢查我的背包是否已滿`
+        }[result.reason] || result.reason;
+        console.log(`❌ [補給失敗] ${message}。安全停工。`);
+        notifyMaster(bot, `❌ ${message}。`);
+        return false;
     } catch (err) {
         console.error('❌ [補給模組異常]', err);
         return false;
