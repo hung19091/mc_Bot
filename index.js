@@ -3,6 +3,7 @@ const { pathfinder, Movements } = require('mineflayer-pathfinder');
 
 const config = require('./config');
 const fsm = require('./fsm');
+const { tossAllItems } = require('./items');
 const { parseMasterMessage, isMasterTeleportRequest } = require('./chatCommands');
 
 let reconnectAttempts = 0;
@@ -88,11 +89,32 @@ function logChatMessage(msg, position) {
 }
 
 const MASTER_REPLIES = {
-  help: '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物）'
+  help: '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物）、throw（停止並丟出身上所有物品）'
 };
 
 function replyMaster(bot, text) {
   bot.chat(`/m ${config.MY_MASTER_ID} ${text}`);
+}
+
+/**
+ * 停止工作並丟出身上所有物品。必須先停止循環，否則 BOT 會立刻因為缺工具跑去補給。
+ * @param {import('mineflayer').Bot} bot
+ */
+async function throwAllItems(bot) {
+  if (fsm.state.isLoopRunning) {
+    fsm.stopLoop();
+  }
+  replyMaster(bot, '收到，停止工作並丟出身上所有物品。');
+
+  try {
+    const { tossed, remaining } = await tossAllItems(bot);
+    replyMaster(bot, remaining === 0
+      ? `🗑️ 已丟出 ${tossed} 疊物品，身上清空了。`
+      : `⚠️ 丟出 ${tossed} 疊，還有 ${remaining} 疊丟不掉。`);
+  } catch (err) {
+    console.error('❌ [丟棄錯誤]', err);
+    replyMaster(bot, '❌ 丟棄物品時發生錯誤。');
+  }
 }
 
 function handleChatMessage(bot, msg, position) {
@@ -129,6 +151,10 @@ function handleChatMessage(bot, msg, position) {
     case 'stop':
       fsm.stopLoop();
       replyMaster(bot, '收到，已停止工作。');
+      return;
+
+    case 'throw':
+      throwAllItems(bot);
       return;
 
     default:

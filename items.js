@@ -1,4 +1,5 @@
-// 背包相關的判斷：物品數量、三件套是否齊全、背包是否已滿。
+// 背包相關的判斷與操作：物品數量、三件套是否齊全、背包是否已滿、丟出所有物品。
+const { sleep, errorMessage } = require('./utils');
 const SUPPLY_REQUIREMENTS = {
     steakMinToStart: 20, // 少於此數就回去補給
     steakTargetCount: 64 // 補給時補到此數
@@ -67,7 +68,59 @@ function isInventoryFull(bot) {
     return bot.inventory.emptySlotCount() <= INVENTORY_FULL_EMPTY_SLOTS;
 }
 
+const TOSS_CONFIG = {
+    pauseMs: 150,   // 每丟一疊的間隔，太快可能被伺服器忽略
+    settleMs: 300,  // 一輪丟完後等伺服器同步
+    maxRounds: 3    // 沒丟乾淨時最多再丟幾輪
+};
+
+/**
+ * 身上所有物品：合成格、盔甲、背包、快捷欄與副手（slot 0 是合成結果預覽，不算）。
+ * @param {import('mineflayer').Bot} bot
+ * @returns {Array<any>}
+ */
+function getCarriedItems(bot) {
+    return bot.inventory.slots.filter((item, slot) => item && slot !== 0);
+}
+
+/**
+ * 丟出身上所有物品（包含工具、牛排與盔甲）；丟完會確認，沒丟乾淨就再丟一輪。
+ * @param {import('mineflayer').Bot} bot
+ * @returns {Promise<{tossed: number, remaining: number}>}
+ */
+async function tossAllItems(bot) {
+    if (bot.currentWindow) {
+        bot.closeWindow(bot.currentWindow);
+    }
+
+    const initialCount = getCarriedItems(bot).length;
+    for (let round = 1; round <= TOSS_CONFIG.maxRounds; round++) {
+        const items = getCarriedItems(bot);
+        if (items.length === 0) {
+            break;
+        }
+
+        for (const item of items) {
+            try {
+                await bot.tossStack(item);
+                await sleep(TOSS_CONFIG.pauseMs);
+            } catch (err) {
+                console.log(`⚠️ [丟棄] 無法丟出 ${item.name}：${errorMessage(err)}`);
+            }
+        }
+        await sleep(TOSS_CONFIG.settleMs);
+    }
+
+    const remaining = getCarriedItems(bot).length;
+    const tossed = initialCount - remaining;
+    console.log(`🗑️ [丟棄] 丟出 ${tossed} 疊，剩 ${remaining} 疊`);
+    return { tossed, remaining };
+}
+
 module.exports = {
+    TOSS_CONFIG,
+    getCarriedItems,
+    tossAllItems,
     SUPPLY_REQUIREMENTS,
     getItemCount,
     hasItem,

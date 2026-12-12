@@ -6,6 +6,7 @@ const mining = require('./mining');
 const storage = require('./storage');
 const supplies = require('./supplies');
 const signChest = require('./signChest');
+const items = require('./items');
 
 // 測試不需要真的等傳送
 fsm.LOOP_CONFIG.teleportWaitMs = 0;
@@ -292,4 +293,28 @@ test('storeAllItemsToSignChest stops immediately when the chest is full', async 
 
     assert.equal(await storage.storeAllItemsToSignChest(bot), false);
     assert.equal(log.opens, 1);
+});
+
+test('tossAllItems drops every slot including armor and retries ignored tosses', async () => {
+    Object.assign(items.TOSS_CONFIG, { pauseMs: 0, settleMs: 0 });
+    const slots = new Array(46).fill(null);
+    slots[0] = { name: 'crafting_preview', slot: 0 };
+    slots[6] = { name: 'iron_chestplate', slot: 6 };
+    slots[9] = { name: 'dirt', slot: 9 };
+    slots[36] = { name: 'iron_shovel', slot: 36 };
+    slots[45] = { name: 'cooked_beef', slot: 45 };
+    let ignoreNext = true; // 第一次丟棄被伺服器忽略
+    const bot = {
+        currentWindow: null,
+        inventory: { slots },
+        async tossStack(item) {
+            if (ignoreNext) { ignoreNext = false; return; }
+            slots[item.slot] = null;
+        }
+    };
+
+    const result = await items.tossAllItems(bot);
+
+    assert.deepEqual(result, { tossed: 4, remaining: 0 });
+    assert.equal(slots[0].name, 'crafting_preview');
 });

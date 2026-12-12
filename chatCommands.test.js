@@ -8,6 +8,7 @@ test('accepts commands from the master private message format', () => {
     assert.deepEqual(parseMasterMessage('[HIRO_QQX -> 你] go', 'system', MASTER), { command: 'go', text: 'go' });
     assert.deepEqual(parseMasterMessage('[HIRO_QQX -> 你] STOP', 'system', MASTER), { command: 'stop', text: 'STOP' });
     assert.deepEqual(parseMasterMessage('[HIRO_QQX -> 您] storage', 'system', MASTER), { command: 'storage', text: 'storage' });
+    assert.equal(parseMasterMessage('[HIRO_QQX -> 你] throw', 'system', MASTER).command, 'throw');
 });
 
 test('marks unknown master text as a non-command', () => {

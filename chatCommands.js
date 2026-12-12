@@ -8,7 +8,7 @@ const OWN_MESSAGE_PATTERN = /^\[(?:你|您) -> /;
 // tpa 預期為同樣開頭（[系統] 玩家 想要...傳送...），公頻訊息無法以「[系統]」開頭偽造。
 const TELEPORT_REQUEST_PATTERN = /^\[系統\] ([A-Za-z0-9_]{1,16}) 想要.*傳送/;
 
-const COMMANDS = new Set(['go', 'stop', 'storage']);
+const COMMANDS = new Set(['go', 'stop', 'storage', 'throw']);
 
 /**
  * 解析私訊；不是主人送的、或不是已知指令時回傳 null。
