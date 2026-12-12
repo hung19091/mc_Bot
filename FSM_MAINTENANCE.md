@@ -319,6 +319,11 @@ FSM 傳入的 runtime.state callback 目前包含：
    - 用 GoalLookAtBlock 走到可互動距離
    - 走路期間暫時關閉挖掘與搭方塊（canDig / allow1by1towers / scafoldingBlocks），結束後還原，避免破壞基地
    - 尋路失敗仍直接嘗試開箱一次
+   - 開箱後等 afterOpenWaitMs（0.5 秒）再點擊，太快點擊可能被伺服器忽略
+3. runChestTransaction(bot, chestBlock, { work, isDone })：開箱 → work → 關箱 → 驗證 isDone，
+   不通過就重新開箱再做，最多 CHEST_RETRY_CONFIG.maxAttempts 次
+   - 原因：mineflayer 點擊不等伺服器確認，被忽略時不會報錯，只能看背包結果判斷
+   - work 回傳字串代表重試也無法解決（箱子沒貨、箱子已滿），會立即停止並用該字串當失敗原因
 
 storage.storeAllItemsToSignChest() 回傳 boolean：存完後背包不再是滿的才算成功，
 否則 FSM 會停止循環並私訊主人，避免「背包滿 → 回倉 → 存不進去」無限循環。

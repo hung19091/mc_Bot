@@ -1,12 +1,11 @@
 // 補給模組：缺少三件套時從「裝備區」告示牌旁的箱子拿取。
 const { WARP_BASE_COMMAND, TELEPORT_WAIT_MS, SUPPLY_SIGN_KEYWORD } = require('./config');
-const { findSignChest, openChestNearby } = require('./signChest');
-const { SUPPLY_REQUIREMENTS, getItemCount, hasItem, hasRequiredSupplies } = require('./items');
+const { findSignChest, runChestTransaction } = require('./signChest');
+const { SUPPLY_REQUIREMENTS, getItemCount, hasItem, hasRequiredSupplies, describeMissingSupplies } = require('./items');
 const { sleep, notifyMaster } = require('./utils');
 
 const SUPPLY_CONFIG = {
-    actionPauseMs: 300,
-    afterCloseChestWaitMs: 500
+    actionPauseMs: 300
 };
 
 /**
@@ -34,6 +33,42 @@ async function withdrawFromChest(chest, matcher, wantedCount, label) {
     return amount;
 }
 
+function summarizeChest(chest) {
+    const count = (matcher) => chest.containerItems()
+        .filter((item) => matcher(item.name))
+        .reduce((sum, item) => sum + item.count, 0);
+    return `鏟子 ${count((n) => n.includes('shovel'))}、十字鎬 ${count((n) => n.includes('pickaxe'))}、牛排 ${count((n) => n === 'cooked_beef')}`;
+}
+
+/**
+ * 依缺少的項目從箱子拿取。箱子沒貨時回傳原因字串，讓重試流程直接停止。
+ * @returns {Promise<string|undefined>}
+ */
+async function withdrawMissingSupplies(bot, chest, isCancelled) {
+    console.log(`📦 [補給] 箱子內容：${summarizeChest(chest)}；背包空格 ${bot.inventory.emptySlotCount()}`);
+    const outOfStock = [];
+
+    if (!hasItem(bot, 'shovel')) {
+        const taken = await withdrawFromChest(chest, (name) => name.includes('shovel'), 1, '鏟子');
+        if (taken === 0) outOfStock.push('鏟子');
+    }
+    if (!isCancelled() && !hasItem(bot, 'pickaxe')) {
+        const taken = await withdrawFromChest(chest, (name) => name.includes('pickaxe'), 1, '十字鎬');
+        if (taken === 0) outOfStock.push('十字鎬');
+    }
+    const steakCount = getItemCount(bot, 'cooked_beef');
+    const neededSteak = SUPPLY_REQUIREMENTS.steakTargetCount - steakCount;
+    if (!isCancelled() && neededSteak > 0) {
+        const taken = await withdrawFromChest(chest, (name) => name === 'cooked_beef', neededSteak, '牛排');
+        if (taken === 0 && steakCount < SUPPLY_REQUIREMENTS.steakMinToStart) outOfStock.push('牛排');
+    }
+
+    if (outOfStock.length > 0) {
+        return `裝備箱沒有${outOfStock.join('、')}了，請主人幫忙補貨`;
+    }
+    return undefined;
+}
+
 /**
  * 檢查三件套，有缺時前往裝備區補給。
  * @param {import('mineflayer').Bot} bot
@@ -50,7 +85,7 @@ async function checkAndSupply(bot, options = {}) {
             return true;
         }
 
-        console.log('⚠️ [補給檢查] 物資有缺少，準備前往裝備區補給...');
+        console.log(`⚠️ [補給檢查] 缺少：${describeMissingSupplies(bot).join('、')}，準備前往裝備區補給...`);
         if (!options.skipWarp) {
             bot.chat(WARP_BASE_COMMAND);
             await sleep(TELEPORT_WAIT_MS);
@@ -67,42 +102,27 @@ async function checkAndSupply(bot, options = {}) {
         }
 
         console.log('🚶 [補給] 正在走向補給箱子...');
-        const chest = await openChestNearby(bot, chestBlock, isCancelled);
-        if (!chest) {
-            if (!isCancelled()) {
-                notifyMaster(bot, '❌ 無法靠近或開啟補給箱。');
-            }
-            return false;
-        }
+        const result = await runChestTransaction(bot, chestBlock, {
+            label: '補給',
+            isCancelled,
+            isDone: () => hasRequiredSupplies(bot),
+            work: (chest) => withdrawMissingSupplies(bot, chest, isCancelled)
+        });
 
-        try {
-            if (!hasItem(bot, 'shovel')) {
-                await withdrawFromChest(chest, (name) => name.includes('shovel'), 1, '鏟子');
-            }
-            if (!isCancelled() && !hasItem(bot, 'pickaxe')) {
-                await withdrawFromChest(chest, (name) => name.includes('pickaxe'), 1, '十字鎬');
-            }
-            const neededSteak = SUPPLY_REQUIREMENTS.steakTargetCount - getItemCount(bot, 'cooked_beef');
-            if (!isCancelled() && neededSteak > 0) {
-                await withdrawFromChest(chest, (name) => name === 'cooked_beef', neededSteak, '牛排');
-            }
-        } finally {
-            chest.close();
-        }
-        await sleep(SUPPLY_CONFIG.afterCloseChestWaitMs);
-
-        if (isCancelled()) {
-            return false;
-        }
-
-        // 拿完再驗證一次，箱子物資不足時回傳 false，避免無限循環
-        if (hasRequiredSupplies(bot)) {
+        if (result.ok) {
             console.log('✅ [補給檢查] 補給完畢，準備出發！');
             return true;
         }
+        if (result.reason === 'cancelled') {
+            return false;
+        }
 
-        console.log('❌ [補給失敗] 箱子物資不足，無法補齊三件套！安全停工。');
-        notifyMaster(bot, '❌ 裝備箱物資不夠我補給，請主人幫忙手動補貨！');
+        const message = {
+            open_failed: '無法靠近或開啟補給箱',
+            unverified: `重試後仍缺少：${describeMissingSupplies(bot).join('、')}，請檢查我的背包是否已滿`
+        }[result.reason] || result.reason;
+        console.log(`❌ [補給失敗] ${message}。安全停工。`);
+        notifyMaster(bot, `❌ ${message}。`);
         return false;
     } catch (err) {
         console.error('❌ [補給模組異常]', err);

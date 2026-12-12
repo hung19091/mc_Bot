@@ -38,6 +38,28 @@ function haltBot(bot) {
     try { typeof bot.clearControlStates === 'function' && bot.clearControlStates(); } catch (e) { }
 }
 
+/**
+ * 反覆檢查條件，直到成立、逾時或被取消。
+ * @param {() => boolean} check
+ * @param {number} timeoutMs
+ * @param {() => boolean} [isCancelled]
+ * @param {number} [intervalMs=100]
+ * @returns {Promise<boolean>} 條件是否在時限內成立
+ */
+async function waitForCondition(check, timeoutMs, isCancelled = () => false, intervalMs = 100) {
+    const deadline = Date.now() + timeoutMs;
+    while (!isCancelled()) {
+        if (check()) {
+            return true;
+        }
+        if (Date.now() >= deadline) {
+            return false;
+        }
+        await sleep(intervalMs);
+    }
+    return false;
+}
+
 function errorMessage(err) {
     return err && err.message ? err.message : String(err);
 }
@@ -48,4 +70,4 @@ function notifyMaster(bot, text) {
     } catch (e) { }
 }
 
-module.exports = { sleep, withTimeout, haltBot, errorMessage, notifyMaster };
+module.exports = { sleep, withTimeout, waitForCondition, haltBot, errorMessage, notifyMaster };

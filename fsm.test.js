@@ -5,6 +5,7 @@ const fsm = require('./fsm');
 const mining = require('./mining');
 const storage = require('./storage');
 const supplies = require('./supplies');
+const signChest = require('./signChest');
 
 // 測試不需要真的等傳送
 fsm.LOOP_CONFIG.teleportWaitMs = 0;
@@ -171,15 +172,17 @@ test('runMineStep filters out-of-range heights and mines the nearest dirt', asyn
     assert.equal(calls.progress, 1);
 });
 
-function createBaseBot({ inventory, signText, chestItems = [] }) {
+function createBaseBot({ inventory, signText, chestItems = [], emptySlots = 30 }) {
     const signPos = new Vec3(10, 64, 10);
     const chestPos = signPos.offset(1, 0, 0);
-    const withdrawals = [];
+    const log = { opens: 0, withdrawals: [], deposits: [] };
     const movements = { canDig: true, allow1by1towers: true, scafoldingBlocks: [1] };
+    // 每次開箱時的行為：'ok' 正常、'ignore' 伺服器忽略點擊（不報錯也不移動物品）、'full' 箱子已滿
+    const behaviours = [];
     const bot = {
         registry: { blocksArray: [{ name: 'oak_sign', id: 5 }] },
         entity: { position: new Vec3(0, 64, 0) },
-        inventory: { items: () => inventory, emptySlotCount: () => 30 },
+        inventory: { items: () => inventory, emptySlotCount: () => emptySlots },
         pathfinder: { movements, setGoal() { }, goto: () => Promise.resolve() },
         findBlocks: () => [signPos],
         blockAt(pos) {
@@ -191,51 +194,102 @@ function createBaseBot({ inventory, signText, chestItems = [] }) {
         stopDigging() { },
         clearControlStates() { },
         async openChest() {
+            log.opens += 1;
+            const behaviour = behaviours.shift() || 'ok';
             return {
                 containerItems: () => chestItems,
                 async withdraw(type, metadata, count) {
-                    withdrawals.push({ type, count });
-                    inventory.push({ name: 'cooked_beef', type, count });
+                    log.withdrawals.push({ type, count });
+                    if (behaviour !== 'ok') return;
+                    const item = chestItems.find((i) => i.type === type);
+                    inventory.push({ name: item.name, type, count });
                 },
-                async deposit() { },
+                async deposit(type) {
+                    if (behaviour === 'full') throw new Error('destination full');
+                    log.deposits.push(type);
+                    if (behaviour !== 'ok') return;
+                    const index = inventory.findIndex((i) => i.type === type);
+                    inventory.splice(index, 1);
+                },
                 close() { }
             };
         }
     };
-    return { bot, withdrawals, movements };
+    return { bot, log, movements, behaviours };
 }
 
+// 驗證重試的等待在測試中縮短
+Object.assign(signChest.CHEST_RETRY_CONFIG, { settleMs: 0, verifyTimeoutMs: 50 });
+
+const TOOLS = () => [{ name: 'iron_shovel', type: 2, count: 1 }, { name: 'iron_pickaxe', type: 3, count: 1 }];
+const STEAK_STACKS = () => [
+    { name: 'cooked_beef', type: 9, count: 15 },
+    { name: 'cooked_beef', type: 9, count: 15 }
+];
+
 test('checkAndSupply combines steak from several chest stacks', async () => {
-    const { bot, withdrawals, movements } = createBaseBot({
-        inventory: [{ name: 'iron_shovel', count: 1 }, { name: 'iron_pickaxe', count: 1 }],
-        signText: 'HIRO_NAGA 裝備區',
-        chestItems: [
-            { name: 'cooked_beef', type: 9, count: 15 },
-            { name: 'cooked_beef', type: 9, count: 15 }
-        ]
+    const { bot, log, movements } = createBaseBot({
+        inventory: TOOLS(), signText: 'HIRO_NAGA 裝備區', chestItems: STEAK_STACKS()
     });
 
-    const ok = await supplies.checkAndSupply(bot, { skipWarp: true });
-
-    assert.equal(ok, true);
-    assert.deepEqual(withdrawals, [{ type: 9, count: 30 }]);
+    assert.equal(await supplies.checkAndSupply(bot, { skipWarp: true }), true);
+    assert.deepEqual(log.withdrawals, [{ type: 9, count: 30 }]);
     // 走向箱子時暫時禁止挖掘，結束後要還原
     assert.equal(movements.canDig, true);
     assert.deepEqual(movements.scafoldingBlocks, [1]);
 });
 
+test('checkAndSupply retries when the server ignores the first withdraw', async () => {
+    const { bot, log, behaviours } = createBaseBot({
+        inventory: TOOLS(), signText: 'HIRO_NAGA 裝備區', chestItems: STEAK_STACKS()
+    });
+    behaviours.push('ignore');
+
+    assert.equal(await supplies.checkAndSupply(bot, { skipWarp: true }), true);
+    assert.equal(log.opens, 2);
+});
+
+test('checkAndSupply gives up after max attempts when nothing arrives', async () => {
+    const { bot, log, behaviours } = createBaseBot({
+        inventory: TOOLS(), signText: 'HIRO_NAGA 裝備區', chestItems: STEAK_STACKS()
+    });
+    behaviours.push('ignore', 'ignore', 'ignore');
+
+    assert.equal(await supplies.checkAndSupply(bot, { skipWarp: true }), false);
+    assert.equal(log.opens, signChest.CHEST_RETRY_CONFIG.maxAttempts);
+});
+
+test('checkAndSupply does not retry when the chest is out of stock', async () => {
+    const { bot, log } = createBaseBot({
+        inventory: TOOLS(), signText: 'HIRO_NAGA 裝備區', chestItems: []
+    });
+
+    assert.equal(await supplies.checkAndSupply(bot, { skipWarp: true }), false);
+    assert.equal(log.opens, 1);
+});
+
 test('storeAllItemsToSignChest reports failure when no matching sign exists', async () => {
-    const { bot } = createBaseBot({ inventory: [], signText: '別人的告示牌' });
+    const { bot } = createBaseBot({ inventory: [{ name: 'dirt', type: 1, count: 64 }], signText: '別人的告示牌' });
 
     assert.equal(await storage.storeAllItemsToSignChest(bot), false);
 });
 
-test('storeAllItemsToSignChest reports failure when inventory is still full', async () => {
-    const { bot } = createBaseBot({
-        inventory: [{ name: 'dirt', type: 1, count: 64 }],
-        signText: 'HIRO_NAGA 倉儲區'
+test('storeAllItemsToSignChest keeps tools and retries ignored deposits', async () => {
+    const inventory = [...TOOLS(), { name: 'dirt', type: 1, count: 64 }];
+    const { bot, log, behaviours } = createBaseBot({ inventory, signText: 'HIRO_NAGA 倉儲區' });
+    behaviours.push('ignore');
+
+    assert.equal(await storage.storeAllItemsToSignChest(bot), true);
+    assert.equal(log.opens, 2);
+    assert.deepEqual(inventory.map((i) => i.name), ['iron_shovel', 'iron_pickaxe']);
+});
+
+test('storeAllItemsToSignChest stops immediately when the chest is full', async () => {
+    const { bot, log, behaviours } = createBaseBot({
+        inventory: [{ name: 'dirt', type: 1, count: 64 }], signText: 'HIRO_NAGA 倉儲區', emptySlots: 0
     });
-    bot.inventory.emptySlotCount = () => 0;
+    behaviours.push('full');
 
     assert.equal(await storage.storeAllItemsToSignChest(bot), false);
+    assert.equal(log.opens, 1);
 });

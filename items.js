@@ -41,6 +41,20 @@ function hasRequiredSupplies(bot) {
 }
 
 /**
+ * 列出缺少的三件套，供失敗訊息使用。
+ * @param {import('mineflayer').Bot} bot
+ * @returns {string[]} 例如 ['鏟子', '牛排 12/20']，齊全時為空陣列
+ */
+function describeMissingSupplies(bot) {
+    const missing = [];
+    if (!hasItem(bot, 'shovel')) missing.push('鏟子');
+    if (!hasItem(bot, 'pickaxe')) missing.push('十字鎬');
+    const steak = getItemCount(bot, 'cooked_beef');
+    if (steak < SUPPLY_REQUIREMENTS.steakMinToStart) missing.push(`牛排 ${steak}/${SUPPLY_REQUIREMENTS.steakMinToStart}`);
+    return missing;
+}
+
+/**
  * 存倉時要保留在身上的核心物資。
  * @param {string} name
  * @returns {boolean}
@@ -58,6 +72,7 @@ module.exports = {
     getItemCount,
     hasItem,
     hasRequiredSupplies,
+    describeMissingSupplies,
     isProtectedItem,
     isInventoryFull
 };

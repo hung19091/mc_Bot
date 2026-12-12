@@ -1,12 +1,21 @@
 // 告示牌箱子：依告示牌文字找到相鄰箱子，安全地走過去並打開。storage 與 supplies 共用。
 const { goals } = require('mineflayer-pathfinder');
 const { SIGN_OWNER } = require('./config');
-const { withTimeout, haltBot, errorMessage } = require('./utils');
+const { sleep, withTimeout, waitForCondition, haltBot, errorMessage } = require('./utils');
 
 const SIGN_CHEST_CONFIG = {
     signSearchDistance: 16,
     signSearchCount: 20,
-    navigationTimeoutMs: 15000
+    navigationTimeoutMs: 15000,
+    // 開箱後先等一下再點擊；太快點擊可能被伺服器忽略，物品不會真的移動
+    afterOpenWaitMs: 500
+};
+
+// 箱子操作的驗證重試：伺服器可能忽略點擊而不回報錯誤，所以操作後要確認背包真的變了
+const CHEST_RETRY_CONFIG = {
+    maxAttempts: 3,
+    settleMs: 300,         // 關箱後先等伺服器送來修正，避免讀到本地的樂觀狀態
+    verifyTimeoutMs: 2000  // 等背包符合預期的最長時間
 };
 
 const CHEST_BLOCK_NAMES = new Set(['chest', 'trapped_chest']);
@@ -124,11 +133,72 @@ async function openChestNearby(bot, chestBlock, isCancelled = () => false) {
     }
 
     try {
-        return await bot.openChest(chestBlock);
+        const chest = await bot.openChest(chestBlock);
+        await sleep(SIGN_CHEST_CONFIG.afterOpenWaitMs);
+        return chest;
     } catch (err) {
         console.log(`❌ [告示牌] 無法開啟箱子：${errorMessage(err)}`);
         return null;
     }
 }
 
-module.exports = { getSignText, findSignChest, openChestNearby };
+/**
+ * 開箱 → 執行操作 → 關箱 → 驗證背包，驗證不過就重新開箱再做一次。
+ * @param {import('mineflayer').Bot} bot
+ * @param {any} chestBlock
+ * @param {{
+ *   label: string,
+ *   isCancelled?: () => boolean,
+ *   work: (chest: any, attempt: number) => Promise<string|void>,
+ *   isDone: () => boolean
+ * }} options
+ *   work 回傳字串代表無法靠重試解決（例如箱子沒貨），會立即停止並以該字串作為原因
+ * @returns {Promise<{ok: boolean, reason?: 'cancelled'|'open_failed'|'unverified'|string}>}
+ */
+async function runChestTransaction(bot, chestBlock, options) {
+    const { label, work, isDone } = options;
+    const isCancelled = options.isCancelled || (() => false);
+    let reason = 'unverified';
+
+    for (let attempt = 1; attempt <= CHEST_RETRY_CONFIG.maxAttempts; attempt++) {
+        if (isCancelled()) {
+            return { ok: false, reason: 'cancelled' };
+        }
+
+        const chest = await openChestNearby(bot, chestBlock, isCancelled);
+        if (!chest) {
+            reason = isCancelled() ? 'cancelled' : 'open_failed';
+            continue;
+        }
+
+        let abortReason;
+        try {
+            abortReason = await work(chest, attempt);
+        } catch (err) {
+            console.log(`⚠️ [${label}] 第 ${attempt} 次操作發生錯誤：${errorMessage(err)}`);
+        } finally {
+            chest.close();
+        }
+
+        if (abortReason) {
+            return { ok: false, reason: abortReason };
+        }
+
+        await sleep(CHEST_RETRY_CONFIG.settleMs);
+        if (await waitForCondition(isDone, CHEST_RETRY_CONFIG.verifyTimeoutMs, isCancelled)) {
+            return { ok: true };
+        }
+        if (isCancelled()) {
+            return { ok: false, reason: 'cancelled' };
+        }
+
+        reason = 'unverified';
+        if (attempt < CHEST_RETRY_CONFIG.maxAttempts) {
+            console.log(`🔁 [${label}] 第 ${attempt} 次驗證未通過，伺服器可能忽略了點擊，重新開箱再試...`);
+        }
+    }
+
+    return { ok: false, reason };
+}
+
+module.exports = { CHEST_RETRY_CONFIG, getSignText, findSignChest, openChestNearby, runChestTransaction };
