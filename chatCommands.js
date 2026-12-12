@@ -1,0 +1,51 @@
+// 解析主人私訊指令。只接受伺服器私訊格式「[寄件者 -> 你] 內容」，且寄件者必須完全等於主人 ID。
+// 公頻訊息前面會有玩家名稱或頭銜，無法偽造成以「[」開頭的系統訊息。
+const PRIVATE_MESSAGE_PATTERN = /^\[([A-Za-z0-9_]{1,16}) -> (?:你|您)\]\s*(.*)$/;
+// BOT 自己送出私訊的回顯：「[你 -> 對方] 內容」
+const OWN_MESSAGE_PATTERN = /^\[(?:你|您) -> /;
+
+// 伺服器傳送請求通知，例如 tpahere：「[系統] HIRO_QQX 想要你傳送到 該玩家 的位置」
+// tpa 預期為同樣開頭（[系統] 玩家 想要...傳送...），公頻訊息無法以「[系統]」開頭偽造。
+const TELEPORT_REQUEST_PATTERN = /^\[系統\] ([A-Za-z0-9_]{1,16}) 想要.*傳送/;
+
+const COMMANDS = new Set(['go', 'stop', 'storage']);
+
+/**
+ * 解析私訊；不是主人送的、或不是已知指令時回傳 null。
+ * @param {string} msg 已 trim 的訊息
+ * @param {string} position messagestr 的位置（chat / system / game_info）
+ * @param {string} masterId
+ * @returns {{command: string|null, text: string}|null}
+ *   command 為 null 代表是主人私訊但不是已知指令
+ */
+function parseMasterMessage(msg, position, masterId) {
+    if (position !== 'system' || OWN_MESSAGE_PATTERN.test(msg)) {
+        return null;
+    }
+
+    const match = PRIVATE_MESSAGE_PATTERN.exec(msg);
+    if (!match || match[1] !== masterId) {
+        return null;
+    }
+
+    const text = match[2].trim();
+    const command = text.toLowerCase();
+    return { command: COMMANDS.has(command) ? command : null, text };
+}
+
+/**
+ * 是否為主人送來的 tpa / tpahere 請求通知。
+ * @param {string} msg 已 trim 的訊息
+ * @param {string} position messagestr 的位置
+ * @param {string} masterId
+ * @returns {boolean}
+ */
+function isMasterTeleportRequest(msg, position, masterId) {
+    if (position !== 'system') {
+        return false;
+    }
+    const match = TELEPORT_REQUEST_PATTERN.exec(msg);
+    return Boolean(match) && match[1] === masterId;
+}
+
+module.exports = { parseMasterMessage, isMasterTeleportRequest, COMMANDS };

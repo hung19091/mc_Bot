@@ -24,7 +24,11 @@
 - mining.js：採礦行為實作，屬於 Mine 狀態的底層工作模組
 - storage.js：依告示牌找到倉儲箱並存物
 - supplies.js：依告示牌找到補給箱並補齊裝備與食物
-- config.js：帳號、主人的 ID、伺服器與固定指令配置
+- chatCommands.js：解析主人私訊指令（只認「[HIRO_QQX -> 你] 指令」格式的系統訊息）
+- signChest.js：storage 與 supplies 共用的「找告示牌 → 找箱子 → 走過去開箱」
+- items.js：背包判斷（物品數量、三件套是否齊全、背包是否已滿）
+- utils.js：sleep、withTimeout、haltBot（停止尋路/挖掘）、notifyMaster
+- config.js：帳號、主人的 ID、伺服器、傳送指令、告示牌關鍵字、重連設定
 - fsm.test.js：FSM 與 mining 關鍵行為的單元測試
 - FSM_MAINTENANCE.md：本文件
 
@@ -35,7 +39,7 @@
 整體執行順序如下：
 
 1. index.js 建立 Mineflayer bot
-2. index.js 載入 pathfinder 與 collectBlock 插件
+2. index.js 載入 pathfinder 插件
 3. bot spawn 後設定 pathfinder movements
 4. index.js 監聽 messagestr
 5. 主人私訊 go / storage / stop
@@ -69,7 +73,8 @@ flowchart TD
 責任：
 - 建立 bot
 - 安裝插件
-- 監聽 spawn、messagestr、error、kicked
+- 監聽 spawn、messagestr、error、kicked、end
+- 斷線（end）後以指數退避自動重連；斷線前主循環在跑的話，重連後自動恢復
 - 解析主人私訊
 - 呼叫 FSM API
 
@@ -82,6 +87,10 @@ flowchart TD
 - go：啟動主循環
 - storage：要求 FSM 進入手動存倉流程
 - stop：停止主循環
+- 其他文字：回覆可用指令清單
+- 傳送請求：系統訊息「[系統] HIRO_QQX 想要...傳送...」時自動 /tpaccept（tpa 與 tpahere 都適用）
+
+指令必須完全相符（不分大小寫）。新增指令時，先在 chatCommands.js 的 COMMANDS 加入，再到 index.js 的 switch 處理。
 
 ### 3.2 協調層：fsm.js
 
@@ -177,13 +186,12 @@ fsm.js 的 state 是整個專案的共享控制面。
 - isLoopRunning：主循環是否運行
 - tickTimer：setInterval timer
 - isTicking：避免同時重入 tick
-- mcData：Minecraft 版本資料
+- bot：目前的 bot 實例（stopLoop 用來中斷動作）
+- actionGeneration：取消編號，見 5.1
 - pendingStorage：是否有手動存倉請求
 - isInWild：是否位於野外工作區
 - collectErrorCount：連續採礦異常次數
 - damageDetected：是否偵測受傷
-- enemyDetected：保留中的敵人旗標
-- healthListenerInstalled：血量監聽是否已安裝
 - lastHealth：血量基準值
 - currentState：目前狀態
 - miningLastPosition：採礦卡點的基準位置
@@ -195,6 +203,20 @@ fsm.js 的 state 是整個專案的共享控制面。
 - state 只放跨 tick、跨模組仍有意義的資訊
 - 單次函式內部的暫存變數不要塞進 state
 - FSM 自己擁有 state，其他模組盡量透過 callback 操作，不要直接碰 global state
+
+### 5.1 動作取消機制
+
+每個 tick 開始時建立 ctx（createActionContext），action 簽名為 `runXxx(bot, ctx)`。
+以下情況會呼叫 cancelCurrentAction()，讓 actionGeneration +1 並立即停止尋路與挖掘：
+- stopLoop()（主人下 stop、補給或存倉失敗）
+- BOT 死亡
+- 採礦中受傷（讓 Escape 立刻接手，不用等挖完）
+
+寫新的 action 時，每個 await 之後都要檢查 `ctx.isCancelled()`，成立就直接 return，
+不要再改 state 或發出指令。storage/supplies 也接受 isCancelled 參數。
+
+注意：stopLoop 不會重設 isTicking。被取消的動作收尾前，新的 tick 會被擋住，
+因此 stop 後馬上 go 也不會有兩個流程同時操作 bot。
 
 ---
 
@@ -279,6 +301,10 @@ FSM 傳入的 runtime.state callback 目前包含：
 - resetCollectErrorCount
 - incrementCollectErrorCount
 - setTargetCount
+- shouldInterrupt：被取消或受傷時為 true，mining 會在嘗試下一個方塊前結束
+
+每個 tick 最多嘗試 maxTargetsPerStep 個方塊，尋路與挖掘各有逾時；
+逾時後一律在 finally 用 haltBot() 停掉，避免背景還在跑。
 
 這代表 mining.js 與 fsm.js 之間的介面已經比以前清楚：
 - mining.js 負責回報「發生了什麼」
@@ -286,22 +312,23 @@ FSM 傳入的 runtime.state callback 目前包含：
 
 ---
 
-## 8. storage.js 與 supplies.js 的共通模式
+## 8. signChest.js：storage 與 supplies 的共用流程
 
-這兩個模組雖然做的事不同，但都遵守相同模式：
+1. findSignChest(bot, keyword)：找同時含 SIGN_OWNER 與關鍵字的告示牌，回傳相鄰箱子
+2. openChestNearby(bot, chestBlock, isCancelled)：
+   - 用 GoalLookAtBlock 走到可互動距離
+   - 走路期間暫時關閉挖掘與搭方塊（canDig / allow1by1towers / scafoldingBlocks），結束後還原，避免破壞基地
+   - 尋路失敗仍直接嘗試開箱一次
 
-1. 先找告示牌
-2. 根據告示牌文字篩選出正確目標
-3. 從告示牌六個相鄰方塊尋找箱子
-4. 用多個候選站位嘗試靠近箱子
-5. 導航失敗時，退化成直接嘗試開箱
+storage.storeAllItemsToSignChest() 回傳 boolean：存完後背包不再是滿的才算成功，
+否則 FSM 會停止循環並私訊主人，避免「背包滿 → 回倉 → 存不進去」無限循環。
 
-這個模式的原因：
-- 單點 pathfinder 對箱子常有不穩定情況
-- 多站位重試比直接貼箱子更穩
-- 開箱 fallback 可以降低 pathfinder 偶發中斷造成的整體失敗率
+如果之後有新模組也要依告示牌找箱子，直接用 signChest.js。
 
-如果之後有新模組也要依告示牌找箱子，優先沿用這個模式，不要另寫一套不同導航策略。
+### pathfinder 注意事項
+
+不要呼叫 `bot.pathfinder.stop()` 來「重置」：它只設一個旗標，
+會讓下一次 goto() 立刻以 PathStopped 失敗。要停止一律用 utils.haltBot()（內部是 setGoal(null)）。
 
 ---
 
@@ -387,7 +414,7 @@ function requireWoodcuttingRuntimeState(runtime) {
 
 async function runWoodcuttingStep(bot, runtime) {
 	const runtimeState = requireWoodcuttingRuntimeState(runtime);
-	const cfg = runtime.loopConfig || WOODCUTTING_CONFIG;
+	const cfg = runtime.config || WOODCUTTING_CONFIG;
 
 	// 搜尋目標
 	// 執行工作
@@ -404,10 +431,10 @@ module.exports = {
 FSM 端接法：
 
 ```js
-async function runWoodcutting(bot) {
+async function runWoodcutting(bot, ctx) {
 	await woodcutting.runWoodcuttingStep(bot, {
-		loopConfig: woodcutting.WOODCUTTING_CONFIG,
 		state: {
+			shouldInterrupt: () => ctx.isCancelled() || state.damageDetected,
 			markWoodcuttingProgress: () => {
 				// 更新 FSM state
 			},
@@ -454,7 +481,7 @@ async function runWoodcutting(bot) {
 ### 情境 B：調整補給邏輯
 
 應該先看：
-- fsm.js 的 needSupplies()
+- items.js 的 hasRequiredSupplies()（fsm.js 的 Supply 規則也用它）
 - supplies.js 的 checkAndSupply()
 
 前者決定何時補給，後者決定怎麼補給。
@@ -473,12 +500,7 @@ async function runWoodcutting(bot) {
 
 每次修改後至少做：
 
-1. 語法檢查
-- node -c index.js
-- node -c fsm.js
-- node -c mining.js
-- node -c storage.js
-- node -c supplies.js
+1. 跑測試：npm test
 
 2. 問題面板確認無新增錯誤
 
@@ -490,7 +512,9 @@ async function runWoodcutting(bot) {
 - 背包滿時存倉
 - 區塊無泥土時是否正確 RTP
 
-4. 若環境已安裝依賴，再跑 fsm.test.js
+- 採礦中被攻擊時是否立刻 RTP
+- 死亡後是否重新補給
+- 斷線後是否自動重連並恢復
 
 ---
 
@@ -507,7 +531,6 @@ async function runWoodcutting(bot) {
 - 拆出 fsm/decision.js：純規則與判斷
 - 拆出 fsm/actions.js：runEscape、runMine、runSupply 等行為入口
 - 拆出 fsm/runtimeBuilders.js：各任務模組的 callback 契約組裝
-- 把告示牌找箱子邏輯抽成 shared chest navigation util
 
 ---
 
