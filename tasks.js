@@ -27,6 +27,13 @@ module.exports = [
         ]
     },
     {
+        match: '收集掉落物 凋零骷髏',
+        steps: [
+            { cmd: '/where meind12123', wait: 5 },
+            { goto: [5314, -53, -2135] }
+        ]
+    },
+    {
         match: '成熟收穫 馬鈴薯',
         steps: [
             { cmd: '/warp MikeDaGiGi_4', wait: 5 },
