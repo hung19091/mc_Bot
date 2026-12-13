@@ -10,6 +10,16 @@ const { reloadTaskRules, watchTaskRules } = require('./src/task/taskRules');
 const { installSidebarTracker } = require('./src/core/scoreboard');
 const { chatToText } = require('./src/core/windowText');
 
+// 1.20.4 的「震動」粒子（幽匿感測器）封包格式和 minecraft-protocol 對不上，每個都會印一行
+// 「Chunk size is … partial packet … world_particles」。粒子只是視覺效果，對 BOT 沒影響，只擋這一種；
+// 其他封包讀錯仍照常印出，方便除錯。
+const printLog = console.log;
+console.log = (...args) => {
+  const first = args[0];
+  if (typeof first === 'string' && first.startsWith('Chunk size is') && first.includes('"name":"world_particles"')) return;
+  printLog(...args);
+};
+
 // 目前連線中的 bot；tasks.js 自動更新時用它私訊主人（斷線重連會換成新的實例）
 let currentBot = null;
 let reconnectAttempts = 0;
