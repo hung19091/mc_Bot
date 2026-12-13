@@ -31,7 +31,7 @@ module.exports = [
     {
         match: '收集掉落物 凋零骷髏',
         steps: [
-            { cmd: '/where meind12123', wait: 5 },
+            { cmd: '/warp meind12123', wait: 5 },
             { goto: [5314, -53, -2135] }
         ]
     },
