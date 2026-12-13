@@ -4,7 +4,7 @@
 //
 // 分工：accept.js 接任務、steps.js 執行步驟（走位在 movement.js）、payout.js 等獎金與回報。
 const config = require('../../config');
-const { haltBot, errorMessage } = require('../core/utils');
+const { haltBot, errorMessage, notifyMaster, sleep } = require('../core/utils');
 const { describeTask, findTaskRule } = require('./taskInfo');
 const { getTaskRules } = require('./taskRules');
 const { TASK_CONFIG, pause, readTask, createNotices } = require('./shared');
@@ -18,7 +18,16 @@ const state = {
     bot: null,
     generation: 0,
     lastSkipAt: 0,
-    notices: null
+    notices: null,
+    removeDeathRecovery: null
+};
+
+// 任務中死亡：重生後 /back 回到死亡地點，繼續原本的工作（例如骨粉定點會自己踏回去）。
+// 短時間內一直死代表那裡有危險（火、岩漿、怪），停下來讓主人處理，不要一直送死。
+const DEATH_RECOVERY = {
+    backDelayMs: 2000,         // 重生後等一下再 /back，太快伺服器可能還沒準備好
+    maxDeaths: 3,
+    windowMs: 10 * 60 * 1000   // maxDeaths 次死亡發生在這段時間內就停止任務模式
 };
 
 function isTaskLoopRunning() {
@@ -38,6 +47,7 @@ function startTaskLoop(bot) {
 
     console.log('🔄 [任務] 任務模式啟動。');
     state.notices = createNotices(bot);
+    state.removeDeathRecovery = installDeathRecovery(bot, isActive);
     runLoop(bot, isActive, state.notices).catch((err) => console.error('❌ [任務] 循環意外結束：', err));
     return true;
 }
@@ -48,9 +58,55 @@ function stopTaskLoop() {
     state.generation += 1;
     stopWorkers();
     haltBot(state.bot);
+    if (state.removeDeathRecovery) state.removeDeathRecovery();
+    state.removeDeathRecovery = null;
     state.bot = null;
     state.notices = null;
     console.log('🛑 [任務] 任務模式已停止。');
+}
+
+/**
+ * 監聽死亡與重生。回傳移除監聽的函式。
+ * @param {import('mineflayer').Bot} bot
+ * @param {() => boolean} isActive
+ */
+function installDeathRecovery(bot, isActive) {
+    const deaths = [];
+    let backPending = false;
+
+    const onDeath = () => {
+        if (!isActive()) return;
+        const now = Date.now();
+        deaths.push(now);
+        while (deaths.length > 0 && now - deaths[0] > DEATH_RECOVERY.windowMs) deaths.shift();
+
+        if (deaths.length >= DEATH_RECOVERY.maxDeaths) {
+            const text = `💀 任務中 ${DEATH_RECOVERY.windowMs / 60000} 分鐘內死了 ${deaths.length} 次，那裡可能有危險，已關閉任務模式，請檢查後再私訊 task。`;
+            console.log(`📨 [任務] ${text}`);
+            notifyMaster(bot, text);
+            stopTaskLoop();
+            return;
+        }
+        backPending = true;
+        console.log(`💀 [任務] BOT 死亡（第 ${deaths.length} 次），重生後 /back 回去`);
+    };
+
+    const onSpawn = async () => {
+        if (!backPending || !isActive()) return;
+        backPending = false;
+        await sleep(DEATH_RECOVERY.backDelayMs);
+        if (!isActive()) return;
+        console.log('🔙 [任務] 已重生，/back 回到死亡地點');
+        notifyMaster(bot, '💀 任務中死亡，已 /back 回去繼續。');
+        bot.chat('/back');
+    };
+
+    bot.on('death', onDeath);
+    bot.on('spawn', onSpawn);
+    return () => {
+        bot.removeListener('death', onDeath);
+        bot.removeListener('spawn', onSpawn);
+    };
 }
 
 /** tasks.js 更新後呼叫：之前提醒過的事（沒設定的任務、步驟失敗）重新允許提醒。 */
@@ -170,4 +226,4 @@ async function storeAtBase(bot, isActive) {
     console.log(stored ? '✅ [任務] 存倉完成，在基地待命' : '⚠️ [任務] 存倉沒有完成，在基地待命');
 }
 
-module.exports = { startTaskLoop, stopTaskLoop, isTaskLoopRunning, resetTaskNotices, TASK_CONFIG };
+module.exports = { startTaskLoop, stopTaskLoop, isTaskLoopRunning, resetTaskNotices, installDeathRecovery, DEATH_RECOVERY, TASK_CONFIG };

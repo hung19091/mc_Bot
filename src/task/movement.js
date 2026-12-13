@@ -84,9 +84,15 @@ async function planAndWalk(bot, goal, isActive) {
     }
 }
 
+/**
+ * 身體還踩在那一格上就算（玩家寬 0.6 格，離中心 0.75 格內身體都還壓在那一格）。
+ * 不能用 Math.floor 判斷：站在 -1984.15 時腳的整數座標是 -1985，但人其實還在 -1984 那格上。
+ */
 function isOnBlock(bot, x, y, z) {
     const position = bot.entity.position;
-    return Math.floor(position.x) === x && Math.floor(position.z) === z && Math.abs(position.y - y) < 1;
+    return Math.abs(position.x - (x + 0.5)) < 0.75
+        && Math.abs(position.z - (z + 0.5)) < 0.75
+        && Math.abs(position.y - y) < 1;
 }
 
 /**

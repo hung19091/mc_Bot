@@ -1,6 +1,6 @@
 // 骨粉催熟：站在定點（裝置會自動把骨粉噴給 BOT），拿骨粉右鍵夠得到的樹苗，直到任務系統叫停。
 // 不會為了找樹苗而離開定點：離開踏板就拿不到骨粉，樹苗在斜對角也直接從定點右鍵。
-// 只要離開定點那一格（被推、被長出來的樹擠開…）就立刻踏回去。
+// 只要離開定點那一格（被推、被長出來的樹擠開…）就立刻踏回去；死亡重生後由任務模式 /back 回到附近。
 const { sleep, errorMessage, haltBot } = require('../core/utils');
 const { stepOnto, isOnBlock } = require('./movement');
 
@@ -69,6 +69,7 @@ function stopBonemealLoop() {
 async function bonemealLoop(bot, { ids, standAt }, isActive) {
     let used = 0;
     let lastAction = '開始'; // 被擠開時印出來，方便判斷是誰造成的
+    let offReported = false; // 每次離開定點只印一次
     let lastReportAt = Date.now();
     let waitingFor = ''; // 同一種等待只印一次
 
@@ -86,14 +87,19 @@ async function bonemealLoop(bot, { ids, standAt }, isActive) {
 
         // 踏板只在腳踩著的時候作用：離開那一格（不管是被推、被樹葉擠開或其他原因）就立刻踏回去
         if (standAt && !isOnBlock(bot, ...standAt)) {
-            const { x, y, z } = bot.entity.position;
-            console.log(`⚠️ [骨粉催熟] 離開定點，目前在 (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})，上一個動作：${lastAction}`);
+            if (!offReported) {
+                const { x, y, z } = bot.entity.position;
+                console.log(`⚠️ [骨粉催熟] 離開定點，目前在 (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})，上一個動作：${lastAction}`);
+                offReported = true;
+            }
             haltBot(bot);
-            const back = await stepOnto(bot, standAt, isActive);
-            lastAction = '踏回定點';
-            if (!back) await wait('踏不回定點（可能被擋住），稍後再試...');
+            if (!(await stepOnto(bot, standAt, isActive))) {
+                // 太遠（例如死亡重生）：任務模式會在重生後 /back，回到附近再踏回來
+                await wait('離定點太遠或被擋住，等待回到附近...');
+            }
             continue;
         }
+        offReported = false;
 
         const boneMeal = bot.inventory.items().find((item) => item.name === BONE_MEAL);
         if (!boneMeal) {
