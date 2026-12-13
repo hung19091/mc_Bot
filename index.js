@@ -6,7 +6,7 @@ const fsm = require('./fsm');
 const taskManager = require('./taskManager');
 const { tossAllItems } = require('./items');
 const { parseMasterMessage, isMasterTeleportRequest } = require('./chatCommands');
-const { readSidebar } = require('./scoreboard');
+const { installSidebarTracker, readSidebar } = require('./scoreboard');
 
 let reconnectAttempts = 0;
 // 斷線時若主循環正在跑，重連後自動恢復
@@ -19,6 +19,7 @@ let resumeLoopAfterReconnect = false;
 function createBotInstance() {
   const bot = mineflayer.createBot(config.BOT_OPTIONS);
   bot.loadPlugin(pathfinder);
+  installSidebarTracker(bot);
   installBotEventHandlers(bot);
   return bot;
 }
