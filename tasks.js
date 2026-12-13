@@ -40,10 +40,40 @@ module.exports = [
         ]
     },
     {
+        match: '合成物品時消耗 石英製物品',
+        steps: [
+            { cmd: '/warp MikeDaGiGi_4', wait: 5 }
+        ]
+    },
+    {
+        match: '破壞 任何方塊',
+        steps: [
+            { cmd: '/warp HIRO_QQX_3', wait: 5 }
+        ]
+    },
+    {
         match: '收集掉落物 凋零骷髏',
         steps: [
             { cmd: '/warp MungBeanCake_2', wait: 5 },
             { goto: [-959, 17, 327] }
+        ]
+    },
+    {
+        match: '殭屍',
+        steps: [
+            { cmd: '/warp HOLOW105', wait: 5 }
+        ]
+    },
+    {
+        match: '苦力怕',
+        steps: [
+            { cmd: '/warp HOLOW105', wait: 5 }
+        ]
+    },
+    {
+        match: '骷髏弓箭手',
+        steps: [
+            { cmd: '/warp HOLOW105', wait: 5 }
         ]
     },
     {
@@ -99,6 +129,20 @@ module.exports = [
         ]
     },
     {
+        match: '成熟收穫 扭曲蕈菇',
+        steps: [
+            { cmd: '/warp CedricLin', wait: 5 },
+            { goto: [-2128, 56, -440] }
+        ]
+    },
+    {
+        match: '成熟收穫 扭曲蕈根',
+        steps: [
+            { cmd: '/warp CedricLin', wait: 5 },
+            { goto: [-2128, 56, -440] }
+        ]
+    },
+    {
         match: '成熟收穫 任何農作物',
         steps: [
             { cmd: '/warp MikeDaGiGi_4', wait: 5 },
@@ -116,11 +160,15 @@ module.exports = [
 
     // ===== 不划算，直接跳過 =====
     { match: '黑石', skip: true },
+    { match: '地獄石', skip: true },
     { match: '玄武岩', skip: true },
     { match: '挖取 青金石', skip: true },
     { match: '蕈光體', skip: true },
     { match: '終界石', skip: true },
     { match: '釣魚', skip: true },
     { match: '釣起', skip: true },
-    { match: '繁殖', skip: true }
+    { match: '屍殼', skip: true },
+    { match: '蜘蛛', skip: true },
+    { match: '流浪商人', skip: true },
+    { match: '收集掉落物 岩漿立方怪', skip: true }
 ];
