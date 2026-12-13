@@ -28,6 +28,10 @@ test('格式檢查抓得到常見錯誤', () => {
     assert.match(text, /第 1 步 bonemeal 要寫 true/);
     assert.match(text, /沒有這種方塊：oak_saplin/);
     assert.deepStrictEqual(validateTaskRules([{ match: 'D', storeAfter: true, steps: [{ bonemeal: true }, { bonemeal: ['oak_sapling'] }] }]), []);
+    assert.deepStrictEqual(validateTaskRules([{ match: 'E', steps: [{ attack: ['pillager'], radius: 3 }] }]), []);
+    const attackErrors = validateTaskRules([{ match: 'F', steps: [{ attack: true }, { attack: ['pilager'] }] }]).join('\n');
+    assert.match(attackErrors, /attack 要寫怪物名稱陣列/);
+    assert.match(attackErrors, /沒有這種怪物：pilager/);
     assert.deepStrictEqual(validateTaskRules({}), ['tasks.js 要匯出一個陣列（module.exports = [ ... ]）']);
 });
 

@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 
 const TASKS_PATH = path.resolve(__dirname, '../../tasks.js');
-const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal']);
+const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack']);
 const WATCH_DEBOUNCE_MS = 500; // 編輯器存檔常連發好幾個事件，等安靜下來再讀
 
 let currentRules = [];
@@ -69,6 +69,15 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
                 } else {
                     for (const name of [...step.harvest, ...(step.notOn || [])]) {
                         if (!blockRegistry.blocksByName[name]) errors.push(`${stepLabel} 沒有這種方塊：${name}`);
+                    }
+                }
+            }
+            if (step.attack !== undefined) {
+                if (!Array.isArray(step.attack) || step.attack.length === 0) {
+                    errors.push(`${stepLabel} attack 要寫怪物名稱陣列，例如 ['pillager']`);
+                } else {
+                    for (const name of step.attack) {
+                        if (!blockRegistry.entitiesByName[name]) errors.push(`${stepLabel} 沒有這種怪物：${name}`);
                     }
                 }
             }

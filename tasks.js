@@ -23,6 +23,10 @@
 //                                                 notOn: ['end_stone'] 長在這些方塊上的不採（例如作物根部）
 //   { bonemeal: true }                            站在原地拿骨粉右鍵夠得到的樹苗，直到任務結束（站立點用上一個 goto，
 //                                                 被擠開會走回去；身上沒骨粉就等）。只催熟特定方塊：bonemeal: ['oak_sapling']
+//   { attack: ['pillager'] }                      站在原地攻擊打得到的這些怪物（自動換上最好的劍或斧頭），直到任務結束；
+//                                                 不追怪，被推開會踏回站立點（上一個 goto）。攻擊距離預設 3 格，可加 radius: 3.5
+//                                                 怪物名稱用英文 ID：掠奪者 pillager、衛道士 vindicator、殭屍 zombie、骷髏 skeleton…
+//                                                 只打寫出來的怪物，避免誤打殭屍化豬布林這類會整群反擊的
 //
 // 小技巧：自己站到要讓 BOT 站的格子、面向要看的方向，私訊 BOT「here」，
 //        小黑窗會印出一行 goto 設定可以直接貼進來（BOT 要看得到你）。
@@ -43,6 +47,14 @@ module.exports = [
         ]
     },
     {
+        match: '擊殺 掠奪者',
+        steps: [
+            { cmd: '/warp MungBeanCake_42', wait: 5 },
+            { goto: [770, -63, 7391] },
+            { attack: ['pillager'] }
+        ]
+    },
+    {
         // 目標：成熟收穫 歌萊花、歌萊果
         match: ['成熟收穫', '歌萊'],
         steps: [
@@ -54,10 +66,12 @@ module.exports = [
     },
     {
         // 定點有裝置，站上去會自動噴骨粉給 BOT；拿骨粉催熟附近的樹苗
-        match: '骨粉催熟 任何作物',
+        match: '骨粉催熟 任何方塊',
         storeAfter: true,
         steps: [
             { cmd: '/warp MikeDaGiGi_4', wait: 5 },
+            { goto: [-2022, 46, 4041] },
+            { goto: [-2021, 46, 4047] },
             { goto: [-1984, 47, 4048] },
             { bonemeal: true }
         ]
@@ -106,5 +120,7 @@ module.exports = [
     { match: '挖取 青金石', skip: true },
     { match: '蕈光體', skip: true },
     { match: '終界石', skip: true },
-    { match: '釣魚', skip: true }
+    { match: '釣魚', skip: true },
+    { match: '釣起', skip: true },
+    { match: '繁殖', skip: true }
 ];
