@@ -16,49 +16,68 @@ async function goToBlock(bot, [x, y, z], isActive) {
 
     checkStandable(bot, x, y, z);
 
-    // ① 尋路到那一格
-    let pathError = await pathTo(bot, new GoalBlock(x, y, z));
-    if (pathError && isActive()) {
-        // ② 目標格本身算不出來（例如踏板、裝置旁邊、樓梯上有天花板），先繞到旁邊 2 格內，
-        //    讓 pathfinder 負責繞開牆壁；最後一小段才直走
-        console.log(`🚶 [任務步驟] 到不了那一格（${errorMessage(pathError)}），先走到旁邊`);
-        const nearError = await pathTo(bot, new GoalNear(x, y, z, TASK_CONFIG.nearRange));
-        if (nearError) console.log(`⚠️ [任務步驟] 走到旁邊也失敗：${errorMessage(nearError)}`);
-    }
+    // ① 先把整條路線算完再走。pathfinder 預設「邊算邊走」：還沒算出路線時會先往
+    //    「直線距離最接近目標的點」走，目標其實到不了的話，那個點就是牆邊，於是一直撞牆。
+    const exact = await planAndWalk(bot, new GoalBlock(x, y, z), isActive);
     if (!isActive()) return;
 
-    if (pathError && !isOnBlock(bot, x, y, z)) {
-        // ③ 近距離直走：物理引擎會自動踏上樓梯、半磚
-        const remaining = horizontalDistance(bot, x, z);
-        const reached = remaining <= TASK_CONFIG.directWalkMaxDistance
-            && await walkStraightTo(bot, x, y, z, isActive);
+    if (!exact.ok) {
+        // ② 目標格本身算不出來（例如踏板、裝置旁邊、樓梯上有天花板）：先走到旁邊 2 格內，最後一小段直走
+        console.log(`🚶 [任務步驟] 算不出站到那一格的路線（${exact.reason}），改走到旁邊 ${TASK_CONFIG.nearRange} 格內`);
+        const near = await planAndWalk(bot, new GoalNear(x, y, z, TASK_CONFIG.nearRange), isActive);
         if (!isActive()) return;
-        if (!reached) {
-            throw new Error(`從 ${hereText} 走不到 (${x}, ${y}, ${z})，停在 ${positionText(bot)}：${errorMessage(pathError)}`);
+        if (!near.ok) {
+            throw new Error(`從 ${hereText} 算不出到 (${x}, ${y}, ${z}) 的路線（${near.reason}），BOT 沒有移動。`
+                + `${near.closest ? `最接近只能到 ${near.closest}，` : ''}請在中間加一個 goto 中繼點（站上去私訊 here）`);
+        }
+        // ③ 已經在旁邊了：物理引擎會自動踏上樓梯、半磚
+        if (!isOnBlock(bot, x, y, z) && !(await walkStraightTo(bot, x, y, z, isActive))) {
+            if (!isActive()) return;
+            throw new Error(`走到 (${x}, ${y}, ${z}) 旁邊了，但最後一段被擋住，停在 ${positionText(bot)}`);
         }
     }
     await centerOnBlock(bot, x, z, isActive);
 }
 
-/**
- * 用 pathfinder 走到目標：不准挖、不准疊方塊、可以開門。
- * @returns {Promise<Error|null>} 失敗時回傳錯誤
- */
-async function pathTo(bot, goal) {
+function createMovements(bot) {
     const movements = new Movements(bot);
     movements.canDig = false;
     movements.allow1by1towers = false;
     movements.scafoldingBlocks = [];
     movements.canOpenDoors = true; // 走位常要穿過門或柵欄門
+    return movements;
+}
+
+/**
+ * 先算出完整路線（不移動），算得出來才交給 pathfinder 走。
+ * 計算分很多小段，每段之間讓出事件迴圈，避免卡住連線（保持連線的封包要能照常收送）。
+ * @returns {Promise<{ok: boolean, reason?: string, closest?: string}>}
+ */
+async function planAndWalk(bot, goal, isActive) {
+    const movements = createMovements(bot);
     bot.pathfinder.setMovements(movements);
     const previousThinkTimeout = bot.pathfinder.thinkTimeout;
-    bot.pathfinder.thinkTimeout = TASK_CONFIG.gotoThinkTimeoutMs;
     try {
+        let result = null;
+        const planner = bot.pathfinder.getPathFromTo(movements, bot.entity.position, goal, { timeout: TASK_CONFIG.gotoThinkTimeoutMs });
+        for (const step of planner) {
+            result = step.result;
+            if (!isActive()) return { ok: false, reason: '已停止' };
+            if (result.status === 'partial') await new Promise((resolve) => setImmediate(resolve));
+        }
+        if (!result || result.status !== 'success') {
+            const last = result && result.path.length > 0 ? result.path[result.path.length - 1] : null;
+            const reason = result && result.status === 'timeout' ? `${TASK_CONFIG.gotoThinkTimeoutMs / 1000} 秒內算不完` : '沒有可以走的路';
+            return { ok: false, reason, closest: last ? `(${Math.floor(last.x)}, ${Math.floor(last.y)}, ${Math.floor(last.z)})` : null };
+        }
+
+        // 路線存在才開始走（goto 會重新算一次）
+        bot.pathfinder.thinkTimeout = TASK_CONFIG.gotoThinkTimeoutMs;
         await withTimeout(bot.pathfinder.goto(goal), TASK_CONFIG.gotoTimeoutMs, 'GotoTimeout');
-        return null;
+        return { ok: true };
     } catch (err) {
         haltBot(bot);
-        return err;
+        return { ok: false, reason: errorMessage(err) };
     } finally {
         bot.pathfinder.thinkTimeout = previousThinkTimeout;
         bot.pathfinder.setMovements(new Movements(bot));
@@ -169,4 +188,4 @@ async function face(bot, [yawDeg, pitchDeg]) {
     console.log(`🧭 [任務步驟] 面向 ${yawDeg} / ${pitchDeg}`);
 }
 
-module.exports = { goToBlock, face };
+module.exports = { goToBlock, face, planAndWalk };

@@ -14,7 +14,6 @@ const TASK_CONFIG = {
     gotoTimeoutMs: 60000,
     gotoMaxDistance: 100,          // goto 只用來在傳送點附近走位，超過這個距離視為傳送失敗
     gotoThinkTimeoutMs: 15000,     // pathfinder 預設 5 秒算不出路線就放棄，地獄地形複雜，放寬一點
-    directWalkMaxDistance: 16,     // 算不出路線時，這個距離內改成直接走過去
     directWalkTimeoutMs: 15000,
     directWalkStuckMs: 2000,       // 直走時這麼久沒有更接近目標，就判定被牆擋住
     nearRange: 2,                  // 到不了目標那一格時，先用尋路繞到這個距離內，再直走最後一段
