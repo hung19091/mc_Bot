@@ -1,7 +1,7 @@
 // 採礦模組：只負責挖掘流程，狀態一律透過 runtime callbacks 回報給 FSM。
 const { goals } = require('mineflayer-pathfinder');
-const { hasItem } = require('./items');
-const { withTimeout, haltBot, errorMessage } = require('./utils');
+const { hasItem } = require('../core/items');
+const { withTimeout, haltBot, errorMessage } = require('../core/utils');
 
 const MINING_CONFIG = {
     nearbySearchDistance: 10,

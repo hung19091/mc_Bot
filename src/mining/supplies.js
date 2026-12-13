@@ -1,8 +1,8 @@
 // 補給模組：缺少三件套時從「裝備區」告示牌旁的箱子拿取。
-const { WARP_BASE_COMMAND, TELEPORT_WAIT_MS, SUPPLY_SIGN_KEYWORD } = require('./config');
+const { WARP_BASE_COMMAND, TELEPORT_WAIT_MS, SUPPLY_SIGN_KEYWORD } = require('../../config');
 const { findSignChest, runChestTransaction } = require('./signChest');
-const { SUPPLY_REQUIREMENTS, getItemCount, hasItem, hasRequiredSupplies, describeMissingSupplies } = require('./items');
-const { sleep, notifyMaster } = require('./utils');
+const { SUPPLY_REQUIREMENTS, getItemCount, hasItem, hasRequiredSupplies, describeMissingSupplies } = require('../core/items');
+const { sleep, notifyMaster } = require('../core/utils');
 
 const SUPPLY_CONFIG = {
     actionPauseMs: 300

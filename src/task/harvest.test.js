@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { Vec3 } = require('vec3');
-const { isMature, findTarget } = require('./harvestModule');
+const { isMature, findTarget } = require('./harvest');
 
 const registry = require('prismarine-registry')('1.20.4');
 const Block = require('prismarine-block')(registry);

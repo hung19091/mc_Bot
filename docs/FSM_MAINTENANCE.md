@@ -18,19 +18,41 @@
 - 採礦、存倉、補給都屬於「被 FSM 呼叫的任務模組」
 - 模組之間盡量不互相直接控制流程，而是透過 FSM 的 state 與 callback 協作
 
-專案檔案分工：
-- index.js：Bot 啟動、插件安裝、訊息監聽、對外指令入口
+專案檔案分工（測試檔 `*.test.js` 跟著程式放在同一個資料夾，`npm test` 會全部找到）：
+
+根目錄（你會手動改的都在這裡）：
+- index.js：Bot 啟動、插件安裝、事件監聽、斷線重連
+- config.js：帳號、主人的 ID、伺服器、傳送指令、告示牌關鍵字、重連設定、任務模式設定
+- tasks.js：任務規則（遇到什麼任務、要做哪些步驟）
+- 啟動BOT.bat：雙擊啟動
+
+src/commands/：
+- chatCommands.js：解析主人私訊指令（只認「[HIRO_QQX -> 你] 指令」格式的系統訊息）
+- masterCommands.js：各指令的處理（go、stop、storage、throw、board、task、here）
+
+src/mining/（挖土主循環）：
 - fsm.js：狀態定義、規則優先序、主循環 tick、狀態切換、共享 state
 - mining.js：採礦行為實作，屬於 Mine 狀態的底層工作模組
 - storage.js：依告示牌找到倉儲箱並存物
 - supplies.js：依告示牌找到補給箱並補齊裝備與食物
-- chatCommands.js：解析主人私訊指令（只認「[HIRO_QQX -> 你] 指令」格式的系統訊息）
 - signChest.js：storage 與 supplies 共用的「找告示牌 → 找箱子 → 走過去開箱」
+
+src/task/（任務模式）：
+- taskManager.js：主迴圈（讀側邊欄 → 接任務／執行／收尾）
+- taskInfo.js：側邊欄解析與規則配對（純函式）
+- shared.js：TASK_CONFIG 與共用小工具
+- accept.js：蹲下左鍵接任務
+- steps.js：執行 tasks.js 的步驟；movement.js：goto 走位與 face
+- payout.js：等進度滿、等獎金與抽獎、回報收入
+- farming.js：定點採收；harvest.js：範圍採收
+
+src/core/（共用）：
 - items.js：背包判斷（物品數量、三件套是否齊全、背包是否已滿）
-- utils.js：sleep、withTimeout、haltBot（停止尋路/挖掘）、notifyMaster
-- config.js：帳號、主人的 ID、伺服器、傳送指令、告示牌關鍵字、重連設定
-- fsm.test.js：FSM 與 mining 關鍵行為的單元測試
-- FSM_MAINTENANCE.md：本文件
+- utils.js：sleep、withTimeout、haltBot（停止尋路/挖掘）、notifyMaster、F3 角度換算
+- scoreboard.js：自行追蹤側邊欄封包
+- windowText.js：文字元件、視窗標題與物品名稱轉純文字
+
+docs/FSM_MAINTENANCE.md：本文件
 
 ---
 
@@ -68,14 +90,14 @@ flowchart TD
 
 ## 3. 架構分層
 
-### 3.1 入口層：index.js
+### 3.1 入口層：index.js + src/commands
 
 責任：
 - 建立 bot
 - 安裝插件
 - 監聽 spawn、messagestr、error、kicked、end
 - 斷線（end）後以指數退避自動重連；斷線前主循環在跑的話，重連後自動恢復
-- 解析主人私訊
+- 解析主人私訊（chatCommands.js）並處理（masterCommands.js）
 - 呼叫 FSM API
 
 不該做的事：
@@ -101,7 +123,7 @@ flowchart TD
 - 其他文字：回覆可用指令清單
 - 傳送請求：系統訊息「[系統] HIRO_QQX 想要...傳送...」時自動 /tpaccept（tpa 與 tpahere 都適用）
 
-指令必須完全相符（不分大小寫）。新增指令時，先在 chatCommands.js 的 COMMANDS 加入，再到 index.js 的 switch 處理。
+指令必須完全相符（不分大小寫）。新增指令時，先在 chatCommands.js 的 COMMANDS 加入，再到 masterCommands.js 的 switch 處理。
 
 ### 3.2 協調層：fsm.js
 

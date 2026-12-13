@@ -1,0 +1,80 @@
+// 依 tasks.js 的 steps 逐步執行：cmd、wait、goto、face、click、farm、harvest。
+const farming = require('./farming');
+const harvest = require('./harvest');
+const { waitForCondition } = require('../core/utils');
+const { windowTitle, listWindowItems, logWindow } = require('../core/windowText');
+const { TASK_CONFIG, pause, positionText } = require('./shared');
+const { goToBlock, face } = require('./movement');
+
+/** 停掉所有背景採收（定點、範圍）。 */
+function stopWorkers() {
+    farming.stopFarmingLoop();
+    harvest.stopHarvestLoop();
+}
+
+async function runSteps(bot, steps, isActive) {
+    // 指令可能跳出選單視窗，整個印出來，方便設定 click 步驟
+    const onWindowOpen = (window) => logWindow(bot, window, '任務步驟');
+    bot.on('windowOpen', onWindowOpen);
+    try {
+        await runStepList(bot, steps, isActive);
+    } finally {
+        bot.removeListener('windowOpen', onWindowOpen);
+    }
+}
+
+async function runStepList(bot, steps, isActive) {
+    let standAt = null;
+    for (const step of steps) {
+        if (!isActive()) return;
+
+        if (step.cmd) {
+            console.log(`💬 [任務步驟] 送出：${step.cmd}（目前在 ${positionText(bot)}）`);
+            bot.chat(step.cmd);
+        } else if (step.goto) {
+            await goToBlock(bot, step.goto, isActive);
+            standAt = step.goto;
+            if (step.face) await face(bot, step.face);
+        } else if (step.face) {
+            await face(bot, step.face);
+        } else if (step.click !== undefined) {
+            await clickWindowItem(bot, step.click, isActive);
+        } else if (step.farm) {
+            if (!farming.startFarmingLoop(bot, step.farm, { at: step.at, standAt })) {
+                throw new Error(`farm 步驟設定錯誤：${JSON.stringify(step)}`);
+            }
+        } else if (step.harvest) {
+            const options = { blocks: step.harvest, radius: step.radius, mature: step.mature, notOn: step.notOn };
+            if (!harvest.startHarvestLoop(bot, options)) {
+                throw new Error(`harvest 步驟設定錯誤：${JSON.stringify(step)}`);
+            }
+        } else if (step.wait === undefined) {
+            throw new Error(`看不懂的步驟：${JSON.stringify(step)}`);
+        }
+
+        if (step.wait) await pause(step.wait * 1000, isActive);
+        if (!isActive()) return;
+        if (step.cmd) console.log(`📍 [任務步驟] 指令後位置：${positionText(bot)}`);
+    }
+}
+
+/**
+ * 點選目前開啟視窗裡的一格。target 是數字就點那個槽位；是文字就點名稱或說明包含這段字的第一格。
+ */
+async function clickWindowItem(bot, target, isActive) {
+    const opened = await waitForCondition(() => Boolean(bot.currentWindow), TASK_CONFIG.windowWaitMs, () => !isActive(), 100);
+    if (!isActive()) return;
+    if (!opened) throw new Error(`要點「${target}」，但沒有開啟的視窗`);
+
+    const window = bot.currentWindow;
+    const items = listWindowItems(bot, window);
+    const found = typeof target === 'number'
+        ? items.find((entry) => entry.slot === target)
+        : items.find((entry) => [entry.name, ...entry.lore].some((text) => text.includes(target)));
+    if (!found) throw new Error(`視窗「${windowTitle(bot, window)}」裡找不到「${target}」`);
+
+    console.log(`👆 [任務步驟] 點選槽 ${found.slot}：${found.name}`);
+    await bot.clickWindow(found.slot, 0, 0);
+}
+
+module.exports = { runSteps, stopWorkers };

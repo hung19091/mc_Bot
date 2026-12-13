@@ -1,5 +1,5 @@
 // 跨模組共用的小工具：等待、逾時、停止 bot 動作、私訊主人。
-const { MY_MASTER_ID } = require('./config');
+const { MY_MASTER_ID } = require('../../config');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

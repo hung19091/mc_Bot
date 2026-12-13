@@ -1,8 +1,8 @@
 // 存倉模組：把背包中非核心物資存進「倉儲區」告示牌旁的箱子。
-const { STORAGE_SIGN_KEYWORD } = require('./config');
+const { STORAGE_SIGN_KEYWORD } = require('../../config');
 const { findSignChest, runChestTransaction } = require('./signChest');
-const { isProtectedItem, isInventoryFull } = require('./items');
-const { sleep, errorMessage, notifyMaster } = require('./utils');
+const { isProtectedItem, isInventoryFull } = require('../core/items');
+const { sleep, errorMessage, notifyMaster } = require('../core/utils');
 
 const STORAGE_CONFIG = {
     depositPauseMs: 200

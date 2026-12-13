@@ -6,7 +6,7 @@ const mining = require('./mining');
 const storage = require('./storage');
 const supplies = require('./supplies');
 const signChest = require('./signChest');
-const items = require('./items');
+const items = require('../core/items');
 
 // 測試不需要真的等傳送
 fsm.LOOP_CONFIG.teleportWaitMs = 0;

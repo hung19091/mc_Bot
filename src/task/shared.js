@@ -1,0 +1,61 @@
+// 任務模式各檔案共用的設定與小工具。
+const config = require('../../config');
+const { readSidebar } = require('../core/scoreboard');
+const { parseTaskSidebar } = require('./taskInfo');
+const { waitForCondition, notifyMaster } = require('../core/utils');
+
+const TASK_CONFIG = {
+    pollMs: 5000,
+    acceptAttempts: 3,
+    acceptVerifyMs: 6000,          // 點地板後等側邊欄出現任務的時間
+    acceptRetryCooldownMs: 60000,  // 連續接不到時，隔多久再試
+    stepFailCooldownMs: 60000,     // 步驟失敗（例如走不到）後，隔多久重來
+    skipCooldownMs: 20000,
+    gotoTimeoutMs: 60000,
+    gotoMaxDistance: 100,          // goto 只用來在傳送點附近走位，超過這個距離視為傳送失敗
+    gotoThinkTimeoutMs: 15000,     // pathfinder 預設 5 秒算不出路線就放棄，地獄地形複雜，放寬一點
+    directWalkMaxDistance: 16,     // 算不出路線時，這個距離內改成直接走過去
+    directWalkTimeoutMs: 15000,
+    progressPollMs: 2000,
+    windowWaitMs: 5000,            // click 步驟等視窗出現的時間
+    // 任務完成後等獎金與抽獎加碼入帳：至少等 minMs；餘額與抽獎訊息安靜 quietMs 才算發完；最多等 maxMs
+    payout: { minMs: 10000, quietMs: 20000, maxMs: 180000 },
+    homeWaitMs: config.TELEPORT_WAIT_MS
+};
+
+/** 等待指定時間，任務模式停止時立刻結束。 */
+function pause(ms, isActive) {
+    return waitForCondition(() => !isActive(), ms, () => false, 200);
+}
+
+/** 讀側邊欄並解析成任務資訊；沒有側邊欄時回傳 null。 */
+function readTask(bot) {
+    const sidebar = readSidebar(bot);
+    return sidebar ? parseTaskSidebar(sidebar.lines.map((line) => line.text)) : null;
+}
+
+function positionText(bot) {
+    const { x, y, z } = bot.entity.position;
+    return `(${Math.floor(x)}, ${Math.floor(y)}, ${Math.floor(z)})`;
+}
+
+/**
+ * 同一件事只私訊主人一次，避免每 5 秒洗版。事情解決後用 clear 讓下次能再提醒。
+ * @param {import('mineflayer').Bot} bot
+ */
+function createNotices(bot) {
+    const sent = new Set();
+    return {
+        once(key, text) {
+            if (sent.has(key)) return;
+            sent.add(key);
+            console.log(`📨 [任務] ${text}`);
+            notifyMaster(bot, text);
+        },
+        clear(...keys) {
+            for (const key of keys) sent.delete(key);
+        }
+    };
+}
+
+module.exports = { TASK_CONFIG, pause, readTask, positionText, createNotices };

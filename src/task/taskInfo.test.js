@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { parseTaskSidebar, findTaskRule, isSameTask } = require('./taskInfo');
-const { toMinecraftAngles, fromMinecraftAngles } = require('./utils');
-const TASKS = require('./tasks');
+const { toMinecraftAngles, fromMinecraftAngles } = require('../core/utils');
+const TASKS = require('../../tasks');
 
 // 實際 board 指令印出的側邊欄
 const ACTIVE_LINES = [

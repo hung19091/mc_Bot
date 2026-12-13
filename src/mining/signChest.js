@@ -1,7 +1,7 @@
 // 告示牌箱子：依告示牌文字找到相鄰箱子，安全地走過去並打開。storage 與 supplies 共用。
 const { goals } = require('mineflayer-pathfinder');
-const { SIGN_OWNER } = require('./config');
-const { sleep, withTimeout, waitForCondition, haltBot, errorMessage } = require('./utils');
+const { SIGN_OWNER } = require('../../config');
+const { sleep, withTimeout, waitForCondition, haltBot, errorMessage } = require('../core/utils');
 
 const SIGN_CHEST_CONFIG = {
     signSearchDistance: 16,

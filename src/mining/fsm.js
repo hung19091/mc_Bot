@@ -1,9 +1,9 @@
 const storage = require('./storage');
 const supplies = require('./supplies');
 const mining = require('./mining');
-const config = require('./config');
-const { hasItem, hasRequiredSupplies, isInventoryFull } = require('./items');
-const { sleep, withTimeout, haltBot, notifyMaster } = require('./utils');
+const config = require('../../config');
+const { hasItem, hasRequiredSupplies, isInventoryFull } = require('../core/items');
+const { sleep, withTimeout, haltBot, notifyMaster } = require('../core/utils');
 
 // FSM 協調層參數：只放與狀態決策相關的常數。
 const LOOP_CONFIG = {

@@ -1,7 +1,7 @@
 // 範圍採收：在起點附近找指定方塊，夠得到就採，夠不到就走過去再採，直到任務系統叫停。
 // 適合一大片、位置不固定的作物（例如歌萊株）；固定一格的骨粉流用 farmingModule。
 const { goals: { GoalNear }, Movements } = require('mineflayer-pathfinder');
-const { sleep, withTimeout, haltBot, errorMessage } = require('./utils');
+const { sleep, withTimeout, haltBot, errorMessage } = require('../core/utils');
 
 const HARVEST_CONFIG = {
     reach: 4.5,             // 不用移動就能採的距離（從眼睛算）
