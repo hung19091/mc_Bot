@@ -10,6 +10,8 @@ const HARVEST_CONFIG = {
     digTimeoutMs: 5000,
     idleWaitMs: 1000,       // 範圍內沒東西可採時，隔多久再找
     skipMs: 60000,          // 走不到的方塊先略過這麼久
+    rejectCheckTicks: 10,   // 採完等這麼久再確認方塊是否真的不見
+    rejectedSkipMs: 300000, // 被伺服器擋下（方塊又長回來）的格子略過這麼久
     reportEveryMs: 30000
 };
 
@@ -18,15 +20,20 @@ let running = false;
 
 /**
  * @param {import('mineflayer').Bot} bot
- * @param {{blocks: string[], radius?: number, mature?: boolean}} options
- *   blocks：要採的方塊名稱；radius：以起點為中心的搜尋半徑；mature：只採 age 已到最大值的方塊（沒有 age 的方塊不受影響）
+ * @param {{blocks: string[], radius?: number, mature?: boolean, notOn?: string[]}} options
+ *   blocks：要採的方塊名稱；radius：以起點為中心的搜尋半徑；mature：只採 age 已到最大值的方塊（沒有 age 的方塊不受影響）；
+ *   notOn：長在這些方塊上的不採（例如歌萊的根部長在終界石上，公共農田不准採）
  * @returns {boolean} 設定正確並啟動時回傳 true
  */
-function startHarvestLoop(bot, { blocks, radius = 12, mature = false }) {
+function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = [] }) {
     stopHarvestLoop();
     const blockTypes = (blocks || []).map((name) => bot.registry.blocksByName[name]).filter(Boolean);
     if (blockTypes.length === 0 || blockTypes.length !== blocks.length) {
         console.log(`❌ [範圍採收] 方塊名稱有誤：${JSON.stringify(blocks)}`);
+        return false;
+    }
+    if (!notOn.every((name) => bot.registry.blocksByName[name])) {
+        console.log(`❌ [範圍採收] notOn 方塊名稱有誤：${JSON.stringify(notOn)}`);
         return false;
     }
 
@@ -36,7 +43,7 @@ function startHarvestLoop(bot, { blocks, radius = 12, mature = false }) {
     const origin = bot.entity.position.floored();
     console.log(`🌱 [範圍採收] 開始採收 ${blocks.join('、')}，以 (${origin.x}, ${origin.y}, ${origin.z}) 為中心半徑 ${radius} 格`);
 
-    harvestLoop(bot, { blockTypes, radius, mature, origin }, isActive)
+    harvestLoop(bot, { blockTypes, radius, mature, notOn: new Set(notOn), origin }, isActive)
         .catch((err) => console.error('❌ [範圍採收] 意外結束：', errorMessage(err)))
         .finally(() => {
             if (generation === myGeneration) running = false;
@@ -61,7 +68,7 @@ function isMature(block, registry) {
     return !ageState || age >= ageState.num_values - 1;
 }
 
-async function harvestLoop(bot, { blockTypes, radius, mature, origin }, isActive) {
+async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin }, isActive) {
     const ids = blockTypes.map((type) => type.id);
     const skipped = new Map(); // "x,y,z" → 略過到什麼時候
     let harvested = 0;
@@ -73,7 +80,7 @@ async function harvestLoop(bot, { blockTypes, radius, mature, origin }, isActive
             lastReportAt = Date.now();
         }
 
-        const target = findTarget(bot, { ids, radius, mature, origin, skipped });
+        const target = findTarget(bot, { ids, radius, mature, notOn, origin, skipped });
         if (!target) {
             await sleep(HARVEST_CONFIG.idleWaitMs);
             continue;
@@ -89,6 +96,15 @@ async function harvestLoop(bot, { blockTypes, radius, mature, origin }, isActive
             const current = bot.blockAt(target.position);
             if (!current || !ids.includes(current.type)) continue; // 已經被別人採走或連帶掉落
             await withTimeout(bot.dig(current, true), HARVEST_CONFIG.digTimeoutMs, 'DigTimeout');
+
+            // 伺服器不准採時（例如公共農田的根部），方塊會被放回去；不確認的話會一直重採同一格
+            await bot.waitForTicks(HARVEST_CONFIG.rejectCheckTicks);
+            const after = bot.blockAt(target.position);
+            if (after && after.type === current.type) {
+                skipped.set(key, Date.now() + HARVEST_CONFIG.rejectedSkipMs);
+                console.log(`🚫 [範圍採收] (${key}) ${current.name} 被伺服器擋下，5 分鐘內不再採這格`);
+                continue;
+            }
             harvested += 1;
         } catch (err) {
             haltBot(bot);
@@ -104,14 +120,26 @@ function canReach(bot, block) {
     return eye.distanceTo(block.position.offset(0.5, 0.5, 0.5)) <= HARVEST_CONFIG.reach;
 }
 
-/** 先採夠得到的，再找最近、走過去採得到的。 */
-function findTarget(bot, { ids, radius, mature, origin, skipped }) {
+/** 腳下方塊是否在 notOn 清單裡。 */
+function isOnExcludedBlock(bot, block, notOn) {
+    if (notOn.size === 0) return false;
+    const below = bot.blockAt(block.position.offset(0, -1, 0));
+    return Boolean(below) && notOn.has(below.name);
+}
+
+/**
+ * 先採夠得到的，再找走過去採得到的。同一批由高往低採：
+ * 歌萊這類一整株的作物，先採低處會把上面還沒成熟的部分一起弄掉，公共農田會擋下。
+ */
+function findTarget(bot, { ids, radius, mature, notOn, origin, skipped }) {
     const now = Date.now();
     const positions = bot.findBlocks({ matching: ids, point: origin, maxDistance: radius, count: 256 });
     const candidates = positions
         .filter((position) => (skipped.get(position.toString()) ?? 0) <= now)
         .map((position) => bot.blockAt(position))
-        .filter((block) => block && (!mature || isMature(block, bot.registry)));
+        .filter((block) => block
+            && (!mature || isMature(block, bot.registry))
+            && !isOnExcludedBlock(bot, block, notOn));
 
     const reachable = candidates.filter((block) => canReach(bot, block));
     const pool = reachable.length > 0
@@ -119,7 +147,7 @@ function findTarget(bot, { ids, radius, mature, origin, skipped }) {
         : candidates.filter((block) => block.position.y - bot.entity.position.y <= HARVEST_CONFIG.maxReachHeight);
 
     const feet = bot.entity.position;
-    pool.sort((a, b) => a.position.distanceTo(feet) - b.position.distanceTo(feet));
+    pool.sort((a, b) => (b.position.y - a.position.y) || (a.position.distanceTo(feet) - b.position.distanceTo(feet)));
     return pool[0] || null;
 }
 
@@ -137,4 +165,4 @@ async function walkNear(bot, block) {
     }
 }
 
-module.exports = { startHarvestLoop, stopHarvestLoop, isMature };
+module.exports = { startHarvestLoop, stopHarvestLoop, isMature, findTarget };

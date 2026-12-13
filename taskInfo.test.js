@@ -64,7 +64,7 @@ test('findTaskRule 忽略空白比對，陣列要全部包含，取第一個符�
 });
 
 test('tasks.js 每條設定都有 match，且只用一種處理方式與已知的步驟', () => {
-    const knownStepKeys = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature']);
+    const knownStepKeys = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn']);
     const registry = require('prismarine-registry')('1.20.4');
     for (const rule of TASKS) {
         assert.ok(rule.match && rule.match.length > 0, `缺少 match：${JSON.stringify(rule)}`);
@@ -77,7 +77,7 @@ test('tasks.js 每條設定都有 match，且只用一種處理方式與已知�
             if (step.farm) assert.ok(Array.isArray(step.at) && step.at.length === 3, `farm 缺少 at：${JSON.stringify(step)}`);
             if (step.harvest) {
                 assert.ok(Array.isArray(step.harvest) && step.harvest.length > 0, `harvest 要是方塊名稱陣列：${JSON.stringify(step)}`);
-                for (const name of step.harvest) {
+                for (const name of [...step.harvest, ...(step.notOn || [])]) {
                     assert.ok(registry.blocksByName[name], `沒有這種方塊：${name}`);
                 }
             }
