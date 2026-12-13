@@ -337,10 +337,13 @@ async function goToBlock(bot, [x, y, z], isActive) {
         throw new Error(`目前在 ${hereText}，離目標還有 ${distance} 格，前面的傳送可能沒成功`);
     }
 
+    checkStandable(bot, x, y, z);
+
     const movements = new Movements(bot);
     movements.canDig = false;
     movements.allow1by1towers = false;
     movements.scafoldingBlocks = [];
+    movements.canOpenDoors = true; // 走位常要穿過門或柵欄門
     bot.pathfinder.setMovements(movements);
     const previousThinkTimeout = bot.pathfinder.thinkTimeout;
     bot.pathfinder.thinkTimeout = TASK_CONFIG.gotoThinkTimeoutMs;
@@ -355,6 +358,28 @@ async function goToBlock(bot, [x, y, z], isActive) {
         bot.pathfinder.setMovements(new Movements(bot));
     }
     await centerOnBlock(bot, x, z, isActive);
+}
+
+/**
+ * goto 的座標是「腳所在的那格」。常見錯誤是填成腳下方塊（F3 的 Targeted Block），
+ * 目標格變成實心方塊，pathfinder 只會回 No path。區塊已載入時先檢查，給看得懂的錯誤。
+ */
+function checkStandable(bot, x, y, z) {
+    const feet = bot.blockAt(new Vec3(x, y, z));
+    const head = bot.blockAt(new Vec3(x, y + 1, z));
+    const ground = bot.blockAt(new Vec3(x, y - 1, z));
+    if (!feet || !head || !ground) return; // 區塊還沒載入，交給 pathfinder
+
+    const isSolid = (block) => block.boundingBox === 'block';
+    if (isSolid(feet)) {
+        throw new Error(`目標 (${x}, ${y}, ${z}) 是實心方塊（${feet.name}），座標要填腳站的那格，可以試 y = ${y + 1}，或站上去私訊 here`);
+    }
+    if (isSolid(head)) {
+        throw new Error(`目標 (${x}, ${y}, ${z}) 頭上是 ${head.name}，站不進去`);
+    }
+    if (ground.name === 'air' || ground.name === 'cave_air') {
+        console.log(`⚠️ [任務步驟] 目標 (${x}, ${y}, ${z}) 腳下是空氣，確認座標是否正確`);
+    }
 }
 
 /** pathfinder 只保證站在那一格，這裡蹲著小步走到正中央。 */
