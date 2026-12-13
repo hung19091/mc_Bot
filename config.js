@@ -4,6 +4,10 @@ module.exports = {
     RTP_COMMAND: '/rtp',                   // 隨機傳送指令
     TELEPORT_WAIT_MS: 7000,                // 傳送後等待區塊載入的緩衝
 
+    // 任務模式（任務內容設定在 tasks.js）
+    TASK_AUTO_START: false,                // true：登入後自動進入任務模式；false：私訊 task 才開始
+    TASK_HOME_COMMAND: '/warp HIRO_QQX_2', // 任務完成、發完獎後回家待命的指令
+
     // 告示牌需同時包含擁有者與關鍵字，才會被視為對應的箱子
     SIGN_OWNER: 'HIRO_NAGA',
     STORAGE_SIGN_KEYWORD: '倉儲區',

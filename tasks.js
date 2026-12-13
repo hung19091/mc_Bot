@@ -1,0 +1,65 @@
+// 任務設定：遇到新任務就在這裡加一段，不用改程式。
+//
+// match：側邊欄「任務」＋「目標」裡包含這段字就套用（忽略空白）；寫成陣列代表每一段都要包含。
+//        由上往下找，用第一個符合的。
+//
+// 三種處理方式擇一：
+//   skip: true     直接 /qskip
+//   idle: true     原地不動，等任務自己結束或換掉
+//   steps: [...]   依序執行下列步驟，做完後等任務完成 → 等抽獎發完 → 私訊回報 → 回家
+//
+// 步驟（每一步都可以再加 wait: 秒數，做完後等待）：
+//   { cmd: '/ts 1', wait: 3 }                     送出指令或聊天
+//   { wait: 5 }                                   單純等待
+//   { goto: [x, y, z], face: [左右, 上下] }        走到這格正中央站好；face 是 F3 的 Facing 角度，可省略
+//   { face: [左右, 上下] }                         原地轉向
+//   { farm: 'potato', at: [x, y, z] }             定點採收這格作物，直到任務結束（站立點用上一個 goto）
+//
+// 小技巧：自己站到要讓 BOT 站的格子、面向要看的方向，私訊 BOT「here」，
+//        小黑窗會印出一行 goto 設定可以直接貼進來（BOT 要看得到你）。
+
+module.exports = [
+    // ===== 一般任務 =====
+    {
+        match: '合成物品時消耗 銅製物品',
+        steps: [
+            { cmd: '/warp MikeDaGiGi_4', wait: 5 }
+        ]
+    },
+    {
+        match: '成熟收穫 馬鈴薯',
+        steps: [
+            { cmd: '/warp MikeDaGiGi_4', wait: 5 },
+            { goto: [-2093, 46, 4064] },
+            { farm: 'potato', at: [-2091, 47, 4064] }
+        ]
+    },
+    {
+        match: '成熟收穫 蒼白垂絲',
+        steps: [
+            { cmd: '/warp MikeDaGiGi_4', wait: 5 },
+            { goto: [-1994, 46, 4003] },
+            { farm: 'hanging_roots', at: [-1996, 48, 4003] }
+        ]
+    },
+    {
+        match: '成熟收穫 任何農作物',
+        steps: [
+            { cmd: '/warp MikeDaGiGi_4', wait: 5 },
+            { goto: [-2093, 46, 4064] },
+            { farm: 'potato', at: [-2091, 47, 4064] }
+        ]
+    },
+    // 小麥、胡蘿蔔：舊設定只有作物座標、沒有站立點，補上 goto 後再打開
+    // { match: '成熟收穫 小麥', steps: [{ cmd: '/warp MikeDaGiGi_4', wait: 5 }, { goto: [x, y, z] }, { farm: 'wheat', at: [-10, 60, 20] }] },
+    // { match: '成熟收穫 胡蘿蔔', steps: [{ cmd: '/warp MikeDaGiGi_4', wait: 5 }, { goto: [x, y, z] }, { farm: 'carrot', at: [50, 60, 80] }] },
+
+    // ===== 教學任務：原地待著 =====
+    { match: '宣告領地', idle: true },
+    { match: '放置 儲物箱', idle: true },
+
+    // ===== 不划算，直接跳過 =====
+    { match: '黑石', skip: true },
+    { match: '玄武岩', skip: true },
+    { match: '挖取 青金石', skip: true }
+];

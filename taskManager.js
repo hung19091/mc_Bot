@@ -1,392 +1,446 @@
+// 任務模式：讀側邊欄 → 沒任務就蹲下左鍵接取 → 依 tasks.js 執行步驟 → 等進度完成 →
+// 等抽獎加碼發完 → 私訊主人賺了多少 → 回家待命，接著接下一個任務。
+// 與挖土主循環（fsm）互斥，由 index.js 的 task / go / stop 指令切換。
+const { Vec3 } = require('vec3');
+const { goals: { GoalBlock }, Movements } = require('mineflayer-pathfinder');
+
 const config = require('./config');
+const TASKS = require('./tasks');
 const farmingModule = require('./farmingModule');
+const { readSidebar } = require('./scoreboard');
+const { parseTaskSidebar, isSameTask, describeTask, findTaskRule } = require('./taskInfo');
+const {
+    withTimeout,
+    waitForCondition,
+    haltBot,
+    errorMessage,
+    notifyMaster,
+    fromMinecraftAngles
+} = require('./utils');
 
-// 💡 調整後的配置結構：現在我們改成主要去比對「目標關鍵字」！
 const TASK_CONFIG = {
-    // 白名單：根據「目標內容」包含的關鍵字來決定動作
-    ALLOWED_TARGETS: {
-        //'破壞 泥土': { actionType: 'execute', target: 'go' },
-        '成熟收穫 馬鈴薯': {
-            actionType: 'warp',
-            target: '/warp MikeDaGiGi_4',
-            cropName: 'potato',
-            point: { x: -2093, y: 46, z: 4064 },
-            coordinates: { x: -2091, y: 47, z: 4064 }
-        },
-        '成熟收穫 蒼白垂絲': {
-            actionType: 'warp',
-            target: '/warp MikeDaGiGi_4',
-            cropName: 'hanging_roots',
-            point: { x: -1994, y: 46, z: 4003 },
-            coordinates: { x: -1996, y: 48, z: 4003 }
-        },
-        '成熟收穫 任何農作物': {
-            actionType: 'warp',
-            target: '/warp MikeDaGiGi_4',
-            cropName: 'potato',
-            point: { x: -2093, y: 46, z: 4064 },
-            coordinates: { x: -2091, y: 47, z: 4064 }
-        },
-
-
-
-
-        '成熟收穫 小麥': {
-            actionType: 'warp',
-            target: '/warp MikeDaGiGi_4',
-            cropName: 'wheat',
-            coordinates: { x: -10, y: 60, z: 20 }
-        },
-        '成熟收穫 胡蘿蔔': {
-            actionType: 'warp',
-            target: '/warp MikeDaGiGi_4',
-            cropName: 'carrot',
-            coordinates: { x: 50, y: 60, z: 80 }
-        },
-
-        // 教學任務，先讓牠 idle 保持在原地
-        '宣告領地': { actionType: 'idle' },
-        '放置 儲物箱': { actionType: 'idle' }
-    },
-
-    // 黑名單：只要「目標」或「任務」包含這些字，一律跳過
-    SKIP_KEYWORDS: [
-        '黑石',
-        '玄武岩',
-        '挖取 青金石'
-    ]
+    pollMs: 5000,
+    acceptAttempts: 3,
+    acceptVerifyMs: 6000,          // 點地板後等側邊欄出現任務的時間
+    acceptRetryCooldownMs: 60000,  // 連續接不到時，隔多久再試
+    stepFailCooldownMs: 60000,     // 步驟失敗（例如走不到）後，隔多久重來
+    skipCooldownMs: 20000,
+    gotoTimeoutMs: 60000,
+    progressPollMs: 2000,
+    // 任務完成後等獎金與抽獎加碼入帳：至少等 minMs；餘額與抽獎訊息安靜 quietMs 才算發完；最多等 maxMs
+    payout: { minMs: 10000, quietMs: 20000, maxMs: 180000 },
+    homeWaitMs: config.TELEPORT_WAIT_MS
 };
 
-// 💡 引入狀態機
-const STATES = {
-    IDLE: 'IDLE',         // 閒置/等待中
-    TRAVELING: 'TRAVELING', // 正在移動/傳送中
-    FARMING: 'FARMING',     // 正在專心採收中
-    MINING: 'MINING'        // 正在挖礦/挖土中
+// 接任務時手上拿的東西：優先空手，沒有空格才拿這些沒有右鍵功能的普通方塊
+const PLAIN_BLOCKS = new Set([
+    'dirt', 'coarse_dirt', 'grass_block', 'cobblestone', 'stone', 'cobbled_deepslate', 'deepslate',
+    'netherrack', 'andesite', 'diorite', 'granite', 'tuff', 'sand', 'gravel', 'sandstone'
+]);
+
+// 抽獎期間出現這些字的訊息，代表還在發獎，延後判定
+const PAYOUT_ACTIVITY_PATTERN = /抽|獎|加碼/;
+
+const state = {
+    running: false,
+    bot: null,
+    generation: 0,
+    lastSkipAt: 0,
+    notified: new Set() // 已私訊過的提醒，同一件事不重複洗版
 };
 
-let currentState = STATES.IDLE;
-let isTaskLoopRunning = false;
-let checkInterval = null;
-let lastSkipTime = 0;
-let lastUnknownTarget = ''; // 已提示過的未知任務目標，避免每 5 秒重複洗版
-let lastTargetString = ''; // 紀錄上一次的目標字串，用來比對任務是否真的「換了」
-
-/**
- * 深度遍歷 NBT 物件，將所有藏在裡面的 text 提取出來
- */
-function extractTextFromNBT(obj) {
-    let text = '';
-    if (!obj || typeof obj !== 'object') return text;
-
-    // 如果發現有 text 屬性，且它是個字串物件 (prismarine-nbt 格式)
-    if (obj.text && obj.text.value) {
-        text += obj.text.value + ' ';
-    } else if (typeof obj.text === 'string') {
-        text += obj.text + ' ';
-    }
-
-    // 繼續遞迴尋找子節點
-    for (const key in obj) {
-        if (obj[key] && typeof obj[key] === 'object') {
-            text += extractTextFromNBT(obj[key]);
-        }
-    }
-    return text;
+function isTaskLoopRunning() {
+    return state.running;
 }
 
 /**
- * 針對 Teams 進行結構化掃描，同時抓取「任務」與「目標」
+ * @param {import('mineflayer').Bot} bot
+ * @returns {boolean} 是否真的啟動（已在運行時回傳 false）
  */
-function getCurrentTask(bot) {
-    const teams = bot.teams;
-    if (!teams) return null;
+function startTaskLoop(bot) {
+    if (state.running) return false;
+    state.running = true;
+    state.bot = bot;
+    state.notified.clear();
+    const generation = ++state.generation;
+    const isActive = () => state.running && state.generation === generation;
 
-    let taskName = null;
-    let targetName = null;
+    console.log('🔄 [任務] 任務模式啟動。');
+    runLoop(bot, isActive).catch((err) => console.error('❌ [任務] 循環意外結束：', err));
+    return true;
+}
 
-    // 1. 遍歷每一個獨立的 team 節點，這樣才能保留行與行之間的獨立性
-    for (const teamName in teams) {
-        const team = teams[teamName];
+function stopTaskLoop() {
+    if (!state.running) return;
+    state.running = false;
+    state.generation += 1;
+    farmingModule.stopFarmingLoop();
+    haltBot(state.bot);
+    state.bot = null;
+    console.log('🛑 [任務] 任務模式已停止。');
+}
 
-        // 轉成字串並清理顏色代碼
-        const teamStr = JSON.stringify(team).replace(/§[0-9a-fk-or]/gi, '');
+/** 等待指定時間，任務模式停止時立刻結束。 */
+function pause(ms, isActive) {
+    return waitForCondition(() => !isActive(), ms, () => false, 200);
+}
 
-        // 只抽取中文字、數字、基本符號與斜線
-        const matchChinese = teamStr.match(/[\u4e00-\u9fa5【】\d\/:\s]+/g);
-        if (!matchChinese) continue;
+function notifyOnce(bot, key, text) {
+    if (state.notified.has(key)) return;
+    state.notified.add(key);
+    console.log(`📨 [任務] ${text}`);
+    notifyMaster(bot, text);
+}
 
-        const cleanLine = matchChinese.join('').replace(/\s+/g, ' ').trim();
+function readTask(bot) {
+    const sidebar = readSidebar(bot);
+    return sidebar ? parseTaskSidebar(sidebar.lines.map((line) => line.text)) : null;
+}
 
-        // 2. 抓取【任務】行
-        if (cleanLine.includes('任務') && !taskName) {
-            // 支援格式："任務 【1/15】宣告領地" 或 "任務 【地獄工程 IV】"
-            // 先拿到「任務」後面的所有字
-            const taskMatch = cleanLine.match(/任務\s*[:：]?\s*(.+)/);
-            if (taskMatch && taskMatch[1]) {
-                taskName = taskMatch[1].trim();
+async function runLoop(bot, isActive) {
+    let lastWaitingLog = '';
+    const logWaiting = (key, text) => {
+        if (lastWaitingLog === key) return;
+        lastWaitingLog = key;
+        console.log(text);
+    };
+
+    while (isActive()) {
+        try {
+            const info = readTask(bot);
+            if (!info || info.status === 'unknown') {
+                logWaiting('unknown', '⏳ [任務] 讀不到側邊欄的任務資訊，等待中...（/info 可以開關側邊欄）');
+            } else if (info.status === 'none') {
+                logWaiting(`none:${info.taskName}`, `⏳ [任務] 目前不能接任務（${describeTask(info)}），等待中...`);
+            } else if (info.status === 'available') {
+                lastWaitingLog = '';
+                await acceptTask(bot, isActive);
+                continue;
+            } else {
+                await handleActiveTask(bot, info, isActive, logWaiting);
             }
+        } catch (err) {
+            console.error('❌ [任務] 處理任務時發生錯誤：', errorMessage(err));
+            farmingModule.stopFarmingLoop();
+            haltBot(bot);
         }
+        await pause(TASK_CONFIG.pollMs, isActive);
+    }
+}
 
-        // 3. 抓取【目標】行
-        if (cleanLine.includes('目標') && !targetName) {
-            // 支援格式："目標 放置 儲物箱 0 / 1" 或 "目標: 破壞 黑石 0 / 256"
-            const targetMatch = cleanLine.match(/目標\s*[:：]?\s*(.+)/);
-            if (targetMatch && targetMatch[1]) {
-                targetName = targetMatch[1].trim();
-            }
+// ---------- 接任務 ----------
+
+/**
+ * 切到空手；快捷欄沒空格時改拿普通方塊。
+ * @returns {boolean}
+ */
+function holdEmptyHand(bot) {
+    const start = bot.inventory.hotbarStart;
+    for (let i = 0; i < 9; i++) {
+        if (!bot.inventory.slots[start + i]) {
+            bot.setQuickBarSlot(i);
+            return true;
         }
     }
-
-    // 4. 如果兩個都抓到了（或者至少抓到任務是無），就整合輸出
-    if (taskName || targetName) {
-        // 判定是否為無任務狀態
-        if (taskName && (taskName.includes('【無】') || taskName.includes('未接'))) {
-            return { task: '無', target: '無' };
+    for (let i = 0; i < 9; i++) {
+        const item = bot.inventory.slots[start + i];
+        if (item && PLAIN_BLOCKS.has(item.name)) {
+            bot.setQuickBarSlot(i);
+            return true;
         }
+    }
+    return false;
+}
 
-        return {
-            task: taskName || '未知任務',
-            target: targetName || '未知目標'
-        };
+/**
+ * 蹲下並左鍵點腳下地板。左鍵 = 送出「開始挖掘」後立刻「取消挖掘」，不會真的把地板挖掉。
+ * @returns {Promise<boolean>} 是否有點下去（不代表伺服器有接受）
+ */
+async function clickFloor(bot) {
+    if (!holdEmptyHand(bot)) {
+        notifyOnce(bot, 'accept:no-hand', '要接任務，但快捷欄沒有空格，也沒有泥土、圓石這類普通方塊可以拿。');
+        return false;
     }
 
+    const floor = bot.blockAt(bot.entity.position.floored().offset(0, -1, 0));
+    // hardness 0 的方塊（花草之類）一按就壞，不能拿來點
+    if (!floor || floor.boundingBox !== 'block' || !(floor.hardness > 0)) {
+        notifyOnce(bot, 'accept:no-floor', `要接任務，但腳下不是可以點的地板（${floor ? floor.name : '沒有方塊'}）。`);
+        return false;
+    }
+
+    bot.setControlState('sneak', true);
+    try {
+        await bot.waitForTicks(2);
+        await bot.lookAt(floor.position.offset(0.5, 1, 0.5), true);
+        bot._client.write('block_dig', { status: 0, location: floor.position, face: 1 });
+        bot.swingArm();
+        bot._client.write('block_dig', { status: 1, location: floor.position, face: 1 });
+        await bot.waitForTicks(5);
+    } finally {
+        bot.setControlState('sneak', false);
+    }
+    console.log(`👆 [任務] 已蹲下左鍵點擊地板（${floor.name}）`);
+    return true;
+}
+
+async function acceptTask(bot, isActive) {
+    console.log('✨ [任務] 目前沒有任務，嘗試接取...');
+    for (let attempt = 1; attempt <= TASK_CONFIG.acceptAttempts && isActive(); attempt++) {
+        if (!(await clickFloor(bot))) break;
+
+        const accepted = await waitForCondition(
+            () => {
+                const info = readTask(bot);
+                return Boolean(info) && info.status !== 'available';
+            },
+            TASK_CONFIG.acceptVerifyMs,
+            () => !isActive(),
+            500
+        );
+        if (accepted) {
+            state.notified.delete('accept:failed');
+            state.notified.delete('accept:no-hand');
+            state.notified.delete('accept:no-floor');
+            const info = readTask(bot);
+            console.log(`✅ [任務] 接到任務：${info ? describeTask(info) : '（讀不到）'}`);
+            return;
+        }
+        console.log(`⚠️ [任務] 第 ${attempt} 次點擊後側邊欄沒有變化`);
+    }
+
+    if (!isActive()) return;
+    notifyOnce(bot, 'accept:failed', '接不到任務，之後每分鐘再試一次。');
+    await pause(TASK_CONFIG.acceptRetryCooldownMs, isActive);
+}
+
+// ---------- 執行任務 ----------
+
+async function handleActiveTask(bot, info, isActive, logWaiting) {
+    const rule = findTaskRule(TASKS, info);
+    const label = describeTask(info);
+
+    if (!rule) {
+        notifyOnce(bot, `unknown:${info.taskName}|${info.targetName}`,
+            `遇到還沒設定的任務：${label}。請加到 tasks.js，或手動 /qskip。`);
+        return;
+    }
+
+    if (rule.skip) {
+        if (Date.now() - state.lastSkipAt > TASK_CONFIG.skipCooldownMs) {
+            console.log(`⏭️ [任務] 設定為跳過：${label}，執行 /qskip`);
+            bot.chat('/qskip');
+            state.lastSkipAt = Date.now();
+        }
+        return;
+    }
+
+    if (rule.idle) {
+        logWaiting(`idle:${label}`, `💤 [任務] 設定為原地等待：${label}`);
+        return;
+    }
+
+    // 剛完成的任務可能還在側邊欄停留一下，不要重跑步驟
+    if (info.total && info.progress >= info.total) {
+        logWaiting(`full:${label}`, `⏳ [任務] 進度已滿，等待側邊欄更新：${label}`);
+        return;
+    }
+
+    console.log(`📋 [任務] 開始執行：${label}`);
+    try {
+        await runSteps(bot, rule.steps || [], isActive);
+    } catch (err) {
+        farmingModule.stopFarmingLoop();
+        haltBot(bot);
+        if (!isActive()) return;
+        notifyOnce(bot, `step-failed:${label}`, `任務步驟失敗：${errorMessage(err)}，1 分鐘後重試。`);
+        await pause(TASK_CONFIG.stepFailCooldownMs, isActive);
+        return;
+    }
+    if (!isActive()) return;
+
+    const ending = await waitForTaskEnd(bot, info, isActive);
+    farmingModule.stopFarmingLoop();
+    haltBot(bot);
+    if (!ending || !isActive()) return;
+
+    console.log('🎰 [任務] 任務結束，等待獎金與抽獎加碼入帳...');
+    const endEmeralds = await waitForPayout(bot, isActive);
+    if (!isActive()) return;
+
+    reportResult(bot, ending.last, ending.baselineEmeralds, endEmeralds);
+    state.notified.delete(`step-failed:${label}`);
+
+    console.log(`🏠 [任務] 回家待命：${config.TASK_HOME_COMMAND}`);
+    bot.chat(config.TASK_HOME_COMMAND);
+    await pause(TASK_CONFIG.homeWaitMs, isActive);
+}
+
+async function runSteps(bot, steps, isActive) {
+    let standAt = null;
+    for (const step of steps) {
+        if (!isActive()) return;
+
+        if (step.cmd) {
+            console.log(`💬 [任務步驟] 送出：${step.cmd}`);
+            bot.chat(step.cmd);
+        } else if (step.goto) {
+            await goToBlock(bot, step.goto, isActive);
+            standAt = step.goto;
+            if (step.face) await face(bot, step.face);
+        } else if (step.face) {
+            await face(bot, step.face);
+        } else if (step.farm) {
+            if (!farmingModule.startFarmingLoop(bot, step.farm, { at: step.at, standAt })) {
+                throw new Error(`farm 步驟設定錯誤：${JSON.stringify(step)}`);
+            }
+        } else if (step.wait === undefined) {
+            throw new Error(`看不懂的步驟：${JSON.stringify(step)}`);
+        }
+
+        if (step.wait) await pause(step.wait * 1000, isActive);
+    }
+}
+
+async function goToBlock(bot, [x, y, z], isActive) {
+    console.log(`🚶 [任務步驟] 走到 (${x}, ${y}, ${z})`);
+    const movements = new Movements(bot);
+    movements.canDig = false;
+    movements.allow1by1towers = false;
+    movements.scafoldingBlocks = [];
+    bot.pathfinder.setMovements(movements);
+    try {
+        await withTimeout(bot.pathfinder.goto(new GoalBlock(x, y, z)), TASK_CONFIG.gotoTimeoutMs, 'GotoTimeout');
+    } catch (err) {
+        haltBot(bot);
+        throw new Error(`走不到 (${x}, ${y}, ${z})：${errorMessage(err)}`);
+    } finally {
+        bot.pathfinder.setMovements(new Movements(bot));
+    }
+    await centerOnBlock(bot, x, z, isActive);
+}
+
+/** pathfinder 只保證站在那一格，這裡蹲著小步走到正中央。 */
+async function centerOnBlock(bot, x, z, isActive) {
+    const target = new Vec3(x + 0.5, 0, z + 0.5);
+    bot.setControlState('sneak', true);
+    try {
+        for (let i = 0; i < 40 && isActive(); i++) {
+            const position = bot.entity.position;
+            const dx = target.x - position.x;
+            const dz = target.z - position.z;
+            if (Math.hypot(dx, dz) < 0.15) break;
+            await bot.look(Math.atan2(-dx, -dz), bot.entity.pitch, true);
+            bot.setControlState('forward', true);
+            await bot.waitForTicks(1);
+        }
+    } finally {
+        bot.setControlState('forward', false);
+        bot.setControlState('sneak', false);
+    }
+}
+
+async function face(bot, [yawDeg, pitchDeg]) {
+    const { yaw, pitch } = fromMinecraftAngles(yawDeg, pitchDeg);
+    await bot.look(yaw, pitch, true);
+    console.log(`🧭 [任務步驟] 面向 ${yawDeg} / ${pitchDeg}`);
+}
+
+/**
+ * 等到進度滿，或側邊欄換成別的任務／尚無任務。
+ * @returns {Promise<{last: object, baselineEmeralds: number|null}|null>}
+ *   last：任務結束前最後一次看到的資訊；
+ *   baselineEmeralds：進度還沒滿時最後看到的餘額（本金可能和進度滿同時入帳，所以不用 last 的餘額）；
+ *   被停止時回傳 null
+ */
+async function waitForTaskEnd(bot, startInfo, isActive) {
+    let last = startInfo;
+    let baselineEmeralds = startInfo.emeralds;
+    console.log(`⏳ [任務] 等待完成：${describeTask(startInfo)}`);
+
+    while (isActive()) {
+        const info = readTask(bot);
+        if (info && info.status === 'active' && isSameTask(info, startInfo)) {
+            if (info.progress !== last.progress) {
+                console.log(`📈 [任務] 進度 ${info.progress} / ${info.total}`);
+            }
+            last = info;
+            if (info.total && info.progress >= info.total) return { last, baselineEmeralds };
+            if (info.emeralds !== null) baselineEmeralds = info.emeralds;
+        } else if (info && info.status !== 'unknown') {
+            return { last, baselineEmeralds };
+        }
+        await pause(TASK_CONFIG.progressPollMs, isActive);
+    }
     return null;
 }
 
 /**
- * 模擬 SHIFT + 右鍵點擊地板（安全空手版）
+ * 等綠寶石餘額和抽獎訊息都安靜下來，回傳最後的餘額。
+ * 期間把聊天裡的抽獎訊息、標題、開啟的視窗印出來，方便之後確認抽獎格式。
  */
-async function acceptNewTask(bot) {
-    console.log('✨ [任務] 偵測到當前無任務，嘗試接取任務...');
-    bot.setQuickBarSlot(4);
-    await bot.waitForTicks(2);
-    await bot.lookAt(bot.entity.position.offset(0, -1, 0.5));
-    bot.setControlState('sneak', true);
-    await bot.waitForTicks(2);
+async function waitForPayout(bot, isActive) {
+    const { minMs, quietMs, maxMs } = TASK_CONFIG.payout;
+    const startedAt = Date.now();
+    let lastActivityAt = startedAt;
+    let lastEmeralds = readTask(bot)?.emeralds ?? null;
 
-    const block = bot.blockAt(bot.entity.position.offset(0, -1, 0.5));
-    if (block) {
-        try {
-            bot.swingArm('right');
-            await bot.activateBlock(block);
-            console.log(`👌 [任務] 已空手執行 SHIFT+右鍵 點擊地板 (方塊: ${block.name})`);
-        } catch (err) {
-            console.log('❌ [任務] 點擊地面失敗：', err.message);
+    const onMessage = (message) => {
+        if (PAYOUT_ACTIVITY_PATTERN.test(message)) lastActivityAt = Date.now();
+    };
+    const onTitle = (text, type) => {
+        console.log(`🎰 [抽獎] 標題(${type})：${text}`);
+        lastActivityAt = Date.now();
+    };
+    const onWindowOpen = (window) => {
+        const items = window.containerItems().map((item) => `${item.displayName}x${item.count}`).join('、');
+        console.log(`🎰 [抽獎] 開啟視窗：${window.title}｜${items || '（空）'}`);
+        lastActivityAt = Date.now();
+    };
+    bot.on('messagestr', onMessage);
+    bot.on('title', onTitle);
+    bot.on('windowOpen', onWindowOpen);
+
+    try {
+        while (isActive()) {
+            const now = Date.now();
+            const emeralds = readTask(bot)?.emeralds ?? null;
+            if (emeralds !== null && emeralds !== lastEmeralds) {
+                console.log(`💰 [任務] 綠寶石餘額 ${lastEmeralds?.toLocaleString() ?? '?'} → ${emeralds.toLocaleString()}`);
+                lastEmeralds = emeralds;
+                lastActivityAt = now;
+            }
+            const elapsed = now - startedAt;
+            if (elapsed >= maxMs) break;
+            if (elapsed >= minMs && now - lastActivityAt >= quietMs) break;
+            await pause(1000, isActive);
         }
+    } finally {
+        bot.removeListener('messagestr', onMessage);
+        bot.removeListener('title', onTitle);
+        bot.removeListener('windowOpen', onWindowOpen);
     }
-    await bot.waitForTicks(5);
-    bot.setControlState('sneak', false);
+    return lastEmeralds;
 }
 
-function startTaskLoop(bot, miningModule) {
-    if (isTaskLoopRunning) return;
-    isTaskLoopRunning = true;
-    console.log('🔄 [任務系統] 狀態機自動管理已啟動。');
-
-    async function runCheck() {
-        if (!isTaskLoopRunning) return;
-
-        try {
-            if (currentState === STATES.TRAVELING) {
-                console.log('⏳ [任務系統] 狀態：傳送/移動中，暫不打擾。');
-                checkInterval = setTimeout(runCheck, 5000);
-                return;
-            }
-
-            const taskInfo = getCurrentTask(bot);
-            if (!taskInfo) {
-                checkInterval = setTimeout(runCheck, 5000);
-                return;
-            }
-
-            // 狀況 1：無任務
-            if (taskInfo.task === '無') {
-                if (currentState !== STATES.IDLE) {
-                    farmingModule.stopFarmingLoop();
-                    if (miningModule) miningModule.stopLoop(bot);
-                    currentState = STATES.IDLE;
-                    lastTargetString = '';
-                }
-                await acceptNewTask(bot);
-                checkInterval = setTimeout(runCheck, 5000);
-                return;
-            }
-
-            // 1. 核心過濾
-            const cleanTargetText = taskInfo.target
-                .replace(/[\d\/]+/g, '')
-                .replace(/[:\s【】]+/g, '')
-                .trim();
-
-            // 2. 關鍵鎖定：如果狀態已經是 FARMING，且純文字目標沒變，直接 return
-            if (currentState === STATES.FARMING && lastTargetString === cleanTargetText && cleanTargetText !== '') {
-                checkInterval = setTimeout(runCheck, 5000);
-                return;
-            }
-
-            console.log(`----------------------------------------`);
-            console.log(`📋 [任務狀態] 目前狀態：【${currentState}】`);
-            console.log(`🎯 [任務追蹤] 目前目標：【${taskInfo.target}】(過濾後: ${cleanTargetText})`);
-            console.log(`----------------------------------------`);
-
-            // 狀況 2：黑名單與未定義跳過
-            const shouldSkip = TASK_CONFIG.SKIP_KEYWORDS.some(keyword =>
-                taskInfo.task.includes(keyword) || taskInfo.target.includes(keyword)
-            );
-
-            let allowedAction = null;
-            for (const key in TASK_CONFIG.ALLOWED_TARGETS) {
-                if (taskInfo.target.includes(key)) {
-                    allowedAction = TASK_CONFIG.ALLOWED_TARGETS[key];
-                    break;
-                }
-            }
-
-            if (shouldSkip) {
-                const now = Date.now();
-                if (now - lastSkipTime > 20000) {
-                    console.log(`⚠️ [任務決策] 不符效益，執行 /qskip...`);
-                    farmingModule.stopFarmingLoop();
-                    bot.chat('/qskip');
-                    lastSkipTime = now;
-                    currentState = STATES.IDLE;
-                    lastTargetString = '';
-                }
-                checkInterval = setTimeout(runCheck, 5000);
-                return;
-            }
-
-            if (!allowedAction) {
-                // 不能直接 return：那樣不會排下一次檢查，任務循環會悄悄停掉
-                if (lastUnknownTarget !== taskInfo.target) {
-                    console.log(`⚠️ [任務決策] 【${taskInfo.target}】未包含在黑名單/白名單，請手動新增任務清單（持續等待任務變更）`);
-                    lastUnknownTarget = taskInfo.target;
-                }
-                checkInterval = setTimeout(runCheck, 5000);
-                return;
-            }
-            lastUnknownTarget = '';
-
-            // 3. 狀況 3：有目標且需要傳送
-            if (allowedAction.actionType === 'warp') {
-                currentState = STATES.TRAVELING;
-                farmingModule.stopFarmingLoop();
-
-                console.log(`🚀 [任務動作] 執行傳送指令：${allowedAction.target}`);
-                bot.chat(allowedAction.target);
-
-                // 給予充足的 4 秒傳送與區塊載入時間
-                await new Promise(resolve => setTimeout(resolve, 4000));
-
-                if (allowedAction.point) {
-                    console.log(`🦅 [任務動作] 啟動導航...`);
-
-                    const { GoalBlock } = require('mineflayer-pathfinder').goals;
-                    const movements = new (require('mineflayer-pathfinder').Movements)(bot, require('minecraft-data')(bot.version));
-
-                    // 魔改飛行參數
-                    movements.gravity = 0;
-                    movements.flyingCost = 1;
-                    movements.canDig = false;
-
-                    bot.pathfinder.setMovements(movements);
-
-                    const vec3 = require('vec3');
-                    const standPos = new vec3(allowedAction.point.x, allowedAction.point.y, allowedAction.point.z);
-                    bot.pathfinder.setGoal(new GoalBlock(standPos.x, standPos.y, standPos.z));
-
-                    // 監聽距離
-                    await new Promise((resolve) => {
-                        let failSafeCounter = 0;
-
-                        const timer = setInterval(() => {
-                            const distance = bot.entity.position.distanceTo(standPos);
-                            failSafeCounter++;
-
-                            // 如果距離 1.5 格內，或是高度很接近且平面距離很近，就算抵達
-                            if (distance <= 1.5) {
-                                console.log(`📌 [導航] 物理距離確認抵達！(剩餘 ${distance.toFixed(2)} 格)`);
-                                clearInterval(timer);
-                                resolve();
-                                return;
-                            }
-
-                            // 超時安全鎖 30 秒
-                            if (failSafeCounter >= 150) {
-                                console.log(`⏳ [導航] 導航超時安全鎖觸發，強制就地交棒！`);
-                                clearInterval(timer);
-                                resolve();
-                                return;
-                            }
-                        }, 200);
-                    });
-
-                    // 徹底重設 Pathfinder，並還原 Movements 物理環境！
-                    console.log(`🔄 [導航] 正在解除導航模式並釋放 BOT 物理控制權...`);
-                    bot.pathfinder.stop(); // 使用 stop 徹底中斷尋路事件
-                    bot.pathfinder.setGoal(null);
-
-                    // 還原成正常的生存模式走路參數，允許 BOT 破壞方塊與受重力影響
-                    const defaultMovements = new (require('mineflayer-pathfinder').Movements)(bot, require('minecraft-data')(bot.version));
-                    bot.pathfinder.setMovements(defaultMovements);
-
-                    // 確保BOT沒有卡在飄浮狀態，關閉跳躍控制
-                    bot.setControlState('jump', false);
-                    await bot.waitForTicks(5);
-                }
-
-                // 確保切換狀態
-                lastTargetString = cleanTargetText;
-                currentState = STATES.FARMING;
-
-                console.log('🔓 [任務系統] 狀態已成功切換為 FARMING！');
-
-                // 💡 修正點 3：用 setImmediate 或是稍微 delay 1 顯示格，給予底層物理引擎釋放控制權的時間
-                setImmediate(() => {
-                    // 💡 關鍵傳參：第四個參數傳入一個箭頭函式 () => { ... }
-                    farmingModule.startFarmingLoop(bot, allowedAction.cropName, allowedAction, () => {
-                        console.log('🧠 [任務系統] 收到農夫模組回報完工！正在重設狀態機...');
-
-                        // 更新主程式的狀態機，讓一切歸零，等待下一次自動檢查
-                        if (checkInterval) clearTimeout(checkInterval);
-                        currentState = STATES.IDLE;
-                        lastTargetString = '';
-
-                        // 讓 BOT 完全立定，清除殘留的 pathfinder 尋路與按鍵
-                        bot.pathfinder.stop();
-                        bot.pathfinder.setGoal(null);
-                        bot.clearControlStates();
-                    });
-                });
-            }
-
-            else if (allowedAction.actionType === 'execute' && allowedAction.target === 'go') {
-                lastTargetString = cleanTargetText;
-                currentState = STATES.MINING;
-                // fsm.startLoop 會自己設定 isLoopRunning，先設成 true 會讓它以為已在運行而略過
-                if (!miningModule.state.isLoopRunning) {
-                    miningModule.startLoop(bot);
-                }
-            }
-
-        } catch (error) {
-            console.error('❌ [任務系統] 迴圈執行發生異常:', error);
-        }
-
-        checkInterval = setTimeout(runCheck, 5000);
+function reportResult(bot, lastInfo, startEmeralds, endEmeralds) {
+    const name = lastInfo.taskName;
+    if (startEmeralds === null || endEmeralds === null) {
+        notifyMaster(bot, `任務 ${name} 結束了，但讀不到綠寶石餘額，無法計算收入。`);
+        return;
     }
 
-    checkInterval = setTimeout(runCheck, 5000);
+    const earned = endEmeralds - startEmeralds;
+    if (earned <= 0) {
+        notifyMaster(bot, `任務 ${name} 結束了，但綠寶石沒有增加（可能逾期或被跳過）。`);
+        return;
+    }
+
+    const reward = lastInfo.reward;
+    const detail = reward && earned >= reward
+        ? `（本金 ${reward.toLocaleString()}＋加碼 ${(earned - reward).toLocaleString()}）`
+        : '';
+    notifyMaster(bot, `✅ 任務 ${name} 完成，綠寶石 +${earned.toLocaleString()}${detail}，餘額 ${endEmeralds.toLocaleString()}。`);
 }
 
-function stopTaskLoop() {
-    if (checkInterval) clearTimeout(checkInterval); // 💡 配合 setTimeout 改用 clearTimeout
-    isTaskLoopRunning = false;
-    currentState = STATES.IDLE;
-    lastTargetString = '';
-    lastUnknownTarget = '';
-    console.log('🛑 [任務] 任務自動管理系統已停止。');
-}
-
-module.exports = { startTaskLoop, stopTaskLoop, getCurrentTask };
+module.exports = { startTaskLoop, stopTaskLoop, isTaskLoopRunning, TASK_CONFIG };

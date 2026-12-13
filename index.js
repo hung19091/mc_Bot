@@ -7,10 +7,13 @@ const taskManager = require('./taskManager');
 const { tossAllItems } = require('./items');
 const { parseMasterMessage, isMasterTeleportRequest } = require('./chatCommands');
 const { installSidebarTracker, readSidebar } = require('./scoreboard');
+const { toMinecraftAngles } = require('./utils');
 
 let reconnectAttempts = 0;
 // 斷線時若主循環正在跑，重連後自動恢復
 let resumeLoopAfterReconnect = false;
+// 斷線時若任務模式正在跑，重連後自動恢復
+let resumeTaskAfterReconnect = false;
 
 /**
  * 建立 bot 實例並安裝插件與事件；斷線重連時會再呼叫一次。
@@ -34,8 +37,12 @@ function installBotEventHandlers(bot) {
     reconnectAttempts = 0;
     bot.pathfinder.setMovements(new Movements(bot));
 
-    // BOT 登入後自動開啟任務循環；任務需要挖土時透過 fsm 啟動主循環
-    taskManager.startTaskLoop(bot, fsm);
+    if (resumeTaskAfterReconnect || config.TASK_AUTO_START) {
+      resumeTaskAfterReconnect = false;
+      console.log('📋 [系統] 進入任務模式。');
+      taskManager.startTaskLoop(bot);
+      return;
+    }
 
     if (resumeLoopAfterReconnect) {
       resumeLoopAfterReconnect = false;
@@ -62,7 +69,10 @@ function installBotEventHandlers(bot) {
   bot.on('end', (reason) => {
     console.log('🔌 [斷線] 連線結束：', reason);
     // 任務循環綁著舊的 bot，重連後會在新 bot 的 spawn 重新啟動
-    taskManager.stopTaskLoop();
+    if (taskManager.isTaskLoopRunning()) {
+      resumeTaskAfterReconnect = true;
+      taskManager.stopTaskLoop();
+    }
     if (fsm.state.isLoopRunning) {
       resumeLoopAfterReconnect = true;
       fsm.stopLoop();
@@ -97,7 +107,7 @@ function logChatMessage(msg, position) {
 }
 
 const MASTER_REPLIES = {
-  help: '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）'
+  help: '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）'
 };
 
 /**
@@ -128,6 +138,44 @@ function dumpSidebar(bot) {
 
 function replyMaster(bot, text) {
   bot.chat(`/m ${config.MY_MASTER_ID} ${text}`);
+}
+
+/** 挖土和任務互斥：切到其他工作前先關掉任務模式。 */
+function stopTaskMode() {
+  if (taskManager.isTaskLoopRunning()) taskManager.stopTaskLoop();
+}
+
+/**
+ * task 指令：沒在跑就進入任務模式（會先停掉挖土），在跑就關掉。
+ * @param {import('mineflayer').Bot} bot
+ */
+function toggleTaskMode(bot) {
+  if (taskManager.isTaskLoopRunning()) {
+    taskManager.stopTaskLoop();
+    replyMaster(bot, '收到，已關閉任務模式。');
+    return;
+  }
+  if (fsm.state.isLoopRunning) fsm.stopLoop();
+  taskManager.startTaskLoop(bot);
+  replyMaster(bot, '收到，進入任務模式：自動接任務、做完回報並回家待命。再私訊 task 或 stop 可關閉。');
+}
+
+/**
+ * here 指令：讀主人目前的位置與面向，印出可以直接貼進 tasks.js 的 goto 設定。
+ * @param {import('mineflayer').Bot} bot
+ */
+function reportMasterSpot(bot) {
+  const master = bot.players[config.MY_MASTER_ID] && bot.players[config.MY_MASTER_ID].entity;
+  if (!master) {
+    replyMaster(bot, '看不到你，請站到我附近再私訊 here。');
+    return;
+  }
+
+  const position = master.position.floored();
+  const { yaw, pitch } = toMinecraftAngles(master.yaw, master.pitch);
+  const snippet = `{ goto: [${position.x}, ${position.y}, ${position.z}], face: [${yaw}, ${pitch}] },`;
+  console.log(`📍 [here] 可以直接貼進 tasks.js 的 steps：\n    ${snippet}`);
+  replyMaster(bot, `已印在小黑窗：${snippet}`);
 }
 
 /**
@@ -170,11 +218,13 @@ function handleChatMessage(bot, msg, position) {
         replyMaster(bot, '我已經在執行中了。');
         return;
       }
+      stopTaskMode();
       replyMaster(bot, '收到，準備開始挖土。');
       fsm.startLoop(bot);
       return;
 
     case 'storage':
+      stopTaskMode();
       if (!fsm.state.isLoopRunning) {
         fsm.startLoop(bot);
       }
@@ -183,16 +233,26 @@ function handleChatMessage(bot, msg, position) {
       return;
 
     case 'stop':
+      stopTaskMode();
       fsm.stopLoop();
       replyMaster(bot, '收到，已停止工作。');
       return;
 
     case 'throw':
+      stopTaskMode();
       throwAllItems(bot);
       return;
 
     case 'board':
       dumpSidebar(bot);
+      return;
+
+    case 'task':
+      toggleTaskMode(bot);
+      return;
+
+    case 'here':
+      reportMasterSpot(bot);
       return;
 
     default:

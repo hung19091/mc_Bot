@@ -70,4 +70,39 @@ function notifyMaster(bot, text) {
     } catch (e) { }
 }
 
-module.exports = { sleep, withTimeout, waitForCondition, haltBot, errorMessage, notifyMaster };
+// 角度換算：遊戲 F3 的 Facing（度）與 mineflayer 的 yaw/pitch（弧度）。
+// F3：yaw 0 = 南、90 = 西、±180 = 北，pitch 正值往下看；
+// mineflayer：yaw 0 = 北、逆時針增加，pitch 正值往上看（同 mineflayer/lib/conversions）。
+const toDegrees = (rad) => rad * 180 / Math.PI;
+const toRadians = (deg) => deg * Math.PI / 180;
+const round1 = (value) => Math.round(value * 10) / 10 || 0;
+
+/**
+ * @param {number} yaw mineflayer yaw（弧度）
+ * @param {number} pitch mineflayer pitch（弧度）
+ * @returns {{yaw: number, pitch: number}} F3 的角度，yaw 介於 -180 ~ 180
+ */
+function toMinecraftAngles(yaw, pitch) {
+    const mcYaw = ((180 - toDegrees(yaw)) % 360 + 540) % 360 - 180;
+    return { yaw: round1(mcYaw), pitch: round1(-toDegrees(pitch)) };
+}
+
+/**
+ * @param {number} yawDeg F3 的左右角度
+ * @param {number} pitchDeg F3 的上下角度
+ * @returns {{yaw: number, pitch: number}} mineflayer 用的弧度
+ */
+function fromMinecraftAngles(yawDeg, pitchDeg) {
+    return { yaw: toRadians(180 - yawDeg), pitch: toRadians(-pitchDeg) };
+}
+
+module.exports = {
+    sleep,
+    withTimeout,
+    waitForCondition,
+    haltBot,
+    errorMessage,
+    notifyMaster,
+    toMinecraftAngles,
+    fromMinecraftAngles
+};

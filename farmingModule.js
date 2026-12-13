@@ -1,107 +1,82 @@
-let isFarming = false;
+// 骨粉流定點採收：站在固定位置，作物一長（metadata > 0）就隔空採收。
+// 什麼時候停由任務系統決定（看側邊欄進度），這裡只負責一直採。
+const { Vec3 } = require('vec3');
+const { goals: { GoalBlock }, Movements } = require('mineflayer-pathfinder');
+
+const FARM_CONFIG = {
+    tickMs: 200,
+    maxDriftBlocks: 2.0, // 被推離站立點超過這個距離才走回去
+    lookEveryTicks: 5,
+    logEveryTicks: 15
+};
+
 let farmInterval = null;
 
 /**
- * 骨粉流專用定點站樁農夫模組
+ * @param {import('mineflayer').Bot} bot
+ * @param {string} cropName 方塊名稱（包含比對），例如 potato
+ * @param {{at: number[], standAt?: number[]|null}} options at：作物座標；standAt：站立點（被推走時走回來）
+ * @returns {boolean} 是否成功啟動
  */
-function startFarmingLoop(bot, targetCrop, config) {
-    if (isFarming) return;
-    isFarming = true;
-    console.log(`🌱 [定點農夫] 骨粉流自動採收 【${targetCrop}】 啟動！`);
-
-    let internalCropName = targetCrop;
-
-    const maxAge = (internalCropName === 'nether_wart') ? 3 : 7;
-    const vec3 = require('vec3');
-
-    if (!config || !config.point || !config.coordinates) {
-        console.log('❌ [定點農夫] 錯誤：配置缺少 point 或 coordinates！');
-        isFarming = false;
-        return;
+function startFarmingLoop(bot, cropName, { at, standAt = null }) {
+    stopFarmingLoop();
+    if (!Array.isArray(at) || at.length !== 3) {
+        console.log('❌ [定點農夫] 設定缺少作物座標 at: [x, y, z]');
+        return false;
     }
 
-    const standPos = new vec3(config.point.x, config.point.y, config.point.z);
-    const targetPos = new vec3(config.coordinates.x, config.coordinates.y, config.coordinates.z);
+    const targetPos = new Vec3(at[0], at[1], at[2]);
+    const standPos = standAt ? new Vec3(standAt[0] + 0.5, standAt[1], standAt[2] + 0.5) : null;
+    let ticks = 0;
+    let busy = false; // 上一次採收還沒結束時不重複下指令
 
-    let logCounter = 0;
-    let lookTimeout = 0;
-
-    // 將 bot.on 移出 setInterval，在啟動模組時「只註冊一次」
-    currentMessageListener = function (message) {
-        if (message.includes('獲得了') && message.includes('任務獎勵')) {
-            console.log('🎉 [定點農夫] 偵測到任務完成訊息！');
-
-            // 1. 先停掉農夫自己
-            stopFarmingLoop(bot);
-
-            // 2. 執行外部傳進來的通知（讓主程式重設狀態機）
-            if (typeof onFinished === 'function') {
-                onFinished();
-            }
-        }
-    };
-    bot.on('messagestr', currentMessageListener);
+    console.log(`🌱 [定點農夫] 開始定點採收【${cropName}】(${at.join(', ')})`);
 
     farmInterval = setInterval(async () => {
-        // 💡 修正點 1：放寬安全站立點限制。只要在 2 格內都可以直接採收！
-        // 如果超過 2 格（通常是被怪推走），才啟動路徑尋找修正。
-        const currentDistance = bot.entity.position.distanceTo(standPos);
-        if (currentDistance > 2.0) {
+        if (busy) return;
+        ticks += 1;
+
+        if (standPos && bot.entity.position.distanceTo(standPos) > FARM_CONFIG.maxDriftBlocks) {
             if (!bot.pathfinder.isMoving()) {
-                console.log(`⚠️ [定點農夫] 偏離過遠 (${currentDistance.toFixed(2)}格)，正在導航回站立點...`);
-                const { GoalBlock } = require('mineflayer-pathfinder').goals;
-                const movements = new (require('mineflayer-pathfinder').Movements)(bot, require('minecraft-data')(bot.version));
+                console.log('⚠️ [定點農夫] 被推離站立點，走回去...');
+                const movements = new Movements(bot);
                 movements.canDig = false;
                 bot.pathfinder.setMovements(movements);
-                bot.pathfinder.setGoal(new GoalBlock(standPos.x, standPos.y, standPos.z));
+                bot.pathfinder.setGoal(new GoalBlock(standAt[0], standAt[1], standAt[2]));
             }
-            return; // 偏離過遠時才不採收
-        }
-
-        // 💡 修正點 3：降低看方塊的頻率，每 1 秒（每5次循環）看一次就好，防止 lookAt 阻塞事件監聽
-        lookTimeout++;
-        if (lookTimeout % 5 === 0) {
-            bot.lookAt(targetPos.offset(0.5, 0.3, 0.5), true); // 第二個參數 true 代表瞬間轉頭不緩衝
-        }
-
-        // 3. 取得作物方塊狀態
-        const currentBlock = bot.blockAt(targetPos);
-
-        logCounter++;
-        if (logCounter % 15 === 0 && currentBlock) {
-            console.log(`🔍 [農夫顯微鏡] 目標方塊:【${currentBlock.name}】, 狀態值(metadata):【${currentBlock.metadata}】`);
-        }
-
-        if (!currentBlock) return;
-
-        // 💡 修正點 2 的檢查：支援精確對比或包含關係
-        if (currentBlock.name !== internalCropName && !currentBlock.name.includes(internalCropName)) {
-            // 如果地上的方塊是空氣(air)，代表被採收了但還沒種下去，等待下一輪
             return;
         }
 
-        // 4. 不論是否完全成熟，隔空秒破壞
-        if (currentBlock.metadata > 0) {
-            try {
-                // 如果目前的 pathfinder 還在微調殘留中，強行停止它，專心挖掘
-                if (bot.pathfinder.isMoving()) {
-                    bot.pathfinder.stop();
-                }
-
-                // 第二個參數 true 代表強行無視視線遮擋檢查
-                await bot.dig(currentBlock, true);
-                console.log(`⚡ [定點農夫] 成功隔空採收成熟的 ${currentBlock.name}！`);
-            } catch (err) {
-                // 捕捉挖掘衝突 (例如方塊在挖掘途中剛好變了)
-            }
+        if (ticks % FARM_CONFIG.lookEveryTicks === 0) {
+            bot.lookAt(targetPos.offset(0.5, 0.3, 0.5), true).catch(() => { });
         }
-    }, 200);
+
+        const block = bot.blockAt(targetPos);
+        if (ticks % FARM_CONFIG.logEveryTicks === 0 && block) {
+            console.log(`🔍 [定點農夫] 目標方塊【${block.name}】metadata=${block.metadata}`);
+        }
+        // 空氣代表剛採完還沒長，等下一輪
+        if (!block || !block.name.includes(cropName) || block.metadata <= 0) return;
+
+        busy = true;
+        try {
+            if (bot.pathfinder.isMoving()) bot.pathfinder.setGoal(null);
+            await bot.dig(block, true); // true：不檢查視線，隔空採收
+            console.log(`⚡ [定點農夫] 採收 ${block.name}`);
+        } catch (err) {
+            // 挖到一半方塊變了之類的，下一輪再試
+        } finally {
+            busy = false;
+        }
+    }, FARM_CONFIG.tickMs);
+    return true;
 }
 
 function stopFarmingLoop() {
-    if (farmInterval) clearInterval(farmInterval);
-    isFarming = false;
-    console.log('🛑 [定點農夫] 已停止站樁採收。');
+    if (!farmInterval) return;
+    clearInterval(farmInterval);
+    farmInterval = null;
+    console.log('🛑 [定點農夫] 已停止定點採收。');
 }
 
 module.exports = { startFarmingLoop, stopFarmingLoop };
