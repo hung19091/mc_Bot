@@ -37,6 +37,20 @@ test('任務中死亡：重生後 /back；停止後不再處理', async () => {
     active = false;
 });
 
+test('跳過次數用完：記下 10 分鐘內不再 /qskip，其他訊息不理', () => {
+    const bot = createBot();
+    const remove = taskManager.installSkipWatcher(bot, () => true);
+
+    bot.emit('messagestr', '[任務] 任務 冷卻中... 00:58');
+    assert.ok(taskManager.getSkipBlockedUntil() <= Date.now());
+
+    bot.emit('messagestr', '[任務] 您沒有任務跳過次數了！');
+    const blockedMs = taskManager.getSkipBlockedUntil() - Date.now();
+    assert.ok(blockedMs > taskManager.TASK_CONFIG.skipExhaustedRetryMs - 1000);
+    assert.ok(blockedMs <= taskManager.TASK_CONFIG.skipExhaustedRetryMs);
+    remove();
+});
+
 test('短時間內死太多次：私訊主人，不再 /back', async () => {
     taskManager.DEATH_RECOVERY.backDelayMs = 10;
     const bot = createBot();

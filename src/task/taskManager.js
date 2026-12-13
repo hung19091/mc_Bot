@@ -18,9 +18,14 @@ const state = {
     bot: null,
     generation: 0,
     lastSkipAt: 0,
+    skipBlockedUntil: 0,
     notices: null,
-    removeDeathRecovery: null
+    removeDeathRecovery: null,
+    removeSkipWatcher: null
 };
+
+// 伺服器回「[任務] 您沒有任務跳過次數了！」時的關鍵字
+const SKIP_EXHAUSTED_TEXT = '沒有任務跳過次數';
 
 // 任務中死亡：重生後 /back 回到死亡地點，繼續原本的工作（例如骨粉定點會自己踏回去）。
 // 短時間內一直死代表那裡有危險（火、岩漿、怪），停下來讓主人處理，不要一直送死。
@@ -48,6 +53,7 @@ function startTaskLoop(bot) {
     console.log('🔄 [任務] 任務模式啟動。');
     state.notices = createNotices(bot);
     state.removeDeathRecovery = installDeathRecovery(bot, isActive);
+    state.removeSkipWatcher = installSkipWatcher(bot, isActive);
     runLoop(bot, isActive, state.notices).catch((err) => console.error('❌ [任務] 循環意外結束：', err));
     return true;
 }
@@ -60,6 +66,8 @@ function stopTaskLoop() {
     haltBot(state.bot);
     if (state.removeDeathRecovery) state.removeDeathRecovery();
     state.removeDeathRecovery = null;
+    if (state.removeSkipWatcher) state.removeSkipWatcher();
+    state.removeSkipWatcher = null;
     state.bot = null;
     state.notices = null;
     console.log('🛑 [任務] 任務模式已停止。');
@@ -107,6 +115,25 @@ function installDeathRecovery(bot, isActive) {
         bot.removeListener('death', onDeath);
         bot.removeListener('spawn', onSpawn);
     };
+}
+
+/**
+ * 監聽「跳過次數用完」的系統訊息：之後一段時間不再送 /qskip，時間到再試一次。
+ * 回傳移除監聽的函式。
+ * @param {import('mineflayer').Bot} bot
+ * @param {() => boolean} isActive
+ */
+function installSkipWatcher(bot, isActive) {
+    const onMessage = (message) => {
+        if (!isActive() || !String(message).includes(SKIP_EXHAUSTED_TEXT)) return;
+        const alreadyBlocked = Date.now() < state.skipBlockedUntil;
+        state.skipBlockedUntil = Date.now() + TASK_CONFIG.skipExhaustedRetryMs;
+        if (!alreadyBlocked) {
+            console.log(`🚫 [任務] 跳過次數用完，${TASK_CONFIG.skipExhaustedRetryMs / 60000} 分鐘後再試 /qskip`);
+        }
+    };
+    bot.on('messagestr', onMessage);
+    return () => bot.removeListener('messagestr', onMessage);
 }
 
 /** tasks.js 更新後呼叫：之前提醒過的事（沒設定的任務、步驟失敗）重新允許提醒。 */
@@ -164,6 +191,12 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
     }
 
     if (rule.skip) {
+        const blockedMs = state.skipBlockedUntil - Date.now();
+        if (blockedMs > 0) {
+            logWaiting(`skip-exhausted:${label}`,
+                `💤 [任務] 想跳過「${label}」但次數用完，約 ${Math.ceil(blockedMs / 60000)} 分鐘後再試`);
+            return;
+        }
         if (Date.now() - state.lastSkipAt > TASK_CONFIG.skipCooldownMs) {
             console.log(`⏭️ [任務] 設定為跳過：${label}，執行 /qskip`);
             bot.chat('/qskip');
@@ -234,4 +267,8 @@ async function storeAtBase(bot, isActive) {
     console.log(stored ? '✅ [任務] 存倉完成，在基地待命' : '⚠️ [任務] 存倉沒有完成，在基地待命');
 }
 
-module.exports = { startTaskLoop, stopTaskLoop, isTaskLoopRunning, resetTaskNotices, installDeathRecovery, DEATH_RECOVERY, TASK_CONFIG };
+module.exports = {
+    startTaskLoop, stopTaskLoop, isTaskLoopRunning, resetTaskNotices,
+    installDeathRecovery, installSkipWatcher, DEATH_RECOVERY, TASK_CONFIG,
+    getSkipBlockedUntil: () => state.skipBlockedUntil
+};

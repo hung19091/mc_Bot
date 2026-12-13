@@ -13,6 +13,7 @@ const TASK_CONFIG = {
     acceptRetryCooldownMs: 60000,  // 連續接不到時，隔多久再試
     stepFailCooldownMs: 60000,     // 步驟失敗（例如走不到）後，隔多久重來
     skipCooldownMs: 20000,
+    skipExhaustedRetryMs: 10 * 60 * 1000, // 伺服器說跳過次數用完，隔這麼久再試 /qskip
     gotoTimeoutMs: 60000,
     gotoMaxDistance: 100,          // goto 只用來在傳送點附近走位，超過這個距離視為傳送失敗
     gotoThinkTimeoutMs: 15000,     // pathfinder 預設 5 秒算不出路線就放棄，地獄地形複雜，放寬一點
