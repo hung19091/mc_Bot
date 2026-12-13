@@ -1,6 +1,6 @@
 // 任務走位：goto 走到指定格並站到正中央；face 轉向 F3 角度。
 const { Vec3 } = require('vec3');
-const { goals: { GoalBlock }, Movements } = require('mineflayer-pathfinder');
+const { goals: { GoalBlock, GoalNear }, Movements } = require('mineflayer-pathfinder');
 const { withTimeout, haltBot, errorMessage, fromMinecraftAngles } = require('../core/utils');
 const { TASK_CONFIG, positionText } = require('./shared');
 
@@ -16,6 +16,35 @@ async function goToBlock(bot, [x, y, z], isActive) {
 
     checkStandable(bot, x, y, z);
 
+    // ① 尋路到那一格
+    let pathError = await pathTo(bot, new GoalBlock(x, y, z));
+    if (pathError && isActive()) {
+        // ② 目標格本身算不出來（例如踏板、裝置旁邊、樓梯上有天花板），先繞到旁邊 2 格內，
+        //    讓 pathfinder 負責繞開牆壁；最後一小段才直走
+        console.log(`🚶 [任務步驟] 到不了那一格（${errorMessage(pathError)}），先走到旁邊`);
+        const nearError = await pathTo(bot, new GoalNear(x, y, z, TASK_CONFIG.nearRange));
+        if (nearError) console.log(`⚠️ [任務步驟] 走到旁邊也失敗：${errorMessage(nearError)}`);
+    }
+    if (!isActive()) return;
+
+    if (pathError && !isOnBlock(bot, x, y, z)) {
+        // ③ 近距離直走：物理引擎會自動踏上樓梯、半磚
+        const remaining = horizontalDistance(bot, x, z);
+        const reached = remaining <= TASK_CONFIG.directWalkMaxDistance
+            && await walkStraightTo(bot, x, y, z, isActive);
+        if (!isActive()) return;
+        if (!reached) {
+            throw new Error(`從 ${hereText} 走不到 (${x}, ${y}, ${z})，停在 ${positionText(bot)}：${errorMessage(pathError)}`);
+        }
+    }
+    await centerOnBlock(bot, x, z, isActive);
+}
+
+/**
+ * 用 pathfinder 走到目標：不准挖、不准疊方塊、可以開門。
+ * @returns {Promise<Error|null>} 失敗時回傳錯誤
+ */
+async function pathTo(bot, goal) {
     const movements = new Movements(bot);
     movements.canDig = false;
     movements.allow1by1towers = false;
@@ -24,28 +53,21 @@ async function goToBlock(bot, [x, y, z], isActive) {
     bot.pathfinder.setMovements(movements);
     const previousThinkTimeout = bot.pathfinder.thinkTimeout;
     bot.pathfinder.thinkTimeout = TASK_CONFIG.gotoThinkTimeoutMs;
-    let pathError = null;
     try {
-        await withTimeout(bot.pathfinder.goto(new GoalBlock(x, y, z)), TASK_CONFIG.gotoTimeoutMs, 'GotoTimeout');
+        await withTimeout(bot.pathfinder.goto(goal), TASK_CONFIG.gotoTimeoutMs, 'GotoTimeout');
+        return null;
     } catch (err) {
         haltBot(bot);
-        pathError = err;
+        return err;
     } finally {
         bot.pathfinder.thinkTimeout = previousThinkTimeout;
         bot.pathfinder.setMovements(new Movements(bot));
     }
+}
 
-    if (pathError) {
-        if (!isActive()) return;
-        // pathfinder 上樓梯要「跳」，樓梯上方有天花板時會判定沒路；近距離改成直接走過去，物理引擎會自動踏上樓梯
-        const remaining = horizontalDistance(bot, x, z);
-        const reached = remaining <= TASK_CONFIG.directWalkMaxDistance
-            && await walkStraightTo(bot, x, y, z, isActive);
-        if (!reached) {
-            throw new Error(`從 ${hereText} 走不到 (${x}, ${y}, ${z})，停在 ${positionText(bot)}：${errorMessage(pathError)}`);
-        }
-    }
-    await centerOnBlock(bot, x, z, isActive);
+function isOnBlock(bot, x, y, z) {
+    const position = bot.entity.position;
+    return Math.floor(position.x) === x && Math.floor(position.z) === z && Math.abs(position.y - y) < 1;
 }
 
 /**
@@ -80,18 +102,29 @@ function horizontalDistance(bot, x, z) {
  * @returns {Promise<boolean>} 是否走到目標那一格
  */
 async function walkStraightTo(bot, x, y, z, isActive) {
-    console.log(`🚶 [任務步驟] 算不出路線，改為直接走向 (${x}, ${y}, ${z})`);
+    console.log(`🚶 [任務步驟] 最後一段改為直接走向 (${x}, ${y}, ${z})`);
     const deadline = Date.now() + TASK_CONFIG.directWalkTimeoutMs;
     let lastPosition = bot.entity.position.clone();
     let stuckTicks = 0;
+    // 一段時間內離目標沒有變近，就是被牆擋住了：直接放棄，不要一直撞
+    let bestDistance = horizontalDistance(bot, x, z);
+    let lastImprovedAt = Date.now();
 
     try {
         while (isActive() && Date.now() < deadline) {
             const position = bot.entity.position;
             const dx = x + 0.5 - position.x;
             const dz = z + 0.5 - position.z;
-            if (Math.hypot(dx, dz) < 0.4 && Math.abs(position.y - y) < 1) {
+            const distance = Math.hypot(dx, dz);
+            if (distance < 0.4 && Math.abs(position.y - y) < 1) {
                 return true;
+            }
+            if (distance < bestDistance - 0.1) {
+                bestDistance = distance;
+                lastImprovedAt = Date.now();
+            } else if (Date.now() - lastImprovedAt > TASK_CONFIG.directWalkStuckMs) {
+                console.log(`⚠️ [任務步驟] 直走被擋住，離目標還有 ${distance.toFixed(1)} 格`);
+                return false;
             }
 
             await bot.look(Math.atan2(-dx, -dz), 0, true);
