@@ -129,6 +129,14 @@ async function runLoop(bot, isActive, notices) {
                 logWaiting('unknown', '⏳ [任務] 讀不到側邊欄的任務資訊，等待中...（/info 可以開關側邊欄）');
             } else if (info.status === 'none') {
                 logWaiting(`none:${info.taskName}`, `⏳ [任務] 目前不能接任務（${describeTask(info)}），等待中...`);
+            } else if (info.status === 'cooldown') {
+                // 倒數每秒都在變，不能拿時間當成「同一件事」的判斷，不然會一直印
+                const waitMs = info.cooldownMs === null
+                    ? TASK_CONFIG.pollMs
+                    : Math.min(info.cooldownMs + TASK_CONFIG.cooldownExtraMs, TASK_CONFIG.cooldownMaxWaitMs);
+                logWaiting('cooldown', `⏳ [任務] 任務冷卻中，${Math.ceil(waitMs / 1000)} 秒後再看任務清單`);
+                await pause(waitMs, isActive);
+                continue;
             } else if (info.status === 'available') {
                 lastWaitingLog = '';
                 await acceptTask(bot, isActive, notices);

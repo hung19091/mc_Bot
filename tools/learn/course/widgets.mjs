@@ -5,6 +5,7 @@ const SIDEBAR_PRESETS = {
   "進行中（銅製，真實畫面）": "▲ 你位於 分流37-主世界\n綠寶石 ＄1,118,058元\n▲ 任務 【銅製工藝】 IV\n目標: 合成物品時消耗 銅製物品 0 / 128\n獎勵: ＄6,222元\n期限: 1:53:25 下個任務 08:26\n/qskip 跳過任務剩餘5次",
   "可接取（真實畫面）": "▲ 你位於 分流37-主世界\n綠寶石 ＄1,118,058元\n▲ 任務 尚無任務 可接取\n目標: 蹲下+左鍵 接取新任務\n/qskip 跳過任務剩餘5次",
   "歌萊果": "綠寶石 ＄1,118,058元\n▲ 任務 【終界農場 IV】\n目標: 成熟收穫 歌萊花、歌萊果 37 / 128\n獎勵: ＄6,222元",
+  "冷卻中（真實畫面）": "綠寶石 ＄1,118,058元\n▲ 任務 冷卻中... 00:58\n目標: 請稍候片刻。",
   "還沒設定的任務（自己編的）": "綠寶石 ＄1,118,058元\n▲ 任務 【礦工之路 IV】\n目標: 挖取 鑽石礦 0 / 64\n獎勵: ＄9,000元",
 };
 
@@ -12,6 +13,7 @@ const STATUS_TEXT = {
   active: "active 進行中 → 找 tasks.js 規則來做",
   available: "available 可接取 → 蹲下左鍵點地板接任務",
   none: "none 沒任務也不能接 → 等待",
+  cooldown: "cooldown 冷卻中 → 讀出剩餘時間，睡到倒數結束再看",
   unknown: "unknown 讀不到任務行 → 等待（/info 可以開關側邊欄）",
 };
 
@@ -27,6 +29,7 @@ export default {
         ["taskName", info.taskName || "（空）"],
         ["targetName", info.targetName || "（空）"],
         ["進度", info.total ? `${info.progress} / ${info.total}` : "—"],
+        ["cooldownMs 冷卻剩餘", info.cooldownMs === null ? "—" : `${info.cooldownMs / 1000} 秒`],
         ["reward 本金", info.reward ?? "—"],
         ["emeralds 餘額", info.emeralds ?? "—"],
       ];

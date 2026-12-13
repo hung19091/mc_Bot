@@ -18,8 +18,9 @@ function toNumber(text) {
 
 /**
  * @typedef {object} TaskInfo
- * @property {'unknown'|'available'|'none'|'active'} status
- *   unknown：側邊欄沒有任務行；available：可以接任務；none：沒任務也不能接（冷卻中）；active：進行中
+ * @property {'unknown'|'available'|'none'|'cooldown'|'active'} status
+ *   unknown：側邊欄沒有任務行；available：可以接任務；none：沒任務也不能接；
+ *   cooldown：「任務 冷卻中... 00:58」，倒數完才能接下一個；active：進行中
  * @property {string} taskName   例如「【銅製工藝】 IV」
  * @property {string} target     目標整行，例如「合成物品時消耗 銅製物品 0 / 128」
  * @property {string} targetName 去掉進度的目標，例如「合成物品時消耗 銅製物品」
@@ -27,7 +28,15 @@ function toNumber(text) {
  * @property {number|null} total
  * @property {number|null} reward   任務本金
  * @property {number|null} emeralds 目前綠寶石餘額
+ * @property {number|null} cooldownMs 冷卻剩下的毫秒數（只有 cooldown 時才有）
  */
+
+/** 「00:58」「1:02:03」→ 毫秒；讀不到回傳 null。 */
+function parseClock(text) {
+    const match = /(\d+(?::\d{1,2}){1,2})/.exec(text);
+    if (!match) return null;
+    return match[1].split(':').reduce((total, part) => total * 60 + Number(part), 0) * 1000;
+}
 
 /**
  * @param {string[]} lines 側邊欄由上到下的每行文字
@@ -42,7 +51,8 @@ function parseTaskSidebar(lines) {
         progress: null,
         total: null,
         reward: null,
-        emeralds: null
+        emeralds: null,
+        cooldownMs: null
     };
     let hasTaskLine = false;
 
@@ -72,6 +82,9 @@ function parseTaskSidebar(lines) {
 
     if (!hasTaskLine) {
         info.status = 'unknown';
+    } else if (info.taskName.includes('冷卻中')) {
+        info.status = 'cooldown';
+        info.cooldownMs = parseClock(info.taskName);
     } else if (info.taskName.includes('尚無任務')) {
         const canAccept = /可接取|接取新任務/.test(`${info.taskName} ${info.target}`);
         info.status = canAccept ? 'available' : 'none';

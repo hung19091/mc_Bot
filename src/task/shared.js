@@ -6,6 +6,8 @@ const { waitForCondition, notifyMaster } = require('../core/utils');
 
 const TASK_CONFIG = {
     pollMs: 5000,
+    cooldownExtraMs: 2000,         // 任務冷卻倒數結束後多等一下，側邊欄更新比較慢
+    cooldownMaxWaitMs: 10 * 60 * 1000, // 一次最多睡這麼久（倒數讀錯也不會睡太久）
     acceptAttempts: 3,
     acceptVerifyMs: 6000,          // 點地板後等側邊欄出現任務的時間
     acceptRetryCooldownMs: 60000,  // 連續接不到時，隔多久再試

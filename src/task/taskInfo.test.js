@@ -31,8 +31,17 @@ test('parseTaskSidebar 解析進行中的任務、進度、本金與餘額', () 
         progress: 0,
         total: 128,
         reward: 6222,
-        emeralds: 1118058
+        emeralds: 1118058,
+        cooldownMs: null
     });
+});
+
+test('parseTaskSidebar 認得冷卻中並讀出剩餘時間', () => {
+    const cooldown = parseTaskSidebar(['▲ 任務 冷卻中... 00:58', '目標: 請稍候片刻。']);
+    assert.strictEqual(cooldown.status, 'cooldown');
+    assert.strictEqual(cooldown.cooldownMs, 58000);
+    assert.strictEqual(parseTaskSidebar(['▲ 任務 冷卻中... 1:02:03']).cooldownMs, 3723000);
+    assert.strictEqual(parseTaskSidebar(['▲ 任務 冷卻中...']).cooldownMs, null);
 });
 
 test('parseTaskSidebar 認得可接取、冷卻中與沒有任務行', () => {
