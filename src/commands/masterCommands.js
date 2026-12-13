@@ -6,9 +6,10 @@ const taskManager = require('../task/taskManager');
 const { tossAllItems } = require('../core/items');
 const { readSidebar } = require('../core/scoreboard');
 const { toMinecraftAngles } = require('../core/utils');
+const { reloadTaskRules, describeReload } = require('../task/taskRules');
 const { parseMasterMessage, isMasterTeleportRequest } = require('./chatCommands');
 
-const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）';
+const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）';
 
 function replyMaster(bot, text) {
   bot.chat(`/m ${config.MY_MASTER_ID} ${text}`);
@@ -76,6 +77,22 @@ function reportMasterSpot(bot) {
   const snippet = `{ goto: [${position.x}, ${position.y}, ${position.z}], face: [${yaw}, ${pitch}] },`;
   console.log(`📍 [here] 可以直接貼進 tasks.js 的 steps：\n    ${snippet}`);
   replyMaster(bot, `已印在小黑窗：${snippet}`);
+}
+
+/**
+ * tasks.js 重新讀取後的回報：小黑窗印出全部錯誤，私訊主人摘要。存檔自動更新與 reload 指令共用。
+ * @param {import('mineflayer').Bot|null} bot 還沒登入時只印小黑窗
+ * @param {{ok: boolean, count: number, errors: string[]}} result
+ */
+function announceTaskReload(bot, result) {
+  if (result.ok) {
+    console.log(`📋 [任務規則] 已重新讀取 tasks.js，共 ${result.count} 條。`);
+    taskManager.resetTaskNotices();
+  } else {
+    console.log(`❌ [任務規則] tasks.js 有錯，繼續用舊規則（${result.count} 條）：`);
+    for (const error of result.errors) console.log(`    - ${error}`);
+  }
+  if (bot && bot.entity) replyMaster(bot, describeReload(result));
 }
 
 /**
@@ -161,9 +178,13 @@ function handleChatMessage(bot, msg, position) {
       reportMasterSpot(bot);
       return;
 
+    case 'reload':
+      announceTaskReload(bot, reloadTaskRules());
+      return;
+
     default:
       replyMaster(bot, HELP_TEXT);
   }
 }
 
-module.exports = { handleChatMessage, replyMaster };
+module.exports = { handleChatMessage, replyMaster, announceTaskReload };

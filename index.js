@@ -5,10 +5,13 @@ const { pathfinder, Movements } = require('mineflayer-pathfinder');
 const config = require('./config');
 const fsm = require('./src/mining/fsm');
 const taskManager = require('./src/task/taskManager');
-const { handleChatMessage } = require('./src/commands/masterCommands');
+const { handleChatMessage, announceTaskReload } = require('./src/commands/masterCommands');
+const { reloadTaskRules, watchTaskRules } = require('./src/task/taskRules');
 const { installSidebarTracker } = require('./src/core/scoreboard');
 const { chatToText } = require('./src/core/windowText');
 
+// 目前連線中的 bot；tasks.js 自動更新時用它私訊主人（斷線重連會換成新的實例）
+let currentBot = null;
 let reconnectAttempts = 0;
 // 斷線時若主循環正在跑，重連後自動恢復
 let resumeLoopAfterReconnect = false;
@@ -21,6 +24,7 @@ let resumeTaskAfterReconnect = false;
  */
 function createBotInstance() {
   const bot = mineflayer.createBot(config.BOT_OPTIONS);
+  currentBot = bot;
   bot.loadPlugin(pathfinder);
   installSidebarTracker(bot);
   installBotEventHandlers(bot);
@@ -114,5 +118,9 @@ function logChatMessage(msg, position) {
 
   console.log(`💬 [聊天:${position}] ${msg}`);
 }
+
+// 任務規則：啟動時讀一次，之後存檔自動更新（不用重開 BOT）
+announceTaskReload(null, reloadTaskRules());
+watchTaskRules((result) => announceTaskReload(currentBot, result));
 
 createBotInstance();

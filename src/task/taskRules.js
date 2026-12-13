@@ -1,0 +1,167 @@
+// tasks.js 的讀取、格式檢查與熱更新：存檔後自動重新讀取，格式有錯就繼續用舊規則。
+const fs = require('fs');
+const path = require('path');
+
+const TASKS_PATH = path.resolve(__dirname, '../../tasks.js');
+const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn']);
+const WATCH_DEBOUNCE_MS = 500; // 編輯器存檔常連發好幾個事件，等安靜下來再讀
+
+let currentRules = [];
+let registry = null;
+
+function getRegistry() {
+    if (!registry) {
+        const { BOT_OPTIONS } = require('../../config');
+        registry = require('prismarine-registry')(BOT_OPTIONS.version);
+    }
+    return registry;
+}
+
+const isCoords = (value) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
+
+/**
+ * 檢查規則格式，回傳錯誤訊息清單（空陣列代表沒問題）。
+ * @param {unknown} rules tasks.js 匯出的內容
+ * @param {object} [blockRegistry] 用來確認方塊名稱，預設依 config 的版本
+ * @returns {string[]}
+ */
+function validateTaskRules(rules, blockRegistry = getRegistry()) {
+    if (!Array.isArray(rules)) return ['tasks.js 要匯出一個陣列（module.exports = [ ... ]）'];
+
+    const errors = [];
+    rules.forEach((rule, index) => {
+        const where = `第 ${index + 1} 條`;
+        if (!rule || typeof rule !== 'object') {
+            errors.push(`${where} 不是 { ... } 物件`);
+            return;
+        }
+        const label = `${where}（${[].concat(rule.match ?? '沒有 match').join('+')}）`;
+        if (!rule.match || rule.match.length === 0) errors.push(`${label} 缺少 match`);
+
+        const modes = ['skip', 'idle', 'steps'].filter((key) => rule[key]);
+        if (modes.length !== 1) errors.push(`${label} skip／idle／steps 要剛好寫一種`);
+        if (rule.steps && !Array.isArray(rule.steps)) {
+            errors.push(`${label} steps 要是陣列`);
+            return;
+        }
+
+        (rule.steps || []).forEach((step, stepIndex) => {
+            const stepLabel = `${label} 第 ${stepIndex + 1} 步`;
+            if (!step || typeof step !== 'object') {
+                errors.push(`${stepLabel} 不是 { ... } 物件`);
+                return;
+            }
+            for (const key of Object.keys(step)) {
+                if (!STEP_KEYS.has(key)) errors.push(`${stepLabel} 看不懂的欄位 ${key}`);
+            }
+            if (step.goto !== undefined && !isCoords(step.goto)) errors.push(`${stepLabel} goto 要是 [x, y, z]`);
+            if (step.face !== undefined && !(Array.isArray(step.face) && step.face.length === 2)) {
+                errors.push(`${stepLabel} face 要是 [yaw, pitch]`);
+            }
+            if (step.wait !== undefined && !(Number(step.wait) >= 0)) errors.push(`${stepLabel} wait 要是秒數`);
+            if (step.farm && !isCoords(step.at)) errors.push(`${stepLabel} farm 缺少 at: [x, y, z]`);
+            if (step.harvest !== undefined) {
+                if (!Array.isArray(step.harvest) || step.harvest.length === 0) {
+                    errors.push(`${stepLabel} harvest 要是方塊名稱陣列`);
+                } else {
+                    for (const name of [...step.harvest, ...(step.notOn || [])]) {
+                        if (!blockRegistry.blocksByName[name]) errors.push(`${stepLabel} 沒有這種方塊：${name}`);
+                    }
+                }
+            }
+        });
+    });
+    return errors;
+}
+
+/**
+ * 重新讀取 tasks.js（不用重開 BOT）並檢查格式。不會更動目前使用中的規則。
+ * @param {string} [filePath]
+ * @returns {{rules: object[]|null, errors: string[]}}
+ */
+function loadTaskRules(filePath = TASKS_PATH) {
+    const resolved = require.resolve(filePath);
+    delete require.cache[resolved];
+    let rules;
+    try {
+        rules = require(resolved);
+    } catch (err) {
+        delete require.cache[resolved];
+        // 語法錯誤的行號只在 stack 第一行，例如 "G:\...\tasks.js:88"
+        const line = String(err.stack || '').match(/\.js:(\d+)/);
+        return { rules: null, errors: [`語法錯誤${line ? `（第 ${line[1]} 行附近）` : ''}：${err.message}`] };
+    }
+    const errors = validateTaskRules(rules);
+    return { rules: errors.length === 0 ? rules : null, errors };
+}
+
+/**
+ * 讀取並套用 tasks.js。有錯時保留舊規則。
+ * @returns {{ok: boolean, count: number, errors: string[]}}
+ */
+function reloadTaskRules(filePath = TASKS_PATH) {
+    const { rules, errors } = loadTaskRules(filePath);
+    if (rules) currentRules = rules;
+    return { ok: Boolean(rules), count: currentRules.length, errors };
+}
+
+/** 目前使用中的規則。 */
+function getTaskRules() {
+    return currentRules;
+}
+
+/** 組出要給主人看的一行說明（私訊有長度限制，錯誤最多列 3 條）。 */
+function describeReload({ ok, count, errors }) {
+    if (ok) return `✅ 任務規則已更新（共 ${count} 條）。`;
+    const shown = errors.slice(0, 3).map((text) => text.slice(0, 80)).join('；');
+    const more = errors.length > 3 ? `…等 ${errors.length} 個問題` : '';
+    return `❌ tasks.js 有錯，繼續用舊規則（${count} 條）：${shown}${more}`;
+}
+
+let watcher = null;
+
+/**
+ * 監看 tasks.js，存檔後自動重新讀取。監看資料夾而不是檔案本身：
+ * 有些編輯器存檔是「寫新檔再改名」，直接監看檔案會在第一次存檔後失效。
+ * @param {(result: {ok: boolean, count: number, errors: string[]}) => void} onReload
+ * @param {string} [filePath]
+ */
+function watchTaskRules(onReload, filePath = TASKS_PATH) {
+    if (watcher) return;
+    const fileName = path.basename(filePath);
+    let timer = null;
+    let lastContent = fs.readFileSync(filePath, 'utf8');
+
+    watcher = fs.watch(path.dirname(filePath), (eventType, changed) => {
+        if (changed !== fileName) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+            let content;
+            try {
+                content = fs.readFileSync(filePath, 'utf8');
+            } catch (err) {
+                return; // 改名存檔的中間狀態，檔案暫時不存在
+            }
+            if (content === lastContent) return; // 只是存檔沒改內容
+            lastContent = content;
+            onReload(reloadTaskRules(filePath));
+        }, WATCH_DEBOUNCE_MS);
+    });
+    watcher.on('error', (err) => console.error('❌ [任務規則] 無法監看 tasks.js：', err.message));
+}
+
+function unwatchTaskRules() {
+    if (watcher) watcher.close();
+    watcher = null;
+}
+
+module.exports = {
+    TASKS_PATH,
+    validateTaskRules,
+    loadTaskRules,
+    reloadTaskRules,
+    getTaskRules,
+    describeReload,
+    watchTaskRules,
+    unwatchTaskRules
+};

@@ -54,6 +54,9 @@ function createNotices(bot) {
         },
         clear(...keys) {
             for (const key of keys) sent.delete(key);
+        },
+        clearAll() {
+            sent.clear();
         }
     };
 }

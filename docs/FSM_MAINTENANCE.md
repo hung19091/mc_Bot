@@ -40,6 +40,7 @@ src/mining/（挖土主循環）：
 src/task/（任務模式）：
 - taskManager.js：主迴圈（讀側邊欄 → 接任務／執行／收尾）
 - taskInfo.js：側邊欄解析與規則配對（純函式）
+- taskRules.js：讀取與檢查 tasks.js，存檔自動更新
 - shared.js：TASK_CONFIG 與共用小工具
 - accept.js：蹲下左鍵接任務
 - steps.js：執行 tasks.js 的步驟；movement.js：goto 走位與 face
@@ -113,6 +114,7 @@ flowchart TD
 - board：把右側側邊欄每一行原文依畫面順序印在小黑窗（scoreboard.js 的 readSidebar），並私訊回報任務／目標行；用來收集任務格式
 - task：開關任務模式（與挖土互斥；go / storage / stop / throw 會先關掉任務模式）
 - here：讀主人目前位置與 F3 面向，印出可貼進 tasks.js 的 `{ goto, face }` 設定（主人要在 BOT 視距內）
+- reload：手動重新讀取 tasks.js（平常存檔就會自動更新，這是備用）
 
 ### 任務模式（taskManager.js）
 
@@ -120,6 +122,7 @@ flowchart TD
 - 流程：側邊欄「尚無任務 可接取」→ 空手（或拿普通方塊）蹲下左鍵點腳下地板（block_dig 開始後立刻取消，不會挖壞）→ 確認側邊欄出現任務，最多 3 次 → 執行步驟 → 進度滿或任務換掉 → 等餘額與抽獎訊息安靜 20 秒（最多 3 分鐘）→ 私訊收入（餘額差，扣掉本金即加碼）→ TASK_HOME_COMMAND 回家
 - 側邊欄由 scoreboard.js 自行追蹤：mineflayer 4.37 在 1.20.3+ 收不到 scoreboard_score（封包沒有 action 欄位），不能用 bot.scoreboard.sidebar.items
 - 解析在 taskInfo.js（純函式，有測試）；config：TASK_AUTO_START、TASK_HOME_COMMAND
+- tasks.js 不用重開 BOT：taskRules.js 監看檔案，存檔後重新讀取並檢查格式，私訊主人結果；語法或格式有錯時繼續用舊規則，小黑窗列出每個錯誤。正在跑的任務不打斷，新規則從下一次判斷開始用；要讓正在跑的任務照新規則重來，私訊 task 關掉再開
 - 其他文字：回覆可用指令清單
 - 傳送請求：系統訊息「[系統] HIRO_QQX 想要...傳送...」時自動 /tpaccept（tpa 與 tpahere 都適用）
 

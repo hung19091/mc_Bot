@@ -4,9 +4,9 @@
 //
 // 分工：accept.js 接任務、steps.js 執行步驟（走位在 movement.js）、payout.js 等獎金與回報。
 const config = require('../../config');
-const TASKS = require('../../tasks');
 const { haltBot, errorMessage } = require('../core/utils');
 const { describeTask, findTaskRule } = require('./taskInfo');
+const { getTaskRules } = require('./taskRules');
 const { TASK_CONFIG, pause, readTask, createNotices } = require('./shared');
 const { acceptTask } = require('./accept');
 const { runSteps, stopWorkers } = require('./steps');
@@ -16,7 +16,8 @@ const state = {
     running: false,
     bot: null,
     generation: 0,
-    lastSkipAt: 0
+    lastSkipAt: 0,
+    notices: null
 };
 
 function isTaskLoopRunning() {
@@ -35,7 +36,8 @@ function startTaskLoop(bot) {
     const isActive = () => state.running && state.generation === generation;
 
     console.log('🔄 [任務] 任務模式啟動。');
-    runLoop(bot, isActive, createNotices(bot)).catch((err) => console.error('❌ [任務] 循環意外結束：', err));
+    state.notices = createNotices(bot);
+    runLoop(bot, isActive, state.notices).catch((err) => console.error('❌ [任務] 循環意外結束：', err));
     return true;
 }
 
@@ -46,7 +48,13 @@ function stopTaskLoop() {
     stopWorkers();
     haltBot(state.bot);
     state.bot = null;
+    state.notices = null;
     console.log('🛑 [任務] 任務模式已停止。');
+}
+
+/** tasks.js 更新後呼叫：之前提醒過的事（沒設定的任務、步驟失敗）重新允許提醒。 */
+function resetTaskNotices() {
+    if (state.notices) state.notices.clearAll();
 }
 
 async function runLoop(bot, isActive, notices) {
@@ -81,7 +89,7 @@ async function runLoop(bot, isActive, notices) {
 }
 
 async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
-    const rule = findTaskRule(TASKS, info);
+    const rule = findTaskRule(getTaskRules(), info);
     const label = describeTask(info);
 
     if (!rule) {
@@ -141,4 +149,4 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
     await pause(TASK_CONFIG.homeWaitMs, isActive);
 }
 
-module.exports = { startTaskLoop, stopTaskLoop, isTaskLoopRunning, TASK_CONFIG };
+module.exports = { startTaskLoop, stopTaskLoop, isTaskLoopRunning, resetTaskNotices, TASK_CONFIG };

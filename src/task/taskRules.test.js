@@ -1,0 +1,50 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const TASKS = require('../../tasks');
+const { validateTaskRules, loadTaskRules, reloadTaskRules, getTaskRules, describeReload } = require('./taskRules');
+
+test('目前的 tasks.js 格式正確', () => {
+    assert.deepStrictEqual(validateTaskRules(TASKS), []);
+});
+
+test('格式檢查抓得到常見錯誤', () => {
+    const errors = validateTaskRules([
+        { skip: true },
+        { match: 'A', skip: true, idle: true },
+        { match: 'B', steps: [{ goto: [1, 2] }, { farm: 'potato' }, { harvest: ['chorus_plantt'] }, { walk: 1 }] }
+    ]);
+    const text = errors.join('\n');
+    assert.match(text, /第 1 條.*缺少 match/);
+    assert.match(text, /第 2 條.*剛好寫一種/);
+    assert.match(text, /第 1 步 goto 要是 \[x, y, z\]/);
+    assert.match(text, /第 2 步 farm 缺少 at/);
+    assert.match(text, /沒有這種方塊：chorus_plantt/);
+    assert.match(text, /看不懂的欄位 walk/);
+    assert.deepStrictEqual(validateTaskRules({}), ['tasks.js 要匯出一個陣列（module.exports = [ ... ]）']);
+});
+
+test('重新讀取：有錯時保留舊規則，修好後換成新規則', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcbot-tasks-'));
+    const file = path.join(dir, 'tasks.js');
+    try {
+        fs.writeFileSync(file, "module.exports = [{ match: 'A', skip: true }];");
+        assert.deepStrictEqual(reloadTaskRules(file), { ok: true, count: 1, errors: [] });
+
+        fs.writeFileSync(file, "module.exports = [\n{ match: 'A', skip: true }\n{ match: 'B', idle: true }];");
+        const broken = reloadTaskRules(file);
+        assert.strictEqual(broken.ok, false);
+        assert.match(broken.errors[0], /語法錯誤（第 \d+ 行附近）/);
+        assert.strictEqual(getTaskRules()[0].match, 'A');
+        assert.match(describeReload(broken), /繼續用舊規則（1 條）/);
+
+        fs.writeFileSync(file, "module.exports = [{ match: 'A', skip: true }, { match: 'B', idle: true }];");
+        assert.strictEqual(loadTaskRules(file).rules.length, 2);
+        assert.strictEqual(reloadTaskRules(file).count, 2);
+        assert.strictEqual(describeReload({ ok: true, count: 2, errors: [] }), '✅ 任務規則已更新（共 2 條）。');
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});

@@ -63,28 +63,6 @@ test('findTaskRule 忽略空白比對，陣列要全部包含，取第一個符�
     assert.strictEqual(findTaskRule(TASKS, info).steps[0].cmd, '/warp MikeDaGiGi_4');
 });
 
-test('tasks.js 每條設定都有 match，且只用一種處理方式與已知的步驟', () => {
-    const knownStepKeys = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn']);
-    const registry = require('prismarine-registry')('1.20.4');
-    for (const rule of TASKS) {
-        assert.ok(rule.match && rule.match.length > 0, `缺少 match：${JSON.stringify(rule)}`);
-        const modes = ['skip', 'idle', 'steps'].filter((key) => rule[key]);
-        assert.strictEqual(modes.length, 1, `處理方式要剛好一種：${JSON.stringify(rule)}`);
-        for (const step of rule.steps || []) {
-            for (const key of Object.keys(step)) {
-                assert.ok(knownStepKeys.has(key), `看不懂的步驟欄位 ${key}：${JSON.stringify(step)}`);
-            }
-            if (step.farm) assert.ok(Array.isArray(step.at) && step.at.length === 3, `farm 缺少 at：${JSON.stringify(step)}`);
-            if (step.harvest) {
-                assert.ok(Array.isArray(step.harvest) && step.harvest.length > 0, `harvest 要是方塊名稱陣列：${JSON.stringify(step)}`);
-                for (const name of [...step.harvest, ...(step.notOn || [])]) {
-                    assert.ok(registry.blocksByName[name], `沒有這種方塊：${name}`);
-                }
-            }
-        }
-    }
-});
-
 test('F3 角度與 mineflayer 弧度互轉', () => {
     // F3 yaw 0 = 南：mineflayer yaw π；F3 pitch 30（往下）＝ mineflayer pitch 負值
     const look = fromMinecraftAngles(0, 30);
