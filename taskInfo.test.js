@@ -64,7 +64,7 @@ test('findTaskRule 忽略空白比對，陣列要全部包含，取第一個符�
 });
 
 test('tasks.js 每條設定都有 match，且只用一種處理方式與已知的步驟', () => {
-    const knownStepKeys = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at']);
+    const knownStepKeys = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click']);
     for (const rule of TASKS) {
         assert.ok(rule.match && rule.match.length > 0, `缺少 match：${JSON.stringify(rule)}`);
         const modes = ['skip', 'idle', 'steps'].filter((key) => rule[key]);

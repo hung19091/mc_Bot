@@ -9,6 +9,7 @@ const TASKS = require('./tasks');
 const farmingModule = require('./farmingModule');
 const { readSidebar } = require('./scoreboard');
 const { parseTaskSidebar, isSameTask, describeTask, findTaskRule } = require('./taskInfo');
+const { windowTitle, listWindowItems, logWindow } = require('./windowText');
 const {
     withTimeout,
     waitForCondition,
@@ -29,6 +30,7 @@ const TASK_CONFIG = {
     gotoMaxDistance: 100,          // goto 只用來在傳送點附近走位，超過這個距離視為傳送失敗
     gotoThinkTimeoutMs: 15000,     // pathfinder 預設 5 秒算不出路線就放棄，地獄地形複雜，放寬一點
     progressPollMs: 2000,
+    windowWaitMs: 5000,            // click 步驟等視窗出現的時間
     // 任務完成後等獎金與抽獎加碼入帳：至少等 minMs；餘額與抽獎訊息安靜 quietMs 才算發完；最多等 maxMs
     payout: { minMs: 10000, quietMs: 20000, maxMs: 180000 },
     homeWaitMs: config.TELEPORT_WAIT_MS
@@ -254,6 +256,7 @@ async function handleActiveTask(bot, info, isActive, logWaiting) {
     } catch (err) {
         farmingModule.stopFarmingLoop();
         haltBot(bot);
+        if (bot.currentWindow) bot.closeWindow(bot.currentWindow); // 重試時重新打開選單
         if (!isActive()) return;
         notifyOnce(bot, `step-failed:${label}`, `任務步驟失敗：${errorMessage(err)}，1 分鐘後重試。`);
         await pause(TASK_CONFIG.stepFailCooldownMs, isActive);
@@ -279,8 +282,8 @@ async function handleActiveTask(bot, info, isActive, logWaiting) {
 }
 
 async function runSteps(bot, steps, isActive) {
-    // 指令可能跳出選單視窗，印出來方便判斷要不要點
-    const onWindowOpen = (window) => console.log(`🪟 [任務步驟] 跳出視窗：${window.title}`);
+    // 指令可能跳出選單視窗，整個印出來，方便設定 click 步驟
+    const onWindowOpen = (window) => logWindow(bot, window, '任務步驟');
     bot.on('windowOpen', onWindowOpen);
     try {
         await runStepList(bot, steps, isActive);
@@ -308,6 +311,8 @@ async function runStepList(bot, steps, isActive) {
             if (step.face) await face(bot, step.face);
         } else if (step.face) {
             await face(bot, step.face);
+        } else if (step.click !== undefined) {
+            await clickWindowItem(bot, step.click, isActive);
         } else if (step.farm) {
             if (!farmingModule.startFarmingLoop(bot, step.farm, { at: step.at, standAt })) {
                 throw new Error(`farm 步驟設定錯誤：${JSON.stringify(step)}`);
@@ -372,6 +377,25 @@ async function centerOnBlock(bot, x, z, isActive) {
     }
 }
 
+/**
+ * 點選目前開啟視窗裡的一格。target 是數字就點那個槽位；是文字就點名稱或說明包含這段字的第一格。
+ */
+async function clickWindowItem(bot, target, isActive) {
+    const opened = await waitForCondition(() => Boolean(bot.currentWindow), TASK_CONFIG.windowWaitMs, () => !isActive(), 100);
+    if (!isActive()) return;
+    if (!opened) throw new Error(`要點「${target}」，但沒有開啟的視窗`);
+
+    const window = bot.currentWindow;
+    const items = listWindowItems(bot, window);
+    const found = typeof target === 'number'
+        ? items.find((entry) => entry.slot === target)
+        : items.find((entry) => [entry.name, ...entry.lore].some((text) => text.includes(target)));
+    if (!found) throw new Error(`視窗「${windowTitle(bot, window)}」裡找不到「${target}」`);
+
+    console.log(`👆 [任務步驟] 點選槽 ${found.slot}：${found.name}`);
+    await bot.clickWindow(found.slot, 0, 0);
+}
+
 async function face(bot, [yawDeg, pitchDeg]) {
     const { yaw, pitch } = fromMinecraftAngles(yawDeg, pitchDeg);
     await bot.look(yaw, pitch, true);
@@ -425,8 +449,7 @@ async function waitForPayout(bot, isActive) {
         lastActivityAt = Date.now();
     };
     const onWindowOpen = (window) => {
-        const items = window.containerItems().map((item) => `${item.displayName}x${item.count}`).join('、');
-        console.log(`🎰 [抽獎] 開啟視窗：${window.title}｜${items || '（空）'}`);
+        logWindow(bot, window, '抽獎');
         lastActivityAt = Date.now();
     };
     bot.on('messagestr', onMessage);
