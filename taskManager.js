@@ -336,6 +336,7 @@ async function runStepList(bot, steps, isActive) {
         }
 
         if (step.wait) await pause(step.wait * 1000, isActive);
+        if (!isActive()) return;
         if (step.cmd) console.log(`📍 [任務步驟] 指令後位置：${positionText(bot)}`);
     }
 }

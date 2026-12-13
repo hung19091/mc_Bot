@@ -83,6 +83,5 @@ module.exports = [
     { match: '黑石', skip: true },
     { match: '玄武岩', skip: true },
     { match: '挖取 青金石', skip: true },
-    { match: '蕈光體', skip: true },
-    { match: '玄武岩', skip: true }
+    { match: '蕈光體', skip: true }
 ];

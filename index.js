@@ -8,6 +8,7 @@ const { tossAllItems } = require('./items');
 const { parseMasterMessage, isMasterTeleportRequest } = require('./chatCommands');
 const { installSidebarTracker, readSidebar } = require('./scoreboard');
 const { toMinecraftAngles } = require('./utils');
+const { chatToText } = require('./windowText');
 
 let reconnectAttempts = 0;
 // 斷線時若主循環正在跑，重連後自動恢復
@@ -64,7 +65,16 @@ function installBotEventHandlers(bot) {
     console.log('❌ [BOT錯誤]：', err);
   });
 
-  bot.on('kicked', (reason) => console.log('🚪 [斷線] 被伺服器踢出：', reason));
+  bot.on('kicked', (reason) => {
+    // 1.20.3+ 的踢出原因是 NBT 文字元件，轉成純文字才看得懂
+    let text;
+    try {
+      text = chatToText(bot, reason);
+    } catch (err) {
+      text = JSON.stringify(reason);
+    }
+    console.log(`🚪 [斷線] 被伺服器踢出：${text || JSON.stringify(reason)}`);
+  });
 
   bot.on('end', (reason) => {
     console.log('🔌 [斷線] 連線結束：', reason);
