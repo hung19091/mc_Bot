@@ -26,6 +26,8 @@ const TASK_CONFIG = {
     stepFailCooldownMs: 60000,     // 步驟失敗（例如走不到）後，隔多久重來
     skipCooldownMs: 20000,
     gotoTimeoutMs: 60000,
+    gotoMaxDistance: 100,          // goto 只用來在傳送點附近走位，超過這個距離視為傳送失敗
+    gotoThinkTimeoutMs: 15000,     // pathfinder 預設 5 秒算不出路線就放棄，地獄地形複雜，放寬一點
     progressPollMs: 2000,
     // 任務完成後等獎金與抽獎加碼入帳：至少等 minMs；餘額與抽獎訊息安靜 quietMs 才算發完；最多等 maxMs
     payout: { minMs: 10000, quietMs: 20000, maxMs: 180000 },
@@ -277,12 +279,28 @@ async function handleActiveTask(bot, info, isActive, logWaiting) {
 }
 
 async function runSteps(bot, steps, isActive) {
+    // 指令可能跳出選單視窗，印出來方便判斷要不要點
+    const onWindowOpen = (window) => console.log(`🪟 [任務步驟] 跳出視窗：${window.title}`);
+    bot.on('windowOpen', onWindowOpen);
+    try {
+        await runStepList(bot, steps, isActive);
+    } finally {
+        bot.removeListener('windowOpen', onWindowOpen);
+    }
+}
+
+function positionText(bot) {
+    const { x, y, z } = bot.entity.position;
+    return `(${Math.floor(x)}, ${Math.floor(y)}, ${Math.floor(z)})`;
+}
+
+async function runStepList(bot, steps, isActive) {
     let standAt = null;
     for (const step of steps) {
         if (!isActive()) return;
 
         if (step.cmd) {
-            console.log(`💬 [任務步驟] 送出：${step.cmd}`);
+            console.log(`💬 [任務步驟] 送出：${step.cmd}（目前在 ${positionText(bot)}）`);
             bot.chat(step.cmd);
         } else if (step.goto) {
             await goToBlock(bot, step.goto, isActive);
@@ -299,22 +317,36 @@ async function runSteps(bot, steps, isActive) {
         }
 
         if (step.wait) await pause(step.wait * 1000, isActive);
+        if (step.cmd) console.log(`📍 [任務步驟] 指令後位置：${positionText(bot)}`);
     }
 }
 
 async function goToBlock(bot, [x, y, z], isActive) {
-    console.log(`🚶 [任務步驟] 走到 (${x}, ${y}, ${z})`);
+    const here = bot.entity.position;
+    const hereText = `(${Math.floor(here.x)}, ${Math.floor(here.y)}, ${Math.floor(here.z)})`;
+    const distance = Math.round(here.distanceTo(new Vec3(x + 0.5, y, z + 0.5)));
+    console.log(`🚶 [任務步驟] 從 ${hereText} 走到 (${x}, ${y}, ${z})，距離 ${distance} 格`);
+
+    // 太遠代表前面的傳送沒成功，路徑也算不出來，直接回報位置比較好查
+    if (distance > TASK_CONFIG.gotoMaxDistance) {
+        throw new Error(`目前在 ${hereText}，離目標還有 ${distance} 格，前面的傳送可能沒成功`);
+    }
+
     const movements = new Movements(bot);
     movements.canDig = false;
     movements.allow1by1towers = false;
     movements.scafoldingBlocks = [];
     bot.pathfinder.setMovements(movements);
+    const previousThinkTimeout = bot.pathfinder.thinkTimeout;
+    bot.pathfinder.thinkTimeout = TASK_CONFIG.gotoThinkTimeoutMs;
     try {
         await withTimeout(bot.pathfinder.goto(new GoalBlock(x, y, z)), TASK_CONFIG.gotoTimeoutMs, 'GotoTimeout');
     } catch (err) {
         haltBot(bot);
-        throw new Error(`走不到 (${x}, ${y}, ${z})：${errorMessage(err)}`);
+        const now = bot.entity.position;
+        throw new Error(`從 ${hereText} 走不到 (${x}, ${y}, ${z})，停在 (${Math.floor(now.x)}, ${Math.floor(now.y)}, ${Math.floor(now.z)})：${errorMessage(err)}`);
     } finally {
+        bot.pathfinder.thinkTimeout = previousThinkTimeout;
         bot.pathfinder.setMovements(new Movements(bot));
     }
     await centerOnBlock(bot, x, z, isActive);
