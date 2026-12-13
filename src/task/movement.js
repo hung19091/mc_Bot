@@ -182,10 +182,25 @@ async function centerOnBlock(bot, x, z, isActive) {
     }
 }
 
+/**
+ * 被擠離幾格內的定點時，直接踏回去並站到正中央（不用 pathfinder，避免它繞遠路）。
+ * @returns {Promise<boolean>} 是否回到那一格
+ */
+async function stepOnto(bot, [x, y, z], isActive) {
+    if (isOnBlock(bot, x, y, z)) {
+        await centerOnBlock(bot, x, z, isActive);
+        return true;
+    }
+    if (horizontalDistance(bot, x, z) > TASK_CONFIG.stepBackMaxDistance) return false;
+    if (!(await walkStraightTo(bot, x, y, z, isActive))) return false;
+    await centerOnBlock(bot, x, z, isActive);
+    return isOnBlock(bot, x, y, z);
+}
+
 async function face(bot, [yawDeg, pitchDeg]) {
     const { yaw, pitch } = fromMinecraftAngles(yawDeg, pitchDeg);
     await bot.look(yaw, pitch, true);
     console.log(`🧭 [任務步驟] 面向 ${yawDeg} / ${pitchDeg}`);
 }
 
-module.exports = { goToBlock, face, planAndWalk };
+module.exports = { goToBlock, face, planAndWalk, stepOnto, isOnBlock };

@@ -1,14 +1,13 @@
 // 骨粉催熟：站在定點（裝置會自動把骨粉噴給 BOT），拿骨粉右鍵夠得到的樹苗，直到任務系統叫停。
-// 不會為了找樹苗而離開定點：離開就拿不到骨粉。被擠開時才走回去。
-const { Vec3 } = require('vec3');
-const { goals: { GoalBlock }, Movements } = require('mineflayer-pathfinder');
-const { sleep, errorMessage } = require('../core/utils');
+// 不會為了找樹苗而離開定點：離開踏板就拿不到骨粉，樹苗在斜對角也直接從定點右鍵。
+// 只要離開定點那一格（被推、被長出來的樹擠開…）就立刻踏回去。
+const { sleep, errorMessage, haltBot } = require('../core/utils');
+const { stepOnto, isOnBlock } = require('./movement');
 
 const BONEMEAL_CONFIG = {
     reach: 4.5,             // 站著不動能點到的距離（從眼睛算）
     useEveryMs: 250,        // 每次右鍵的間隔，太快可能被伺服器當成作弊
     waitMs: 1000,           // 沒骨粉或沒樹苗時，隔多久再看
-    maxDriftBlocks: 1.5,    // 被擠離定點超過這個距離才走回去
     reportEveryMs: 30000
 };
 
@@ -68,8 +67,8 @@ function stopBonemealLoop() {
 }
 
 async function bonemealLoop(bot, { ids, standAt }, isActive) {
-    const standPos = standAt && new Vec3(standAt[0] + 0.5, standAt[1], standAt[2] + 0.5);
     let used = 0;
+    let lastAction = '開始'; // 被擠開時印出來，方便判斷是誰造成的
     let lastReportAt = Date.now();
     let waitingFor = ''; // 同一種等待只印一次
 
@@ -85,9 +84,14 @@ async function bonemealLoop(bot, { ids, standAt }, isActive) {
             lastReportAt = Date.now();
         }
 
-        if (standPos && bot.entity.position.distanceTo(standPos) > BONEMEAL_CONFIG.maxDriftBlocks) {
-            walkBack(bot, standAt);
-            await wait('被擠離定點，走回去...');
+        // 踏板只在腳踩著的時候作用：離開那一格（不管是被推、被樹葉擠開或其他原因）就立刻踏回去
+        if (standAt && !isOnBlock(bot, ...standAt)) {
+            const { x, y, z } = bot.entity.position;
+            console.log(`⚠️ [骨粉催熟] 離開定點，目前在 (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})，上一個動作：${lastAction}`);
+            haltBot(bot);
+            const back = await stepOnto(bot, standAt, isActive);
+            lastAction = '踏回定點';
+            if (!back) await wait('踏不回定點（可能被擋住），稍後再試...');
             continue;
         }
 
@@ -105,7 +109,11 @@ async function bonemealLoop(bot, { ids, standAt }, isActive) {
 
         waitingFor = '';
         try {
+            // 站在定點上只轉頭、右鍵，不留任何移動按鍵
+            bot.clearControlStates();
             if (!bot.heldItem || bot.heldItem.name !== BONE_MEAL) await bot.equip(boneMeal, 'hand');
+            const { x, y, z } = target.position;
+            lastAction = `對 (${x}, ${y}, ${z}) 的 ${target.name} 使用骨粉`;
             await bot.activateBlock(target);
             used += 1;
         } catch (err) {
@@ -128,14 +136,6 @@ function findBonemealTarget(bot, ids) {
         .map((position) => bot.blockAt(position))
         .filter((block) => block && canReach(bot, block))
         .sort((a, b) => a.position.distanceTo(feet) - b.position.distanceTo(feet))[0] || null;
-}
-
-function walkBack(bot, [x, y, z]) {
-    if (bot.pathfinder.isMoving()) return;
-    const movements = new Movements(bot);
-    movements.canDig = false;
-    bot.pathfinder.setMovements(movements);
-    bot.pathfinder.setGoal(new GoalBlock(x, y, z));
 }
 
 module.exports = { startBonemealLoop, stopBonemealLoop, resolveBonemealBlocks, findBonemealTarget };

@@ -16,6 +16,7 @@ const TASK_CONFIG = {
     gotoThinkTimeoutMs: 15000,     // pathfinder 預設 5 秒算不出路線就放棄，地獄地形複雜，放寬一點
     directWalkTimeoutMs: 15000,
     directWalkStuckMs: 2000,       // 直走時這麼久沒有更接近目標，就判定被牆擋住
+    stepBackMaxDistance: 3,        // 定點工作（例如骨粉）被擠開這個距離內，直接踏回去
     nearRange: 2,                  // 到不了目標那一格時，先用尋路繞到這個距離內，再直走最後一段
     progressPollMs: 2000,
     windowWaitMs: 5000,            // click 步驟等視窗出現的時間
