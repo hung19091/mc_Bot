@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 
 const TASKS_PATH = path.resolve(__dirname, '../../tasks.js');
-const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn']);
+const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal']);
 const WATCH_DEBOUNCE_MS = 500; // 編輯器存檔常連發好幾個事件，等安靜下來再讀
 
 let currentRules = [];
@@ -40,6 +40,9 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
 
         const modes = ['skip', 'idle', 'steps'].filter((key) => rule[key]);
         if (modes.length !== 1) errors.push(`${label} skip／idle／steps 要剛好寫一種`);
+        if (rule.storeAfter !== undefined && typeof rule.storeAfter !== 'boolean') {
+            errors.push(`${label} storeAfter 要寫 true 或 false`);
+        }
         if (rule.steps && !Array.isArray(rule.steps)) {
             errors.push(`${label} steps 要是陣列`);
             return;
@@ -65,6 +68,15 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
                     errors.push(`${stepLabel} harvest 要是方塊名稱陣列`);
                 } else {
                     for (const name of [...step.harvest, ...(step.notOn || [])]) {
+                        if (!blockRegistry.blocksByName[name]) errors.push(`${stepLabel} 沒有這種方塊：${name}`);
+                    }
+                }
+            }
+            if (step.bonemeal !== undefined && step.bonemeal !== true) {
+                if (!Array.isArray(step.bonemeal) || step.bonemeal.length === 0) {
+                    errors.push(`${stepLabel} bonemeal 要寫 true（所有樹苗）或方塊名稱陣列`);
+                } else {
+                    for (const name of step.bonemeal) {
                         if (!blockRegistry.blocksByName[name]) errors.push(`${stepLabel} 沒有這種方塊：${name}`);
                     }
                 }

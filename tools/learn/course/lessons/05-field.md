@@ -110,6 +110,30 @@ q: 想在另一個公共農田採甘蔗，但最底下那格不能採。tasks.js
 why: notOn 擋掉「長在這些方塊上」的那一格，也就是最底下那節。甘蔗的 age 只是生長計時器，mature 擋不住最底下那節。
 ```
 
+## 骨粉催熟（bonemeal）
+有些任務要「使用」東西而不是「採」：站在裝置的定點上，裝置會把骨粉噴給 BOT，BOT 拿骨粉右鍵附近的樹苗。
+
+```code
+file: src/task/bonemeal.js
+at: function findBonemealTarget
+note: **只挑站著就點得到的**，不會為了找樹苗走開：離開定點就拿不到骨粉。被擠開時才走回 goto 的那一格。
+```
+
+這個任務的規則多了 `storeAfter: true`：做完不回家，而是回基地把任務拿到的東西存進倉儲箱，存完在基地待命，**不會開始挖土**。
+
+```code
+file: src/task/taskManager.js
+at: async function storeAtBase
+```
+
+```quiz
+q: 骨粉催熟進行中，BOT 身上的骨粉用完了，會怎樣？
+* 原地等，裝置補骨粉後繼續
+- 走去附近找骨粉
+- 判定步驟失敗，1 分鐘後重來
+why: 沒骨粉時只印一次「等裝置補給」，每秒再看一次；不離開定點。
+```
+
 # window | 選單視窗與 click 步驟
 > 指令跳出 GUI 時，怎麼看、怎麼點。 | 15
 

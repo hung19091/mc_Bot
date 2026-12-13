@@ -7,6 +7,7 @@
 //   skip: true     直接 /qskip
 //   idle: true     原地不動，等任務自己結束或換掉
 //   steps: [...]   依序執行下列步驟，做完後等任務完成 → 等抽獎發完 → 私訊回報 → 回家
+//   steps 再加 storeAfter: true：任務完成後改成回基地存倉（只存東西，存完在基地待命，不挖土）
 //
 // 步驟（每一步都可以再加 wait: 秒數，做完後等待）：
 //   { cmd: '/ts 1', wait: 3 }                     送出指令或聊天
@@ -20,6 +21,8 @@
 //                                                 以目前位置為中心、半徑內找這些方塊來採，夠不到就走過去，直到任務結束；
 //                                                 mature: true 只採成熟的（有 age 屬性的方塊要到最大值）；
 //                                                 notOn: ['end_stone'] 長在這些方塊上的不採（例如作物根部）
+//   { bonemeal: true }                            站在原地拿骨粉右鍵夠得到的樹苗，直到任務結束（站立點用上一個 goto，
+//                                                 被擠開會走回去；身上沒骨粉就等）。只催熟特定方塊：bonemeal: ['oak_sapling']
 //
 // 小技巧：自己站到要讓 BOT 站的格子、面向要看的方向，私訊 BOT「here」，
 //        小黑窗會印出一行 goto 設定可以直接貼進來（BOT 要看得到你）。
@@ -50,6 +53,16 @@ module.exports = [
         ]
     },
     {
+        // 定點有裝置，站上去會自動噴骨粉給 BOT；拿骨粉催熟附近的樹苗
+        match: '骨粉催熟 任何作物',
+        storeAfter: true,
+        steps: [
+            { cmd: '/warp MikeDaGiGi_4', wait: 5 },
+            { goto: [-1984, 47, 4048] },
+            { bonemeal: true }
+        ]
+    },
+    {
         match: '成熟收穫 馬鈴薯',
         steps: [
             { cmd: '/warp MikeDaGiGi_4', wait: 5 },
@@ -63,6 +76,12 @@ module.exports = [
             { cmd: '/warp MikeDaGiGi_4', wait: 5 },
             { goto: [-1994, 46, 4003] },
             { farm: 'hanging_roots', at: [-1996, 48, 4003] }
+        ]
+    },
+    {
+        match: '成熟收穫 西瓜',
+        steps: [
+            { cmd: '/warp MikeDaGiGi_3', wait: 5 }
         ]
     },
     {
@@ -85,5 +104,7 @@ module.exports = [
     { match: '黑石', skip: true },
     { match: '玄武岩', skip: true },
     { match: '挖取 青金石', skip: true },
-    { match: '蕈光體', skip: true }
+    { match: '蕈光體', skip: true },
+    { match: '終界石', skip: true },
+    { match: '釣魚', skip: true }
 ];

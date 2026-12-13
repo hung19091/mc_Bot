@@ -14,7 +14,8 @@ test('格式檢查抓得到常見錯誤', () => {
     const errors = validateTaskRules([
         { skip: true },
         { match: 'A', skip: true, idle: true },
-        { match: 'B', steps: [{ goto: [1, 2] }, { farm: 'potato' }, { harvest: ['chorus_plantt'] }, { walk: 1 }] }
+        { match: 'B', steps: [{ goto: [1, 2] }, { farm: 'potato' }, { harvest: ['chorus_plantt'] }, { walk: 1 }] },
+        { match: 'C', storeAfter: 'yes', steps: [{ bonemeal: 'all' }, { bonemeal: ['oak_saplin'] }] }
     ]);
     const text = errors.join('\n');
     assert.match(text, /第 1 條.*缺少 match/);
@@ -23,6 +24,10 @@ test('格式檢查抓得到常見錯誤', () => {
     assert.match(text, /第 2 步 farm 缺少 at/);
     assert.match(text, /沒有這種方塊：chorus_plantt/);
     assert.match(text, /看不懂的欄位 walk/);
+    assert.match(text, /第 4 條.*storeAfter 要寫 true 或 false/);
+    assert.match(text, /第 1 步 bonemeal 要寫 true/);
+    assert.match(text, /沒有這種方塊：oak_saplin/);
+    assert.deepStrictEqual(validateTaskRules([{ match: 'D', storeAfter: true, steps: [{ bonemeal: true }, { bonemeal: ['oak_sapling'] }] }]), []);
     assert.deepStrictEqual(validateTaskRules({}), ['tasks.js 要匯出一個陣列（module.exports = [ ... ]）']);
 });
 
