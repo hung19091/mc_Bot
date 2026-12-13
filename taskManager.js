@@ -29,6 +29,8 @@ const TASK_CONFIG = {
     gotoTimeoutMs: 60000,
     gotoMaxDistance: 100,          // goto 只用來在傳送點附近走位，超過這個距離視為傳送失敗
     gotoThinkTimeoutMs: 15000,     // pathfinder 預設 5 秒算不出路線就放棄，地獄地形複雜，放寬一點
+    directWalkMaxDistance: 16,     // 算不出路線時，這個距離內改成直接走過去
+    directWalkTimeoutMs: 15000,
     progressPollMs: 2000,
     windowWaitMs: 5000,            // click 步驟等視窗出現的時間
     // 任務完成後等獎金與抽獎加碼入帳：至少等 minMs；餘額與抽獎訊息安靜 quietMs 才算發完；最多等 maxMs
@@ -347,15 +349,26 @@ async function goToBlock(bot, [x, y, z], isActive) {
     bot.pathfinder.setMovements(movements);
     const previousThinkTimeout = bot.pathfinder.thinkTimeout;
     bot.pathfinder.thinkTimeout = TASK_CONFIG.gotoThinkTimeoutMs;
+    let pathError = null;
     try {
         await withTimeout(bot.pathfinder.goto(new GoalBlock(x, y, z)), TASK_CONFIG.gotoTimeoutMs, 'GotoTimeout');
     } catch (err) {
         haltBot(bot);
-        const now = bot.entity.position;
-        throw new Error(`從 ${hereText} 走不到 (${x}, ${y}, ${z})，停在 (${Math.floor(now.x)}, ${Math.floor(now.y)}, ${Math.floor(now.z)})：${errorMessage(err)}`);
+        pathError = err;
     } finally {
         bot.pathfinder.thinkTimeout = previousThinkTimeout;
         bot.pathfinder.setMovements(new Movements(bot));
+    }
+
+    if (pathError) {
+        if (!isActive()) return;
+        // pathfinder 上樓梯要「跳」，樓梯上方有天花板時會判定沒路；近距離改成直接走過去，物理引擎會自動踏上樓梯
+        const remaining = horizontalDistance(bot, x, z);
+        const reached = remaining <= TASK_CONFIG.directWalkMaxDistance
+            && await walkStraightTo(bot, x, y, z, isActive);
+        if (!reached) {
+            throw new Error(`從 ${hereText} 走不到 (${x}, ${y}, ${z})，停在 ${positionText(bot)}：${errorMessage(pathError)}`);
+        }
     }
     await centerOnBlock(bot, x, z, isActive);
 }
@@ -379,6 +392,46 @@ function checkStandable(bot, x, y, z) {
     }
     if (ground.name === 'air' || ground.name === 'cave_air') {
         console.log(`⚠️ [任務步驟] 目標 (${x}, ${y}, ${z}) 腳下是空氣，確認座標是否正確`);
+    }
+}
+
+function horizontalDistance(bot, x, z) {
+    const position = bot.entity.position;
+    return Math.hypot(x + 0.5 - position.x, z + 0.5 - position.z);
+}
+
+/**
+ * 面向目標直接往前走：樓梯、半磚由物理引擎自動踏上，卡住時跳一下。
+ * @returns {Promise<boolean>} 是否走到目標那一格
+ */
+async function walkStraightTo(bot, x, y, z, isActive) {
+    console.log(`🚶 [任務步驟] 算不出路線，改為直接走向 (${x}, ${y}, ${z})`);
+    const deadline = Date.now() + TASK_CONFIG.directWalkTimeoutMs;
+    let lastPosition = bot.entity.position.clone();
+    let stuckTicks = 0;
+
+    try {
+        while (isActive() && Date.now() < deadline) {
+            const position = bot.entity.position;
+            const dx = x + 0.5 - position.x;
+            const dz = z + 0.5 - position.z;
+            if (Math.hypot(dx, dz) < 0.4 && Math.abs(position.y - y) < 1) {
+                return true;
+            }
+
+            await bot.look(Math.atan2(-dx, -dz), 0, true);
+            bot.setControlState('forward', true);
+
+            // 每 tick 幾乎沒前進，就是被擋住了，跳一下
+            stuckTicks = position.distanceTo(lastPosition) < 0.02 ? stuckTicks + 1 : 0;
+            bot.setControlState('jump', stuckTicks >= 5);
+            lastPosition = position.clone();
+            await bot.waitForTicks(1);
+        }
+        return false;
+    } finally {
+        bot.setControlState('forward', false);
+        bot.setControlState('jump', false);
     }
 }
 

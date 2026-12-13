@@ -32,7 +32,7 @@ module.exports = [
         match: '收集掉落物 凋零骷髏',
         steps: [
             { cmd: '/warp MungBeanCake_2', wait: 5 },
-            { goto: [-959, 17, 323] }
+            { goto: [-959, 16, 323] }
         ]
     },
     {
