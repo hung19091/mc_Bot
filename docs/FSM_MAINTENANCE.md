@@ -55,6 +55,8 @@ src/core/（共用）：
 
 docs/FSM_MAINTENANCE.md：本文件
 
+tools/learn/：互動教學網站（雙擊根目錄的 `learn(開啟教學網站).cmd`）。教材在 `tools/learn/course/lessons/`，程式片段即時讀自原始碼；改了函式名稱或搬檔後跑 `node tools/learn/check.mjs`
+
 ---
 
 ## 2. 啟動流程

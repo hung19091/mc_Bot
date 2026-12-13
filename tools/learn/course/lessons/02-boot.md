@@ -1,0 +1,126 @@
+% 第 2 階段　啟動、連線與指令
+
+# boot | 從 node index.js 到進入伺服器
+> 啟動順序、事件、斷線重連。 | 20
+
+## 先看全貌
+```widget
+boot
+```
+
+## 建立 BOT
+```code
+file: index.js
+at: function createBotInstance
+note: 順序有意義：側邊欄追蹤（`installSidebarTracker`）**必須在登入前裝好**，才收得到進服時伺服器一次送來的整份計分板。
+```
+
+## 進服之後
+```code
+file: index.js
+from: bot.once('spawn'
+to: });
+note: 任務模式優先：斷線前在跑任務，或 `config.js` 的 `TASK_AUTO_START` 是 true，就直接進任務模式並 `return`，不會再恢復挖土。
+```
+
+```quiz
+q: BOT 在跑任務模式時斷線，重連後會怎樣？
+- 停在原地等主人私訊
+* 自動回到任務模式
+- 改成挖土模式
+why: end 事件記下 resumeTaskAfterReconnect = true，新的 bot spawn 時看到它就重新啟動任務模式。
+```
+
+## 斷線重連
+```code
+file: index.js
+from: bot.on('end'
+to: });
+note: 迴圈綁在舊的 bot 物件上，所以斷線時一定要先停掉，重連後在新的 bot 上重新開始。
+```
+
+```code
+file: index.js
+at: function scheduleReconnect
+note: 指數退避：15 秒、30 秒、60 秒…最多 5 分鐘。成功進服（spawn）時 `reconnectAttempts` 歸零。
+```
+
+```quiz
+q: 連續重連失敗 3 次後，第 4 次要等多久？（RECONNECT_BASE_DELAY_MS = 15000）
+- 15 秒
+- 60 秒
+* 120 秒
+why: 第 1 次 15×2⁰、第 2 次 15×2¹、第 3 次 15×2²＝60、第 4 次 15×2³＝120 秒，還沒到 300 秒上限。
+```
+
+## 被踢出時印出原因
+```code
+file: index.js
+from: bot.on('kicked'
+to: });
+note: 1.20.3 之後踢出原因是 NBT 文字元件，直接印會變成一大坨物件，所以先用 `chatToText` 轉成純文字。
+```
+
+# commands | 私訊指令：誰的話才算數
+> 只認主人的私訊，公頻打的字假冒不了。 | 20
+
+## 解析：只接受伺服器私訊的格式
+```code
+file: src/commands/chatCommands.js
+from: const PRIVATE_MESSAGE_PATTERN
+to: const TELEPORT_REQUEST_PATTERN
+note: 私訊是系統訊息「[寄件者 -> 你] 內容」。公頻訊息前面一定有玩家名稱或頭銜，**沒辦法以「[」開頭**，所以別人在公頻打同樣的字也沒用。
+```
+
+```code
+file: src/commands/chatCommands.js
+at: function parseMasterMessage
+note: 三道關：位置必須是 system → 不是 BOT 自己送出的回顯 → 寄件者完全等於主人 ID。
+```
+
+```widget
+chat
+```
+
+```quiz
+q: 路人在公頻打「[HIRO_QQX -> 你] throw」，BOT 會丟東西嗎？
+* 不會：公頻訊息位置是 chat，而且前面有路人的名字
+- 會：文字完全一樣
+- 會，但只丟一疊
+why: 第一關就要求 position === 'system'；公頻訊息也不可能以「[」開頭。
+```
+
+## 處理：一個 switch
+```code
+file: src/commands/masterCommands.js
+at: function handleChatMessage
+note: 主人的 tpa／tpahere 請求最先處理（自動 /tpaccept）。go、storage、stop、throw 都會先 `stopTaskMode()`，保證兩種模式不會同時跑。
+```
+
+````task
+練習加一個指令 `ping`，回覆「pong」（**看完還原**）：
+1. 在 [[src/commands/chatCommands.js]] 的 `COMMANDS` 加上 `'ping'`。
+2. 在 [[src/commands/masterCommands.js]] 的 switch 加上：
+   ```js
+   case 'ping':
+     replyMaster(bot, 'pong');
+     return;
+   ```
+3. 執行 `npm test`，確認測試仍然全過；重開 BOT 私訊 `ping` 看看。
+4. 把兩處改動刪掉還原。
+````
+
+## here：讓 BOT 告訴你座標
+```code
+file: src/commands/masterCommands.js
+at: function reportMasterSpot
+note: 讀的是**你**（主人）的位置和面向，不是 BOT 的。BOT 要看得到你（同一個區域、在視距內）才讀得到。
+```
+
+```quiz
+q: 為什麼 here 印出的座標要用 floored()？
+- 讓數字比較短
+* goto 要的是「方塊座標」（整數），玩家實際位置是小數
+- mineflayer 不接受負數
+why: 站在 (-958.7, 17, 327.3) 其實是站在方塊 (-959, 17, 327) 上。goto 會走到那一格的正中央。
+```

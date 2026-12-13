@@ -83,7 +83,7 @@ async function waitForPayout(bot, isActive) {
     return lastEmeralds;
 }
 
-/** 組出回報文字；拆成純函式方便測試。回傳 null 代表不用回報。 */
+/** 組出要私訊主人的回報文字；拆成純函式方便測試。 */
 function describeResult(lastInfo, startEmeralds, endEmeralds) {
     const name = lastInfo.taskName;
     if (startEmeralds === null || endEmeralds === null) {

@@ -1,0 +1,143 @@
+% 第 5 階段　走位、採收與選單
+
+# goto | 走到指定的那一格
+> 尋路、走不過去時的備案、站到正中央、轉向。 | 25
+
+## goto 的完整流程
+```code
+file: src/task/movement.js
+at: async function goToBlock
+note: ① 太遠就判定傳送失敗 → ② 先檢查目標格能不能站 → ③ pathfinder 尋路（不准挖、不准疊方塊、可以開門）→ ④ 失敗而且在 16 格內就直接走過去 → ⑤ 蹲著走到正中央。
+```
+
+```quiz
+q: goto 前面的 /warp 打錯了，BOT 被傳到很遠的地方。會發生什麼？
+- pathfinder 慢慢走過去
+* 距離超過 100 格，直接報「前面的傳送可能沒成功」，1 分鐘後重試
+- BOT 會自己 /warp
+why: goto 只用來在傳送點附近走位。太遠的路 pathfinder 也算不出來，直接報位置比較好查。
+```
+
+## 座標填錯的常見情況
+```code
+file: src/task/movement.js
+at: function checkStandable
+note: goto 要填**腳站的那一格**。最常見的錯是填成 F3 的 Targeted Block（腳下的方塊），那一格是實心的，pathfinder 只會回「No path」。這裡先檢查，給看得懂的錯誤。
+```
+
+## 樓梯上有天花板：直接走過去
+pathfinder 把上樓梯當成「跳」，跳需要頭上多一格空間。樓梯上方有天花板時它會說沒路，但玩家其實走得上去。
+
+```code
+file: src/task/movement.js
+at: async function walkStraightTo
+note: 面向目標按住前進，樓梯和半磚由物理引擎自動踏上；連續 5 個 tick 幾乎沒前進就跳一下。
+```
+
+## face：F3 的角度和程式的角度不一樣
+| | 左右 0 度 | 左右增加方向 | 上下正值 |
+|---|---|---|---|
+| F3 畫面 | 朝南 | 往西轉 | 往下看 |
+| mineflayer | 朝北 | 逆時針 | 往上看 |
+
+```code
+file: src/core/utils.js
+at: function fromMinecraftAngles
+```
+
+```widget
+angles
+```
+
+```quiz
+q: tasks.js 寫 face: [90, 0]，BOT 會面向哪裡？
+* 西方，平視
+- 東方，平視
+- 北方，往下看 90 度
+why: face 用的是 F3 的角度：90 = 西。程式會換算成 mineflayer 的弧度。
+```
+
+# farm | 兩種採收
+> 定點採一格，或在一片範圍裡找著採。 | 25
+
+## 定點採收（farm）
+骨粉流這類「固定一格一直長」的作物：站好、對準，長出來就採。
+
+```code
+file: src/task/farming.js
+at: function startFarmingLoop
+note: 每 0.2 秒看一次；`busy` 避免上一次還沒採完又下指令。被擠離站立點 2 格以上才走回去。
+```
+
+## 範圍採收（harvest）
+歌萊果這種一大片、位置不固定的作物：在起點附近找，夠不到就走過去。
+
+```code
+file: src/task/harvest.js
+at: function findTarget
+note: 篩選：還在略過名單的不要 → 只要成熟的（mature）→ 長在 notOn 方塊上的不要。排序：**由高往低**，同高度由近到遠。
+```
+
+```code
+file: src/task/harvest.js
+at: function isMature
+note: 方塊的 age 屬性到最大值才算成熟。屬性值是字串（例如 `'5'`），要先轉成數字再比。
+```
+
+## 被伺服器擋下怎麼辦
+公共農田不准採根部和未成熟的部分，伺服器會把方塊放回去，**而且不會回報錯誤**。不檢查的話，BOT 會一直重採同一格。
+
+```code
+file: src/task/harvest.js
+from: await withTimeout(bot.dig(current
+to: harvested += 1;
+note: 採完等 10 個 tick 再看一次：方塊還在就是被擋下，5 分鐘內不再採那一格。
+```
+
+```quiz
+q: 為什麼歌萊要由高往低採？
+* 從低處採會連帶弄掉上面還沒成熟的部分，公共農田會擋下
+- 高處的歌萊果比較值錢
+- pathfinder 只能往下走
+why: 歌萊是一整株長上去的，下面的莖斷了上面會一起掉。
+```
+
+```quiz
+q: 想在另一個公共農田採甘蔗，但最底下那格不能採。tasks.js 要怎麼寫？
+* { harvest: ['sugar_cane'], notOn: ['sand', 'dirt', 'grass_block'] }（依實際底下的方塊）
+- { harvest: ['sugar_cane'], mature: true }
+- { farm: 'sugar_cane' }
+why: notOn 擋掉「長在這些方塊上」的那一格，也就是最底下那節。甘蔗的 age 只是生長計時器，mature 擋不住最底下那節。
+```
+
+# window | 選單視窗與 click 步驟
+> 指令跳出 GUI 時，怎麼看、怎麼點。 | 15
+
+## 把視窗印出來
+廢土很多指令會打開箱子樣式的選單。物品名稱和說明在 1.20.4 是「文字元件」（JSON 或 NBT），要先轉成純文字。
+
+```code
+file: src/core/windowText.js
+at: function chatToText
+```
+
+```code
+file: src/core/windowText.js
+at: function logWindow
+note: 任務步驟執行期間只要跳出視窗，小黑窗就會印出每一格：槽號、名稱、數量、說明。照著寫 click 步驟。
+```
+
+## 點一格
+```code
+file: src/task/steps.js
+at: async function clickWindowItem
+note: `click` 寫數字就點那個槽；寫文字就點名稱或說明包含那段字的第一格。
+```
+
+```quiz
+q: tasks.js 寫 { click: '傳送' }，視窗裡第 11 格名稱是「傳送點」，第 13 格說明寫「點擊傳送」。會點哪一格？
+* 第 11 格
+- 第 13 格
+- 兩格都點
+why: 用 find 找第一個名稱或說明包含「傳送」的格子，槽號小的先被找到。
+```

@@ -464,6 +464,8 @@ module.exports = {
     LOOP_CONFIG,
     FSM_STATE,
     state,
+    rules,
+    pickRule,
     startLoop,
     stopLoop,
     requestStorage,
