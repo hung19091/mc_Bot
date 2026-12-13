@@ -16,6 +16,9 @@
 //   { click: '傳送', wait: 5 }                     點選目前選單視窗裡名稱或說明包含這段字的格子；
 //   { click: 13 }                                  寫數字就點那個槽位。指令跳出視窗時小黑窗會列出每一格
 //   { farm: 'potato', at: [x, y, z] }             定點採收這格作物，直到任務結束（站立點用上一個 goto）
+//   { harvest: ['方塊名稱', ...], radius: 12, mature: true }
+//                                                 以目前位置為中心、半徑內找這些方塊來採，夠不到就走過去，直到任務結束；
+//                                                 mature: true 只採成熟的（有 age 屬性的方塊要到最大值）
 //
 // 小技巧：自己站到要讓 BOT 站的格子、面向要看的方向，私訊 BOT「here」，
 //        小黑窗會印出一行 goto 設定可以直接貼進來（BOT 要看得到你）。
@@ -32,7 +35,16 @@ module.exports = [
         match: '收集掉落物 凋零骷髏',
         steps: [
             { cmd: '/warp MungBeanCake_2', wait: 5 },
-            { goto: [-959, 16, 323] }
+            { goto: [-959, 17, 327] }
+        ]
+    },
+    {
+        // 目標：成熟收穫 歌萊花、歌萊果
+        match: ['成熟收穫', '歌萊'],
+        steps: [
+            { cmd: '/warp MikeDaGiGi_6', wait: 5 },
+            // 歌萊株（採下掉歌萊果）＋已成熟、不再長的歌萊花（age 5）
+            { harvest: ['chorus_plant', 'chorus_flower'], radius: 12, mature: true }
         ]
     },
     {
@@ -70,5 +82,7 @@ module.exports = [
     // ===== 不划算，直接跳過 =====
     { match: '黑石', skip: true },
     { match: '玄武岩', skip: true },
-    { match: '挖取 青金石', skip: true }
+    { match: '挖取 青金石', skip: true },
+    { match: '蕈光體', skip: true },
+    { match: '玄武岩', skip: true }
 ];

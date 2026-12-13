@@ -7,6 +7,7 @@ const { goals: { GoalBlock }, Movements } = require('mineflayer-pathfinder');
 const config = require('./config');
 const TASKS = require('./tasks');
 const farmingModule = require('./farmingModule');
+const harvestModule = require('./harvestModule');
 const { readSidebar } = require('./scoreboard');
 const { parseTaskSidebar, isSameTask, describeTask, findTaskRule } = require('./taskInfo');
 const { windowTitle, listWindowItems, logWindow } = require('./windowText');
@@ -80,10 +81,16 @@ function stopTaskLoop() {
     if (!state.running) return;
     state.running = false;
     state.generation += 1;
-    farmingModule.stopFarmingLoop();
+    stopWorkers();
     haltBot(state.bot);
     state.bot = null;
     console.log('🛑 [任務] 任務模式已停止。');
+}
+
+/** 停掉所有背景採收（定點、範圍）。 */
+function stopWorkers() {
+    farmingModule.stopFarmingLoop();
+    harvestModule.stopHarvestLoop();
 }
 
 /** 等待指定時間，任務模式停止時立刻結束。 */
@@ -127,7 +134,7 @@ async function runLoop(bot, isActive) {
             }
         } catch (err) {
             console.error('❌ [任務] 處理任務時發生錯誤：', errorMessage(err));
-            farmingModule.stopFarmingLoop();
+            stopWorkers();
             haltBot(bot);
         }
         await pause(TASK_CONFIG.pollMs, isActive);
@@ -256,7 +263,7 @@ async function handleActiveTask(bot, info, isActive, logWaiting) {
     try {
         await runSteps(bot, rule.steps || [], isActive);
     } catch (err) {
-        farmingModule.stopFarmingLoop();
+        stopWorkers();
         haltBot(bot);
         if (bot.currentWindow) bot.closeWindow(bot.currentWindow); // 重試時重新打開選單
         if (!isActive()) return;
@@ -267,7 +274,7 @@ async function handleActiveTask(bot, info, isActive, logWaiting) {
     if (!isActive()) return;
 
     const ending = await waitForTaskEnd(bot, info, isActive);
-    farmingModule.stopFarmingLoop();
+    stopWorkers();
     haltBot(bot);
     if (!ending || !isActive()) return;
 
@@ -318,6 +325,11 @@ async function runStepList(bot, steps, isActive) {
         } else if (step.farm) {
             if (!farmingModule.startFarmingLoop(bot, step.farm, { at: step.at, standAt })) {
                 throw new Error(`farm 步驟設定錯誤：${JSON.stringify(step)}`);
+            }
+        } else if (step.harvest) {
+            const options = { blocks: step.harvest, radius: step.radius, mature: step.mature };
+            if (!harvestModule.startHarvestLoop(bot, options)) {
+                throw new Error(`harvest 步驟設定錯誤：${JSON.stringify(step)}`);
             }
         } else if (step.wait === undefined) {
             throw new Error(`看不懂的步驟：${JSON.stringify(step)}`);

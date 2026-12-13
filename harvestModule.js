@@ -1,0 +1,140 @@
+// 範圍採收：在起點附近找指定方塊，夠得到就採，夠不到就走過去再採，直到任務系統叫停。
+// 適合一大片、位置不固定的作物（例如歌萊株）；固定一格的骨粉流用 farmingModule。
+const { goals: { GoalNear }, Movements } = require('mineflayer-pathfinder');
+const { sleep, withTimeout, haltBot, errorMessage } = require('./utils');
+
+const HARVEST_CONFIG = {
+    reach: 4.5,             // 不用移動就能採的距離（從眼睛算）
+    maxReachHeight: 4,      // 比腳高出這麼多的方塊，走過去也採不到，不列入要走過去的目標
+    gotoTimeoutMs: 15000,
+    digTimeoutMs: 5000,
+    idleWaitMs: 1000,       // 範圍內沒東西可採時，隔多久再找
+    skipMs: 60000,          // 走不到的方塊先略過這麼久
+    reportEveryMs: 30000
+};
+
+let generation = 0;
+let running = false;
+
+/**
+ * @param {import('mineflayer').Bot} bot
+ * @param {{blocks: string[], radius?: number, mature?: boolean}} options
+ *   blocks：要採的方塊名稱；radius：以起點為中心的搜尋半徑；mature：只採 age 已到最大值的方塊（沒有 age 的方塊不受影響）
+ * @returns {boolean} 設定正確並啟動時回傳 true
+ */
+function startHarvestLoop(bot, { blocks, radius = 12, mature = false }) {
+    stopHarvestLoop();
+    const blockTypes = (blocks || []).map((name) => bot.registry.blocksByName[name]).filter(Boolean);
+    if (blockTypes.length === 0 || blockTypes.length !== blocks.length) {
+        console.log(`❌ [範圍採收] 方塊名稱有誤：${JSON.stringify(blocks)}`);
+        return false;
+    }
+
+    const myGeneration = ++generation;
+    running = true;
+    const isActive = () => running && generation === myGeneration;
+    const origin = bot.entity.position.floored();
+    console.log(`🌱 [範圍採收] 開始採收 ${blocks.join('、')}，以 (${origin.x}, ${origin.y}, ${origin.z}) 為中心半徑 ${radius} 格`);
+
+    harvestLoop(bot, { blockTypes, radius, mature, origin }, isActive)
+        .catch((err) => console.error('❌ [範圍採收] 意外結束：', errorMessage(err)))
+        .finally(() => {
+            if (generation === myGeneration) running = false;
+        });
+    return true;
+}
+
+function stopHarvestLoop() {
+    if (!running) return;
+    running = false;
+    generation += 1;
+    console.log('🛑 [範圍採收] 已停止。');
+}
+
+/** age 屬性到最大值才算成熟；方塊沒有 age 屬性時一律算成熟。 */
+function isMature(block, registry) {
+    const rawAge = block.getProperties().age;
+    if (rawAge === undefined) return true;
+    const age = Number(rawAge); // 方塊屬性值是字串，例如 '5'
+    const blockInfo = registry.blocks[block.type];
+    const ageState = blockInfo && (blockInfo.states || []).find((state) => state.name === 'age');
+    return !ageState || age >= ageState.num_values - 1;
+}
+
+async function harvestLoop(bot, { blockTypes, radius, mature, origin }, isActive) {
+    const ids = blockTypes.map((type) => type.id);
+    const skipped = new Map(); // "x,y,z" → 略過到什麼時候
+    let harvested = 0;
+    let lastReportAt = Date.now();
+
+    while (isActive()) {
+        if (Date.now() - lastReportAt >= HARVEST_CONFIG.reportEveryMs) {
+            console.log(`📊 [範圍採收] 已採 ${harvested} 格`);
+            lastReportAt = Date.now();
+        }
+
+        const target = findTarget(bot, { ids, radius, mature, origin, skipped });
+        if (!target) {
+            await sleep(HARVEST_CONFIG.idleWaitMs);
+            continue;
+        }
+
+        const key = target.position.toString();
+        try {
+            if (!canReach(bot, target)) {
+                await walkNear(bot, target);
+                if (!isActive()) return;
+                if (!canReach(bot, target)) throw new Error('走到旁邊還是夠不到');
+            }
+            const current = bot.blockAt(target.position);
+            if (!current || !ids.includes(current.type)) continue; // 已經被別人採走或連帶掉落
+            await withTimeout(bot.dig(current, true), HARVEST_CONFIG.digTimeoutMs, 'DigTimeout');
+            harvested += 1;
+        } catch (err) {
+            haltBot(bot);
+            if (!isActive()) return;
+            skipped.set(key, Date.now() + HARVEST_CONFIG.skipMs);
+            console.log(`⚠️ [範圍採收] 略過 (${key})：${errorMessage(err)}`);
+        }
+    }
+}
+
+function canReach(bot, block) {
+    const eye = bot.entity.position.offset(0, bot.entity.eyeHeight ?? 1.62, 0);
+    return eye.distanceTo(block.position.offset(0.5, 0.5, 0.5)) <= HARVEST_CONFIG.reach;
+}
+
+/** 先採夠得到的，再找最近、走過去採得到的。 */
+function findTarget(bot, { ids, radius, mature, origin, skipped }) {
+    const now = Date.now();
+    const positions = bot.findBlocks({ matching: ids, point: origin, maxDistance: radius, count: 256 });
+    const candidates = positions
+        .filter((position) => (skipped.get(position.toString()) ?? 0) <= now)
+        .map((position) => bot.blockAt(position))
+        .filter((block) => block && (!mature || isMature(block, bot.registry)));
+
+    const reachable = candidates.filter((block) => canReach(bot, block));
+    const pool = reachable.length > 0
+        ? reachable
+        : candidates.filter((block) => block.position.y - bot.entity.position.y <= HARVEST_CONFIG.maxReachHeight);
+
+    const feet = bot.entity.position;
+    pool.sort((a, b) => a.position.distanceTo(feet) - b.position.distanceTo(feet));
+    return pool[0] || null;
+}
+
+async function walkNear(bot, block) {
+    const movements = new Movements(bot);
+    movements.canDig = false; // 不能挖：別把農場結構挖壞
+    movements.allow1by1towers = false;
+    movements.scafoldingBlocks = [];
+    bot.pathfinder.setMovements(movements);
+    try {
+        const { x, y, z } = block.position;
+        await withTimeout(bot.pathfinder.goto(new GoalNear(x, y, z, 3)), HARVEST_CONFIG.gotoTimeoutMs, 'GotoTimeout');
+    } finally {
+        bot.pathfinder.setMovements(new Movements(bot));
+    }
+}
+
+module.exports = { startHarvestLoop, stopHarvestLoop, isMature };
