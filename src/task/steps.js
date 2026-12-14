@@ -1,19 +1,23 @@
-// 依 tasks.js 的 steps 逐步執行：cmd、wait、goto、face、click、farm、harvest、bonemeal、attack。
+// 依 tasks.js 的 steps 逐步執行：cmd、wait、goto、face、click、farm、harvest、bonemeal、attack、fish、breed。
 const farming = require('./farming');
 const harvest = require('./harvest');
 const bonemeal = require('./bonemeal');
 const attack = require('./attack');
+const fishing = require('./fishing');
+const breeding = require('./breeding');
 const { waitForCondition } = require('../core/utils');
 const { windowTitle, listWindowItems, logWindow } = require('../core/windowText');
 const { TASK_CONFIG, pause, positionText } = require('./shared');
 const { goToBlock, face } = require('./movement');
 
-/** 停掉所有背景工作（定點採收、範圍採收、骨粉催熟、定點擊殺）。 */
+/** 停掉所有背景工作（定點採收、範圍採收、骨粉催熟、定點擊殺、釣魚、繁殖）。 */
 function stopWorkers() {
     farming.stopFarmingLoop();
     harvest.stopHarvestLoop();
     bonemeal.stopBonemealLoop();
     attack.stopAttackLoop();
+    fishing.stopFishingLoop();
+    breeding.stopBreedingLoop();
 }
 
 async function runSteps(bot, steps, isActive) {
@@ -59,6 +63,12 @@ async function runStepList(bot, steps, isActive) {
         } else if (step.attack) {
             if (!attack.startAttackLoop(bot, { mobs: step.attack, radius: step.radius, standAt })) {
                 throw new Error(`attack 步驟設定錯誤：${JSON.stringify(step)}`);
+            }
+        } else if (step.fish) {
+            fishing.startFishingLoop(bot, { standAt });
+        } else if (step.breed) {
+            if (!breeding.startBreedingLoop(bot, { animals: step.breed, radius: step.radius, standAt })) {
+                throw new Error(`breed 步驟設定錯誤：${JSON.stringify(step)}`);
             }
         } else if (step.wait === undefined) {
             throw new Error(`看不懂的步驟：${JSON.stringify(step)}`);

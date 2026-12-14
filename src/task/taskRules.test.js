@@ -32,6 +32,10 @@ test('格式檢查抓得到常見錯誤', () => {
     const attackErrors = validateTaskRules([{ match: 'F', steps: [{ attack: true }, { attack: ['pilager'] }] }]).join('\n');
     assert.match(attackErrors, /attack 要寫怪物名稱陣列/);
     assert.match(attackErrors, /沒有這種怪物：pilager/);
+    assert.deepStrictEqual(validateTaskRules([{ match: 'G', steps: [{ fish: true }, { breed: true }, { breed: ['cow'], radius: 4 }] }]), []);
+    const animalErrors = validateTaskRules([{ match: 'H', steps: [{ fish: 'yes' }, { breed: ['wolf'] }] }]).join('\n');
+    assert.match(animalErrors, /fish 要寫 true/);
+    assert.match(animalErrors, /breed 要寫 true/);
     assert.deepStrictEqual(validateTaskRules({}), ['tasks.js 要匯出一個陣列（module.exports = [ ... ]）']);
 });
 

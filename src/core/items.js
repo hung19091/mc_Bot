@@ -61,7 +61,7 @@ function describeMissingSupplies(bot) {
  * @returns {boolean}
  */
 function isProtectedItem(name) {
-    return name.includes('shovel') || name.includes('pickaxe') || name === 'cooked_beef';
+    return name.includes('shovel') || name.includes('pickaxe') || name === 'cooked_beef' || name === 'fishing_rod';
 }
 
 function isInventoryFull(bot) {
