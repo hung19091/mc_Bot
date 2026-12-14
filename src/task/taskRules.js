@@ -197,8 +197,51 @@ function unwatchTaskRules() {
     watcher = null;
 }
 
+const PENDING_MARKER = '// ===== 待新增 =====';
+
+/**
+ * 在 tasks.js 的「待新增」區加一條 skip 規則並重新讀取。檔案本身改完會被 watchTaskRules 再讀一次，沒關係。
+ * 寫完讀不進來（理論上不會）就把檔案還原。
+ * @param {string} matchText 要跳過的任務文字
+ * @param {string} [filePath]
+ * @returns {{ok: boolean, reason?: string}}
+ */
+function addPendingSkipRule(matchText, filePath = TASKS_PATH) {
+    const text = String(matchText).trim();
+    if (!text) return { ok: false, reason: '任務文字是空的' };
+    const original = fs.readFileSync(filePath, 'utf8');
+    const literal = `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+    if (original.includes(`match: ${literal}`)) return { ok: false, reason: 'tasks.js 已經有這條規則' };
+
+    const eol = original.includes('\r\n') ? '\r\n' : '\n';
+    const line = `    { match: ${literal}, skip: true }, // 自動加入：${new Date().toLocaleString('zh-TW', { hour12: false })}`;
+    let updated;
+    const markerAt = original.indexOf(PENDING_MARKER);
+    if (markerAt >= 0) {
+        const lineEnd = original.indexOf('\n', markerAt);
+        updated = `${original.slice(0, lineEnd + 1)}${line}${eol}${original.slice(lineEnd + 1)}`;
+    } else {
+        const closeAt = original.lastIndexOf('];');
+        if (closeAt < 0) return { ok: false, reason: '找不到 tasks.js 的結尾 ];' };
+        // 沒有待新增區：在陣列最後補一個（前一條規則後面要有逗號）
+        const before = original.slice(0, closeAt).replace(/\s*$/, '');
+        const comma = before.endsWith(',') || before.endsWith('[') ? '' : ',';
+        updated = `${before}${comma}${eol}${eol}    ${PENDING_MARKER}${eol}${line}${eol}${original.slice(closeAt)}`;
+    }
+
+    fs.writeFileSync(filePath, updated, 'utf8');
+    const result = reloadTaskRules(filePath);
+    if (!result.ok) {
+        fs.writeFileSync(filePath, original, 'utf8');
+        reloadTaskRules(filePath);
+        return { ok: false, reason: `寫入後格式有誤，已還原：${result.errors[0] ?? ''}` };
+    }
+    return { ok: true };
+}
+
 module.exports = {
     TASKS_PATH,
+    addPendingSkipRule,
     validateTaskRules,
     loadTaskRules,
     reloadTaskRules,

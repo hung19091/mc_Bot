@@ -6,7 +6,7 @@
 const config = require('../../config');
 const { haltBot, errorMessage, notifyMaster, sleep } = require('../core/utils');
 const { describeTask, findTaskRule } = require('./taskInfo');
-const { getTaskRules } = require('./taskRules');
+const { getTaskRules, addPendingSkipRule } = require('./taskRules');
 const { TASK_CONFIG, pause, readTask, createNotices } = require('./shared');
 const { acceptTask } = require('./accept');
 const { runSteps, stopWorkers } = require('./steps');
@@ -20,6 +20,7 @@ const state = {
     generation: 0,
     lastSkipAt: 0,
     skipBlockedUntil: 0,
+    unknownTask: null, // { key, since }：目前遇到的沒設定任務，從什麼時候開始
     notices: null,
     removeDeathRecovery: null,
     removeSkipWatcher: null
@@ -48,6 +49,7 @@ function startTaskLoop(bot) {
     if (state.running) return false;
     state.running = true;
     state.bot = bot;
+    state.unknownTask = null;
     const generation = ++state.generation;
     const isActive = () => state.running && state.generation === generation;
 
@@ -186,10 +188,10 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
     const label = describeTask(info);
 
     if (!rule) {
-        notices.once(`unknown:${info.taskName}|${info.targetName}`,
-            `遇到還沒設定的任務：${label}。請加到 tasks.js，或手動 /qskip。`);
+        handleUnknownTask(bot, info, label, notices);
         return;
     }
+    state.unknownTask = null;
 
     if (rule.skip) {
         const blockedMs = state.skipBlockedUntil - Date.now();
@@ -256,6 +258,28 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
     console.log(`🏠 [任務] 回家待命：${config.TASK_HOME_COMMAND}`);
     bot.chat(config.TASK_HOME_COMMAND);
     await pause(TASK_CONFIG.homeWaitMs, isActive);
+}
+
+/**
+ * 沒設定的任務：先提醒主人；等 unknownAutoSkipMs 還是沒加規則，就自動寫進 tasks.js 的待新增區設成 skip，
+ * 下一輪就會照新規則 /qskip。主人之後可以在待新增區改成真正的步驟。
+ */
+function handleUnknownTask(bot, info, label, notices) {
+    const key = `${info.taskName}|${info.targetName}`;
+    if (!state.unknownTask || state.unknownTask.key !== key) state.unknownTask = { key, since: Date.now() };
+    const minutes = Math.round(TASK_CONFIG.unknownAutoSkipMs / 60000);
+    notices.once(`unknown:${key}`,
+        `遇到還沒設定的任務：${label}。請加到 tasks.js，或手動 /qskip；${minutes} 分鐘內沒設定會自動加到待新增區並跳過。`);
+
+    if (Date.now() - state.unknownTask.since < TASK_CONFIG.unknownAutoSkipMs) return;
+    const matchText = info.targetName || info.taskName;
+    const result = addPendingSkipRule(matchText);
+    state.unknownTask = null;
+    const text = result.ok
+        ? `⏭️ 任務「${label}」等了 ${minutes} 分鐘沒設定，已在 tasks.js 待新增區加上 { match: '${matchText}', skip: true }。`
+        : `⚠️ 任務「${label}」想自動加成 skip 但失敗：${result.reason}`;
+    console.log(`📨 [任務] ${text}`);
+    notifyMaster(bot, text);
 }
 
 /** 把 take 步驟借來的東西放回箱子；放不回去的私訊主人（同一件事只提醒一次）。 */

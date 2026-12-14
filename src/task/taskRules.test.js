@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const TASKS = require('../../tasks');
-const { validateTaskRules, loadTaskRules, reloadTaskRules, getTaskRules, describeReload } = require('./taskRules');
+const { validateTaskRules, loadTaskRules, reloadTaskRules, getTaskRules, describeReload, addPendingSkipRule } = require('./taskRules');
 
 test('目前的 tasks.js 格式正確', () => {
     assert.deepStrictEqual(validateTaskRules(TASKS), []);
@@ -66,5 +66,26 @@ test('重新讀取：有錯時保留舊規則，修好後換成新規則', () =>
         assert.strictEqual(describeReload({ ok: true, count: 2, errors: [] }), '✅ 任務規則已更新（共 2 條）。');
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('自動跳過：把新任務寫進待新增區，重複的不寫；沒有待新增區就補在最後', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcbot-tasks-'));
+    const file = path.join(dir, 'tasks.js');
+    try {
+        fs.writeFileSync(file, "module.exports = [\r\n    { match: 'A', idle: true },\r\n\r\n    // ===== 待新增 =====\r\n    { match: 'B', skip: true },\r\n\r\n    { match: 'C', skip: true }\r\n];\r\n");
+        assert.deepStrictEqual(addPendingSkipRule("擊殺 It's 怪", file), { ok: true });
+        const content = fs.readFileSync(file, 'utf8');
+        assert.match(content, /待新增 =====\r\n    \{ match: '擊殺 It\\'s 怪', skip: true \}, \/\/ 自動加入/);
+        assert.ok(getTaskRules().some((rule) => rule.match === "擊殺 It's 怪" && rule.skip));
+        assert.strictEqual(addPendingSkipRule("擊殺 It's 怪", file).ok, false);
+
+        fs.writeFileSync(file, "module.exports = [\n    { match: 'A', idle: true }\n];\n");
+        assert.deepStrictEqual(addPendingSkipRule('新任務', file), { ok: true });
+        assert.deepStrictEqual(getTaskRules().map((rule) => rule.match), ['A', '新任務']);
+        assert.match(fs.readFileSync(file, 'utf8'), /\/\/ ===== 待新增 =====/);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+        reloadTaskRules();
     }
 });

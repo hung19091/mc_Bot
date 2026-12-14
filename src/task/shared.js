@@ -14,6 +14,7 @@ const TASK_CONFIG = {
     stepFailCooldownMs: 60000,     // 步驟失敗（例如走不到）後，隔多久重來
     skipCooldownMs: 20000,
     skipExhaustedRetryMs: 10 * 60 * 1000, // 伺服器說跳過次數用完，隔這麼久再試 /qskip
+    unknownAutoSkipMs: 20 * 60 * 1000,    // 沒設定的任務等這麼久還沒加規則，就自動寫進 tasks.js 待新增區並跳過
     gotoTimeoutMs: 60000,
     gotoMaxDistance: 100,          // goto 只用來在傳送點附近走位，超過這個距離視為傳送失敗
     gotoThinkTimeoutMs: 15000,     // pathfinder 預設 5 秒算不出路線就放棄，地獄地形複雜，放寬一點

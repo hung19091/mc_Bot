@@ -86,6 +86,14 @@ module.exports = [
         ]
     },
     {
+        match: '蜘蛛',
+        steps: [
+            { cmd: '/warp MungBeanCake_42', wait: 5 },
+            { goto: [770, -63, 7391] },
+            { attack: ['spider'] }
+        ]
+    },
+    {
         match: '擊殺 掠奪者',
         steps: [
             { cmd: '/warp MungBeanCake_42', wait: 5 },
@@ -197,5 +205,11 @@ module.exports = [
     { match: '屍殼', skip: true },
     { match: '蜘蛛', skip: true },
     { match: '流浪商人', skip: true },
+
+    // 沒設定的新任務等 20 分鐘沒加規則，BOT 會自動在下一行插入 skip 規則（標註「自動加入」與時間）；
+    // 想改成真正去做，就把那條改成 steps 並移到上面。下面這行標記不要改，BOT 靠它找位置
+    // ===== 待新增 =====
+    { match: '垂泣藤', skip: true },
+
     { match: '收集掉落物 岩漿立方怪', skip: true }
 ];
