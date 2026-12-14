@@ -4,7 +4,7 @@ const path = require('path');
 const { resolveBreedingAnimals, BREEDING_FOODS } = require('./breeding');
 
 const TASKS_PATH = path.resolve(__dirname, '../../tasks.js');
-const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed']);
+const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'count']);
 const WATCH_DEBOUNCE_MS = 500; // 編輯器存檔常連發好幾個事件，等安靜下來再讀
 
 let currentRules = [];
@@ -89,6 +89,19 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
                     for (const name of step.bonemeal) {
                         if (!blockRegistry.blocksByName[name]) errors.push(`${stepLabel} 沒有這種方塊：${name}`);
                     }
+                }
+            }
+            if (step.take !== undefined) {
+                if (!Array.isArray(step.take) || step.take.length === 0) {
+                    errors.push(`${stepLabel} take 要寫物品名稱陣列，例如 ['fishing_rod']`);
+                } else {
+                    for (const name of step.take) {
+                        if (!blockRegistry.itemsByName[name]) errors.push(`${stepLabel} 沒有這種物品：${name}`);
+                    }
+                }
+                if (step.chest !== undefined && !isCoords(step.chest)) errors.push(`${stepLabel} chest 要是 [x, y, z]`);
+                if (step.count !== undefined && !(Number.isInteger(step.count) && step.count > 0)) {
+                    errors.push(`${stepLabel} count 要是正整數`);
                 }
             }
             if (step.fish !== undefined && step.fish !== true) errors.push(`${stepLabel} fish 要寫 true`);

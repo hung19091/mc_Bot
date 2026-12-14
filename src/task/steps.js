@@ -1,4 +1,4 @@
-// 依 tasks.js 的 steps 逐步執行：cmd、wait、goto、face、click、farm、harvest、bonemeal、attack、fish、breed。
+// 依 tasks.js 的 steps 逐步執行：cmd、wait、goto、face、click、farm、harvest、bonemeal、attack、fish、breed、take。
 const farming = require('./farming');
 const harvest = require('./harvest');
 const bonemeal = require('./bonemeal');
@@ -9,6 +9,7 @@ const { waitForCondition } = require('../core/utils');
 const { windowTitle, listWindowItems, logWindow } = require('../core/windowText');
 const { TASK_CONFIG, pause, positionText } = require('./shared');
 const { goToBlock, face } = require('./movement');
+const { takeFromChest } = require('./borrow');
 
 /** 停掉所有背景工作（定點採收、範圍採收、骨粉催熟、定點擊殺、釣魚、繁殖）。 */
 function stopWorkers() {
@@ -20,18 +21,23 @@ function stopWorkers() {
     breeding.stopBreedingLoop();
 }
 
-async function runSteps(bot, steps, isActive) {
+/**
+ * @param {object[]} steps
+ * @param {() => boolean} isActive
+ * @param {{chest: number[], names: string[]}[]} [borrowed] take 步驟借來的東西記在這裡，任務結束後歸還
+ */
+async function runSteps(bot, steps, isActive, borrowed = []) {
     // 指令可能跳出選單視窗，整個印出來，方便設定 click 步驟
     const onWindowOpen = (window) => logWindow(bot, window, '任務步驟');
     bot.on('windowOpen', onWindowOpen);
     try {
-        await runStepList(bot, steps, isActive);
+        await runStepList(bot, steps, isActive, borrowed);
     } finally {
         bot.removeListener('windowOpen', onWindowOpen);
     }
 }
 
-async function runStepList(bot, steps, isActive) {
+async function runStepList(bot, steps, isActive, borrowed) {
     let standAt = null;
     for (const step of steps) {
         if (!isActive()) return;
@@ -64,6 +70,9 @@ async function runStepList(bot, steps, isActive) {
             if (!attack.startAttackLoop(bot, { mobs: step.attack, radius: step.radius, standAt })) {
                 throw new Error(`attack 步驟設定錯誤：${JSON.stringify(step)}`);
             }
+        } else if (step.take) {
+            const record = await takeFromChest(bot, { names: step.take, chest: step.chest, count: step.count }, isActive);
+            if (record) borrowed.push(record);
         } else if (step.fish) {
             fishing.startFishingLoop(bot, { standAt });
         } else if (step.breed) {

@@ -10,6 +10,7 @@ const { getTaskRules } = require('./taskRules');
 const { TASK_CONFIG, pause, readTask, createNotices } = require('./shared');
 const { acceptTask } = require('./accept');
 const { runSteps, stopWorkers } = require('./steps');
+const { returnToChests } = require('./borrow');
 const { waitForTaskEnd, waitForPayout, reportResult } = require('./payout');
 const { storeAllItemsToSignChest } = require('../mining/storage');
 
@@ -217,13 +218,15 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
     }
 
     console.log(`📋 [任務] 開始執行：${label}`);
+    const borrowed = []; // take 步驟從箱子借的東西，任務結束（或步驟失敗）後放回去
     try {
-        await runSteps(bot, rule.steps || [], isActive);
+        await runSteps(bot, rule.steps || [], isActive, borrowed);
     } catch (err) {
         stopWorkers();
         haltBot(bot);
         if (bot.currentWindow) bot.closeWindow(bot.currentWindow); // 重試時重新打開選單
         if (!isActive()) return;
+        await giveBack(bot, borrowed, isActive, notices);
         notices.once(`step-failed:${label}`, `任務步驟失敗：${errorMessage(err)}，1 分鐘後重試。`);
         await pause(TASK_CONFIG.stepFailCooldownMs, isActive);
         return;
@@ -233,6 +236,9 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
     const ending = await waitForTaskEnd(bot, info, isActive);
     stopWorkers();
     haltBot(bot);
+    if (!isActive()) return;
+    // 任務一結束就先歸還（BOT 還在箱子旁邊），等獎金不受影響
+    await giveBack(bot, borrowed, isActive, notices);
     if (!ending || !isActive()) return;
 
     console.log('🎰 [任務] 任務結束，等待獎金與抽獎加碼入帳...');
@@ -250,6 +256,13 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
     console.log(`🏠 [任務] 回家待命：${config.TASK_HOME_COMMAND}`);
     bot.chat(config.TASK_HOME_COMMAND);
     await pause(TASK_CONFIG.homeWaitMs, isActive);
+}
+
+/** 把 take 步驟借來的東西放回箱子；放不回去的私訊主人（同一件事只提醒一次）。 */
+async function giveBack(bot, borrowed, isActive, notices) {
+    if (borrowed.length === 0) return;
+    const problems = await returnToChests(bot, borrowed, isActive);
+    if (problems.length > 0) notices.once(`return:${problems.join('|')}`, `借來的東西沒放回去：${problems.join('；')}`);
 }
 
 /**
