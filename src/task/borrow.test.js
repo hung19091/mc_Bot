@@ -7,15 +7,20 @@ const { takeFromChest, returnToChests } = require('./borrow');
 Object.assign(signChest.CHEST_RETRY_CONFIG, { settleMs: 0, verifyTimeoutMs: 50 });
 
 const CHEST_POS = new Vec3(3, 64, 0);
+const SIGN_POS = new Vec3(3, 65, 0); // 箱子上面的告示牌
 
-function createBot({ inventory = [], chestItems = [] } = {}) {
+function createBot({ inventory = [], chestItems = [], signText = ['HIRO_NAGA', '釣竿飼料區'] } = {}) {
     const bot = {
-        registry: { blocksByName: { chest: { id: 1 }, trapped_chest: { id: 2 }, barrel: { id: 3 } } },
+        registry: { blocksArray: [{ name: 'oak_sign', id: 5 }] },
         entity: { position: new Vec3(0, 64, 0) },
         inventory: { items: () => inventory },
         pathfinder: { movements: null, setGoal() { }, goto: () => Promise.resolve() },
-        findBlocks: () => [CHEST_POS],
-        blockAt: (pos) => (pos.equals(CHEST_POS) ? { name: 'chest', position: CHEST_POS } : { name: 'air', position: pos }),
+        findBlocks: () => [SIGN_POS],
+        blockAt(pos) {
+            if (pos.equals(CHEST_POS)) return { name: 'chest', position: CHEST_POS };
+            if (pos.equals(SIGN_POS)) return { name: 'oak_sign', position: SIGN_POS, getSignText: () => signText };
+            return { name: 'air', position: pos };
+        },
         clearControlStates() { },
         async openChest() {
             return {
@@ -36,7 +41,7 @@ function createBot({ inventory = [], chestItems = [] } = {}) {
     return { bot, inventory, chestItems };
 }
 
-test('take：從附近的箱子拿指定物品，記下箱子位置；任務結束後放回去', async () => {
+test('take：從「HIRO_NAGA 釣竿飼料區」告示牌旁的箱子拿指定物品，記下箱子位置；任務結束後放回去', async () => {
     const { bot, inventory, chestItems } = createBot({
         inventory: [{ name: 'cooked_beef', type: 9, count: 20 }],
         chestItems: [{ name: 'fishing_rod', type: 5, count: 1 }, { name: 'dirt', type: 6, count: 64 }]
@@ -52,10 +57,14 @@ test('take：從附近的箱子拿指定物品，記下箱子位置；任務結�
     assert.ok(inventory.some((item) => item.name === 'cooked_beef')); // 不是借來的不放
 });
 
-test('take：箱子裡沒有就丟出錯誤；寫的座標不是箱子也是', async () => {
+test('take：箱子裡沒有、告示牌對不上、座標不是箱子，都丟出錯誤', async () => {
     const { bot } = createBot({ chestItems: [{ name: 'dirt', type: 6, count: 64 }] });
     await assert.rejects(takeFromChest(bot, { names: ['wheat'] }, () => true), /箱子裡沒有 wheat/);
+    await assert.rejects(takeFromChest(bot, { names: ['wheat'], sign: '飼料區B' }, () => true), /找不到「HIRO_NAGA 飼料區B」告示牌/);
     await assert.rejects(takeFromChest(bot, { names: ['wheat'], chest: [9, 9, 9] }, () => true), /不是箱子/);
+    // 指定座標就不看告示牌
+    const other = createBot({ chestItems: [{ name: 'wheat', type: 7, count: 64 }], signText: ['別人', '釣竿飼料區'] });
+    assert.ok(await takeFromChest(other.bot, { names: ['wheat'], chest: [3, 64, 0] }, () => true));
 });
 
 test('歸還：借的東西用完了就不用開箱；離箱子太遠就回報', async () => {

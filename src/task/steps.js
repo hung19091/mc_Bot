@@ -71,7 +71,7 @@ async function runStepList(bot, steps, isActive, borrowed) {
                 throw new Error(`attack 步驟設定錯誤：${JSON.stringify(step)}`);
             }
         } else if (step.take) {
-            const record = await takeFromChest(bot, { names: step.take, chest: step.chest, count: step.count }, isActive);
+            const record = await takeFromChest(bot, { names: step.take, chest: step.chest, sign: step.sign, count: step.count }, isActive);
             if (record) borrowed.push(record);
         } else if (step.fish) {
             fishing.startFishingLoop(bot, { standAt });

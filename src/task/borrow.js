@@ -1,11 +1,11 @@
 // 向箱子借東西：任務開始時從任務點旁的箱子拿釣竿、飼料…，任務結束後放回同一個箱子。
 // 拿的時候記下「哪個箱子、哪些物品」，歸還時把身上這些物品全部放回去（用掉的就算了）。
 const { Vec3 } = require('vec3');
-const { runChestTransaction } = require('../mining/signChest');
+const { TASK_SUPPLY_SIGN_KEYWORD } = require('../../config');
+const { runChestTransaction, findSignChest } = require('../mining/signChest');
 const { sleep, errorMessage } = require('../core/utils');
 
 const BORROW_CONFIG = {
-    searchDistance: 6,      // 沒寫箱子座標時，在 BOT 附近這個距離內找最近的箱子
     returnMaxDistance: 32,  // 歸還時離箱子超過這個距離（例如被傳走了）就不走回去
     actionPauseMs: 300
 };
@@ -16,35 +16,36 @@ const countItems = (bot, name) => bot.inventory.items()
     .filter((item) => item.name === name)
     .reduce((sum, item) => sum + item.count, 0);
 
-/**
- * 找要借東西的箱子：有寫座標就用那格，沒寫就找 BOT 附近最近的箱子或木桶。
- * @returns {any|null}
- */
-function findBorrowChest(bot, chestPos) {
-    if (chestPos) {
-        const block = bot.blockAt(new Vec3(...chestPos));
-        return block && CONTAINER_NAMES.has(block.name) ? block : null;
-    }
-    const ids = [...CONTAINER_NAMES].map((name) => bot.registry.blocksByName[name]?.id).filter((id) => id !== undefined);
-    const [position] = bot.findBlocks({ matching: ids, maxDistance: BORROW_CONFIG.searchDistance, count: 1 });
-    return position ? bot.blockAt(position) : null;
+/** 指定座標的那格是箱子或木桶就回傳，否則 null。 */
+function chestAt(bot, chestPos) {
+    const block = bot.blockAt(new Vec3(...chestPos));
+    return block && CONTAINER_NAMES.has(block.name) ? block : null;
 }
 
 /**
- * 從箱子拿出指定物品。count 沒寫就整箱的這些物品都拿。
+ * 找要借東西的箱子：有寫座標就用那格；沒寫就找附近寫著「主人 ID＋關鍵字」的告示牌旁邊的箱子
+ * （關鍵字預設是 config 的 TASK_SUPPLY_SIGN_KEYWORD，例如「釣竿飼料區」）。
+ * @returns {{chest: any|null, reason?: string}}
+ */
+function findBorrowChest(bot, { chest: chestPos, sign } = {}) {
+    if (chestPos) {
+        const chest = chestAt(bot, chestPos);
+        return chest ? { chest } : { chest: null, reason: `(${chestPos.join(', ')}) 不是箱子或木桶` };
+    }
+    return findSignChest(bot, sign || TASK_SUPPLY_SIGN_KEYWORD);
+}
+
+/**
+ * 從箱子拿出指定物品。count 沒寫就整箱的這些物品都拿。箱子：chest 座標 > sign 告示牌關鍵字 > 預設告示牌。
  * 箱子找不到或一件都沒有時丟出錯誤（任務步驟失敗，1 分鐘後重來）。
  * @param {import('mineflayer').Bot} bot
- * @param {{names: string[], chest?: number[], count?: number}} options
+ * @param {{names: string[], chest?: number[], sign?: string, count?: number}} options
  * @param {() => boolean} isActive
  * @returns {Promise<{chest: number[], names: string[]}|null>} 借用紀錄；任務停止時為 null
  */
-async function takeFromChest(bot, { names, chest: chestPos, count }, isActive) {
-    const chestBlock = findBorrowChest(bot, chestPos);
-    if (!chestBlock) {
-        throw new Error(chestPos
-            ? `(${chestPos.join(', ')}) 不是箱子或木桶`
-            : `附近 ${BORROW_CONFIG.searchDistance} 格內找不到箱子`);
-    }
+async function takeFromChest(bot, { names, chest: chestPos, sign, count }, isActive) {
+    const { chest: chestBlock, reason } = findBorrowChest(bot, { chest: chestPos, sign });
+    if (!chestBlock) throw new Error(reason);
 
     const before = new Map(names.map((name) => [name, countItems(bot, name)]));
     let empty = false;
@@ -97,7 +98,7 @@ async function returnToChests(bot, records, isActive) {
             problems.push(`${label}：離箱子太遠`);
             continue;
         }
-        const chestBlock = findBorrowChest(bot, record.chest);
+        const chestBlock = chestAt(bot, record.chest);
         if (!chestBlock) {
             problems.push(`${label}：箱子不見了`);
             continue;

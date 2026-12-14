@@ -36,12 +36,13 @@ test('格式檢查抓得到常見錯誤', () => {
     const animalErrors = validateTaskRules([{ match: 'H', steps: [{ fish: 'yes' }, { breed: ['wolf'] }] }]).join('\n');
     assert.match(animalErrors, /fish 要寫 true/);
     assert.match(animalErrors, /breed 要寫 true/);
-    assert.deepStrictEqual(validateTaskRules([{ match: 'I', steps: [{ take: ['wheat'] }, { take: ['fishing_rod'], chest: [1, 2, 3], count: 3 }] }]), []);
-    const takeErrors = validateTaskRules([{ match: 'J', steps: [{ take: 'wheat' }, { take: ['wheet'], chest: [1, 2], count: 0 }] }]).join('\n');
+    assert.deepStrictEqual(validateTaskRules([{ match: 'I', steps: [{ take: ['wheat'] }, { take: ['fishing_rod'], chest: [1, 2, 3], count: 3 }, { take: ['carrot'], sign: '飼料區' }] }]), []);
+    const takeErrors = validateTaskRules([{ match: 'J', steps: [{ take: 'wheat' }, { take: ['wheet'], chest: [1, 2], count: 0, sign: '' }] }]).join('\n');
     assert.match(takeErrors, /take 要寫物品名稱陣列/);
     assert.match(takeErrors, /沒有這種物品：wheet/);
     assert.match(takeErrors, /chest 要是 \[x, y, z\]/);
     assert.match(takeErrors, /count 要是正整數/);
+    assert.match(takeErrors, /sign 要寫告示牌上的關鍵字/);
     assert.deepStrictEqual(validateTaskRules({}), ['tasks.js 要匯出一個陣列（module.exports = [ ... ]）']);
 });
 

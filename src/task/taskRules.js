@@ -4,7 +4,7 @@ const path = require('path');
 const { resolveBreedingAnimals, BREEDING_FOODS } = require('./breeding');
 
 const TASKS_PATH = path.resolve(__dirname, '../../tasks.js');
-const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'count']);
+const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count']);
 const WATCH_DEBOUNCE_MS = 500; // 編輯器存檔常連發好幾個事件，等安靜下來再讀
 
 let currentRules = [];
@@ -100,6 +100,9 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
                     }
                 }
                 if (step.chest !== undefined && !isCoords(step.chest)) errors.push(`${stepLabel} chest 要是 [x, y, z]`);
+                if (step.sign !== undefined && !(typeof step.sign === 'string' && step.sign.trim())) {
+                    errors.push(`${stepLabel} sign 要寫告示牌上的關鍵字，例如 '釣竿飼料區'`);
+                }
                 if (step.count !== undefined && !(Number.isInteger(step.count) && step.count > 0)) {
                     errors.push(`${stepLabel} count 要是正整數`);
                 }

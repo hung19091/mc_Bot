@@ -12,6 +12,7 @@ module.exports = {
     SIGN_OWNER: 'HIRO_NAGA',
     STORAGE_SIGN_KEYWORD: '倉儲區',
     SUPPLY_SIGN_KEYWORD: '裝備區',
+    TASK_SUPPLY_SIGN_KEYWORD: '釣竿飼料區', // 任務 take 步驟預設去拿東西的箱子（釣竿、飼料）
 
     // 小黑窗顯示哪些聊天訊息：
     //   'all'     全部（確認訊息格式時用，公頻多時會洗版）
