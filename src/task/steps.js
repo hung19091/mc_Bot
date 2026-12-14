@@ -39,6 +39,7 @@ async function runSteps(bot, steps, isActive, borrowed = []) {
 
 async function runStepList(bot, steps, isActive, borrowed) {
     let standAt = null;
+    let faced = false; // 有用 face 指定過方向，釣魚就不自動找水面
     for (const step of steps) {
         if (!isActive()) return;
 
@@ -49,8 +50,10 @@ async function runStepList(bot, steps, isActive, borrowed) {
             await goToBlock(bot, step.goto, isActive);
             standAt = step.goto;
             if (step.face) await face(bot, step.face);
+            faced = Boolean(step.face);
         } else if (step.face) {
             await face(bot, step.face);
+            faced = true;
         } else if (step.click !== undefined) {
             await clickWindowItem(bot, step.click, isActive);
         } else if (step.farm) {
@@ -74,7 +77,7 @@ async function runStepList(bot, steps, isActive, borrowed) {
             const record = await takeFromChest(bot, { names: step.take, chest: step.chest, sign: step.sign, count: step.count }, isActive);
             if (record) borrowed.push(record);
         } else if (step.fish) {
-            fishing.startFishingLoop(bot, { standAt });
+            fishing.startFishingLoop(bot, { standAt, autoAim: !faced });
         } else if (step.breed) {
             if (!breeding.startBreedingLoop(bot, { animals: step.breed, radius: step.radius, standAt })) {
                 throw new Error(`breed 步驟設定錯誤：${JSON.stringify(step)}`);

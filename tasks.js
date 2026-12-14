@@ -163,26 +163,25 @@ module.exports = [
     // { match: '成熟收穫 小麥', steps: [{ cmd: '/warp MikeDaGiGi_4', wait: 5 }, { goto: [x, y, z] }, { farm: 'wheat', at: [-10, 60, 20] }] },
     // { match: '成熟收穫 胡蘿蔔', steps: [{ cmd: '/warp MikeDaGiGi_4', wait: 5 }, { goto: [x, y, z] }, { farm: 'carrot', at: [50, 60, 80] }] },
 
-    // 釣魚、繁殖：準備好場地後，填上座標、打開這兩段，並刪掉下面「不划算」裡的 釣魚／釣起
-    // {
-    //     match: '釣',               // 側邊欄寫「釣魚」或「釣起」都吃得到
-    //     storeAfter: true,          // 釣到的雜物回基地存倉（釣竿已先放回箱子）
-    //     steps: [
-    //         { cmd: '/warp 釣魚點', wait: 5 },
-    //         { goto: [x, y, z], face: [左右, 上下] },
-    //         { take: ['fishing_rod'] },  // 從旁邊的箱子拿釣竿，任務結束後放回去
-    //         { fish: true }
-    //     ]
-    // },
-    // {
-    //     match: '繁殖',
-    //     steps: [
-    //         { cmd: '/warp 圍欄', wait: 5 },
-    //         { goto: [x, y, z] },
-    //         { take: ['wheat', 'carrot', 'wheat_seeds'] },  // 從旁邊的箱子拿飼料，任務結束後放回去
-    //         { breed: true }
-    //     ]
-    // },
+    // 釣魚、繁殖共用 /warp HIRO_NAGA 的傳送點與「HIRO_NAGA 釣竿飼料區」箱子；傳送後原地不動
+    {
+        match: '釣',               // 側邊欄寫「釣魚」或「釣起」都吃得到
+        storeAfter: true,          // 釣到的雜物回基地存倉（釣竿已先放回箱子）
+        steps: [
+            { cmd: '/warp HIRO_NAGA', wait: 5 },
+            { take: ['fishing_rod'] },  // 從箱子拿釣竿，任務結束後放回去
+            { fish: true }              // 沒寫 face：自動找附近的水面拋竿
+        ]
+    },
+    {
+        match: '繁殖',
+        steps: [
+            { cmd: '/warp HIRO_NAGA', wait: 5 },
+            // 雞吃各種種子，箱子裡有哪種拿哪種，任務結束後放回去
+            { take: ['wheat_seeds', 'melon_seeds', 'pumpkin_seeds', 'beetroot_seeds', 'torchflower_seeds'] },
+            { breed: ['chicken'] }
+        ]
+    },
 
     // ===== 教學任務：原地待著 =====
     { match: '宣告領地', idle: true },
@@ -195,8 +194,6 @@ module.exports = [
     { match: '挖取 青金石', skip: true },
     { match: '蕈光體', skip: true },
     { match: '終界石', skip: true },
-    { match: '釣魚', skip: true },
-    { match: '釣起', skip: true },
     { match: '屍殼', skip: true },
     { match: '蜘蛛', skip: true },
     { match: '流浪商人', skip: true },

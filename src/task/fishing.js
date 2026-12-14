@@ -1,6 +1,7 @@
 // 定點釣魚：站在釣魚點、面向水面，拿釣竿一直拋竿、收竿，直到任務系統叫停。
 // 魚上鉤的判斷交給 mineflayer 的 bot.fish()（看浮標旁邊的水花粒子）。
 // 拋出去太久沒反應（浮標卡在方塊上、沒落進水裡）就收竿重拋。
+// 沒用 face 指定方向時自動找水面：挑附近上方是空氣、四周也是水的水格轉過去拋；拋了沒反應就換下一格。
 const { sleep, errorMessage, haltBot, notifyMaster } = require('../core/utils');
 const { stepOnto, isOnBlock } = require('./movement');
 
@@ -8,7 +9,10 @@ const FISHING_CONFIG = {
     castTimeoutMs: 60000,   // 原版魚上鉤最慢約 30 秒，超過這麼久沒反應就收竿重拋
     betweenCastsMs: 800,    // 收竿後等一下再拋，讓戰利品飛回來
     waitMs: 2000,           // 沒釣竿時，隔多久再看
-    reportEveryMs: 60000
+    reportEveryMs: 60000,
+    aimMinDistance: 2,      // 自動找水面：離 BOT 太近浮標會打到自己腳邊
+    aimMaxDistance: 8,
+    aimCandidates: 8        // 最多記住幾個候選水面，拋失敗就換下一個
 };
 
 const FISHING_ROD = 'fishing_rod';
@@ -19,18 +23,19 @@ let currentBot = null;
 
 /**
  * @param {import('mineflayer').Bot} bot
- * @param {{standAt?: number[]|null}} [options] standAt：釣魚點（上一個 goto），被擠開時走回去
+ * @param {{standAt?: number[]|null, autoAim?: boolean}} [options]
+ *   standAt：釣魚點（上一個 goto），被擠開時走回去；autoAim：沒指定面向，自動轉向附近的水面
  * @returns {boolean}
  */
-function startFishingLoop(bot, { standAt = null } = {}) {
+function startFishingLoop(bot, { standAt = null, autoAim = false } = {}) {
     stopFishingLoop();
     const myGeneration = ++generation;
     running = true;
     currentBot = bot;
     const isActive = () => running && generation === myGeneration;
-    console.log('🎣 [釣魚] 開始釣魚');
+    console.log(`🎣 [釣魚] 開始釣魚${autoAim ? '（自動找水面）' : ''}`);
 
-    fishingLoop(bot, { standAt }, isActive)
+    fishingLoop(bot, { standAt, autoAim }, isActive)
         .catch((err) => console.error('❌ [釣魚] 意外結束：', errorMessage(err)))
         .finally(() => {
             if (generation === myGeneration) running = false;
@@ -58,8 +63,10 @@ function reelIn(bot) {
     }
 }
 
-async function fishingLoop(bot, { standAt }, isActive) {
+async function fishingLoop(bot, { standAt, autoAim }, isActive) {
     let caught = 0;
+    let targets = [];   // 自動找到的水面，第一個是目前瞄準的
+    let missStreak = 0; // 連續拋空幾次
     let lastReportAt = Date.now();
     let waitingFor = '';
     let noRodNotified = false;
@@ -94,17 +101,66 @@ async function fishingLoop(bot, { standAt }, isActive) {
         noRodNotified = false;
         waitingFor = '';
 
+        if (autoAim && targets.length === 0) {
+            targets = findWaterTargets(bot);
+            if (targets.length === 0) {
+                await wait(`附近 ${FISHING_CONFIG.aimMaxDistance} 格內找不到水面，請在 tasks.js 加 face 指定方向`);
+                continue;
+            }
+            const { x, y, z } = targets[0];
+            console.log(`🎯 [釣魚] 瞄準水面 (${x}, ${y}, ${z})`);
+        }
+
         try {
             bot.clearControlStates();
             if (!bot.heldItem || bot.heldItem.name !== FISHING_ROD) await bot.equip(rod, 'hand');
             if (!isActive()) return;
-            if (await castOnce(bot, isActive)) caught += 1;
+            if (autoAim) await bot.lookAt(targets[0].offset(0.5, 1, 0.5), true);
+            if (await castOnce(bot, isActive)) {
+                caught += 1;
+                missStreak = 0;
+            } else if (autoAim) {
+                missStreak += 1;
+                targets.shift(); // 這格拋不進去，換下一格；全部試過會重新找
+                if (missStreak >= FISHING_CONFIG.aimCandidates) {
+                    notifyMaster(bot, '🎣 自動找水面一直拋不進水裡，請在 tasks.js 加 face 指定釣魚方向。');
+                    missStreak = 0;
+                }
+            }
         } catch (err) {
             if (!isActive()) return;
             console.log(`⚠️ [釣魚] 這一竿沒釣到：${errorMessage(err)}`);
         }
         await sleep(FISHING_CONFIG.betweenCastsMs);
     }
+}
+
+/**
+ * 自動釣魚要瞄準的水面：上方是空氣（浮標要浮在水面）、四周大多也是水（不容易打到岸邊），
+ * 距離在 aimMinDistance～aimMaxDistance 之間，越像水池中央、越接近 4 格越前面。
+ * @returns {import('vec3').Vec3[]}
+ */
+function findWaterTargets(bot) {
+    const water = bot.registry.blocksByName.water?.id;
+    if (water === undefined) return [];
+    const feet = bot.entity.position;
+    const isWater = (pos) => bot.blockAt(pos)?.type === water;
+    const isOpen = (pos) => ['air', 'cave_air', 'void_air'].includes(bot.blockAt(pos)?.name);
+
+    return bot.findBlocks({ matching: water, maxDistance: FISHING_CONFIG.aimMaxDistance, count: 256 })
+        .filter((pos) => isOpen(pos.offset(0, 1, 0)))
+        .map((pos) => {
+            const distance = Math.hypot(pos.x + 0.5 - feet.x, pos.z + 0.5 - feet.z);
+            let neighbours = 0;
+            for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+                if (isWater(pos.offset(dx, 0, dz))) neighbours += 1;
+            }
+            return { pos, distance, score: neighbours * 2 - Math.abs(distance - 4) };
+        })
+        .filter((entry) => entry.distance >= FISHING_CONFIG.aimMinDistance && entry.distance <= FISHING_CONFIG.aimMaxDistance)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, FISHING_CONFIG.aimCandidates)
+        .map((entry) => entry.pos);
 }
 
 /**
@@ -133,4 +189,4 @@ async function castOnce(bot, isActive) {
     }
 }
 
-module.exports = { startFishingLoop, stopFishingLoop, castOnce, FISHING_CONFIG };
+module.exports = { startFishingLoop, stopFishingLoop, castOnce, findWaterTargets, FISHING_CONFIG };
