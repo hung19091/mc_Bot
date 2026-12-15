@@ -18,7 +18,7 @@ function toNumber(text) {
 
 /**
  * @typedef {object} TaskInfo
- * @property {'unknown'|'available'|'none'|'cooldown'|'active'} status
+ * @property {'unknown'|'loading'|'available'|'none'|'cooldown'|'active'} status
  *   unknown：側邊欄沒有任務行；available：可以接任務；none：沒任務也不能接；
  *   cooldown：「任務 冷卻中... 00:58」，倒數完才能接下一個；active：進行中
  * @property {string} taskName   例如「【銅製工藝】 IV」
@@ -82,6 +82,9 @@ function parseTaskSidebar(lines) {
 
     if (!hasTaskLine) {
         info.status = 'unknown';
+    } else if (info.taskName.includes('讀取中')) {
+        // 剛登入、換分流時側邊欄會先顯示「任務 讀取中...」，不是任務，等它讀完
+        info.status = 'loading';
     } else if (info.taskName.includes('冷卻中')) {
         info.status = 'cooldown';
         info.cooldownMs = parseClock(info.taskName);

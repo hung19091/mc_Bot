@@ -146,6 +146,8 @@ async function runLoop(bot, isActive, notices) {
             const info = readTask(bot);
             if (!info || info.status === 'unknown') {
                 logWaiting('unknown', '⏳ [任務] 讀不到側邊欄的任務資訊，等待中...（/info 可以開關側邊欄）');
+            } else if (info.status === 'loading') {
+                logWaiting('loading', '⏳ [任務] 任務資訊讀取中，等待...');
             } else if (info.status === 'none') {
                 logWaiting(`none:${info.taskName}`, `⏳ [任務] 目前不能接任務（${describeTask(info)}），等待中...`);
             } else if (info.status === 'cooldown') {

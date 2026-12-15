@@ -36,6 +36,10 @@ test('parseTaskSidebar 解析進行中的任務、進度、本金與餘額', () 
     });
 });
 
+test('parseTaskSidebar：讀取中不是任務', () => {
+    assert.strictEqual(parseTaskSidebar(['▲ 任務 讀取中...', '目標:']).status, 'loading');
+});
+
 test('parseTaskSidebar 認得冷卻中並讀出剩餘時間', () => {
     const cooldown = parseTaskSidebar(['▲ 任務 冷卻中... 00:58', '目標: 請稍候片刻。']);
     assert.strictEqual(cooldown.status, 'cooldown');

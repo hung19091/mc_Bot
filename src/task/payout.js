@@ -28,7 +28,8 @@ async function waitForTaskEnd(bot, startInfo, isActive) {
             last = info;
             if (info.total && info.progress >= info.total) return { last, baselineEmeralds };
             if (info.emeralds !== null) baselineEmeralds = info.emeralds;
-        } else if (info && info.status !== 'unknown') {
+        } else if (info && info.status !== 'unknown' && info.status !== 'loading') {
+            // 讀取中（換分流）不算結束，等它讀完
             return { last, baselineEmeralds };
         }
         await pause(TASK_CONFIG.progressPollMs, isActive);
