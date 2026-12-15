@@ -82,6 +82,7 @@ module.exports = [
     {
         match: '殭屍',
         steps: [
+            ...TAKE_SWORD,
             { cmd: '/warp MungBeanCake_42', wait: 5 },
             { goto: [770, -63, 7391] },
             { attack: ['zombie'] }
@@ -90,6 +91,7 @@ module.exports = [
     {
         match: '苦力怕',
         steps: [
+            ...TAKE_SWORD,
             { cmd: '/warp MungBeanCake_42', wait: 5 },
             { goto: [770, -63, 7391] },
             { attack: ['creeper'] }
@@ -98,6 +100,7 @@ module.exports = [
     {
         match: '骷髏弓箭手',
         steps: [
+            ...TAKE_SWORD,
             { cmd: '/warp MungBeanCake_42', wait: 5 },
             { goto: [770, -63, 7391] },
             { attack: ['skeleton'] }
@@ -106,6 +109,7 @@ module.exports = [
     {
         match: '蜘蛛',
         steps: [
+            ...TAKE_SWORD,
             { cmd: '/warp MungBeanCake_42', wait: 5 },
             { goto: [770, -63, 7391] },
             { attack: ['spider'] }
