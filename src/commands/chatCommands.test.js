@@ -5,14 +5,22 @@ const { parseMasterMessage, isMasterTeleportRequest } = require('./chatCommands'
 const MASTER = 'HIRO_QQX';
 
 test('accepts commands from the master private message format', () => {
-    assert.deepEqual(parseMasterMessage('[HIRO_QQX -> 你] go', 'system', MASTER), { command: 'go', text: 'go' });
-    assert.deepEqual(parseMasterMessage('[HIRO_QQX -> 你] STOP', 'system', MASTER), { command: 'stop', text: 'STOP' });
-    assert.deepEqual(parseMasterMessage('[HIRO_QQX -> 您] storage', 'system', MASTER), { command: 'storage', text: 'storage' });
+    assert.deepEqual(parseMasterMessage('[HIRO_QQX -> 你] go', 'system', MASTER), { command: 'go', text: 'go', args: '' });
+    assert.deepEqual(parseMasterMessage('[HIRO_QQX -> 你] STOP', 'system', MASTER), { command: 'stop', text: 'STOP', args: '' });
+    assert.deepEqual(parseMasterMessage('[HIRO_QQX -> 您] storage', 'system', MASTER), { command: 'storage', text: 'storage', args: '' });
     assert.equal(parseMasterMessage('[HIRO_QQX -> 你] throw', 'system', MASTER).command, 'throw');
 });
 
+test('sethome 可以不帶名稱，也可以帶名稱；寫成 set home 也認得', () => {
+    const parse = (text) => parseMasterMessage(`[HIRO_QQX -> 你] ${text}`, 'system', MASTER);
+    assert.deepEqual(parse('sethome'), { command: 'sethome', text: 'sethome', args: '' });
+    assert.deepEqual(parse('set home fish1'), { command: 'sethome', text: 'set home fish1', args: 'fish1' });
+    assert.equal(parse('SetHome abc').args, 'abc');
+    assert.equal(parse('sethome a b').command, null); // 名稱不能有空白
+});
+
 test('marks unknown master text as a non-command', () => {
-    assert.deepEqual(parseMasterMessage('[HIRO_QQX -> 你] 你好', 'system', MASTER), { command: null, text: '你好' });
+    assert.deepEqual(parseMasterMessage('[HIRO_QQX -> 你] 你好', 'system', MASTER), { command: null, text: '你好', args: '' });
     // 以前用 includes 判斷，「let's go home」也會啟動
     assert.equal(parseMasterMessage("[HIRO_QQX -> 你] let's go home", 'system', MASTER).command, null);
 });

@@ -124,3 +124,20 @@ q: 為什麼 here 印出的座標要用 floored()？
 - mineflayer 不接受負數
 why: 站在 (-958.7, 17, 327.3) 其實是站在方塊 (-959, 17, 327) 上。goto 會走到那一格的正中央。
 ```
+
+## sethome：把 BOT 的位置存成任務傳送點
+和 here 相反：here 讀**你**的位置，sethome 用的是 **BOT** 的位置。常見流程是先 `/tpahere` 把 BOT 叫到任務點，再私訊 `sethome fish1`（不寫名稱就自動取 `t月日時分`）。
+
+```code
+file: src/commands/homes.js
+at: async function setHome
+note: 送出 `/sethome 名稱` 後等 3 秒，收集伺服器的系統訊息一起私訊回來，所以設定失敗（例如 home 數量滿了）你也看得到原因。名稱只收英數與底線。
+```
+
+```quiz
+q: 私訊 BOT「sethome 釣魚點」會怎樣？
+* BOT 不送指令，回覆名稱只能用英文、數字、底線
+- BOT 送出 /sethome 釣魚點
+- BOT 自動改名成 t 開頭的名稱
+why: 多數伺服器的 home 名稱不收中文，與其送出去失敗，不如先擋下來說清楚。
+```

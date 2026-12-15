@@ -8,15 +8,17 @@ const OWN_MESSAGE_PATTERN = /^\[(?:你|您) -> /;
 // tpa 預期為同樣開頭（[系統] 玩家 想要...傳送...），公頻訊息無法以「[系統]」開頭偽造。
 const TELEPORT_REQUEST_PATTERN = /^\[系統\] ([A-Za-z0-9_]{1,16}) 想要.*傳送/;
 
-const COMMANDS = new Set(['go', 'stop', 'storage', 'throw', 'board', 'task', 'here', 'reload']);
+const COMMANDS = new Set(['go', 'stop', 'storage', 'throw', 'board', 'task', 'here', 'reload', 'sethome']);
+// 可以帶參數的指令：「sethome」「sethome 名稱」「set home 名稱」
+const SET_HOME_PATTERN = /^set\s*home(?:\s+(\S+))?$/i;
 
 /**
  * 解析私訊；不是主人送的、或不是已知指令時回傳 null。
  * @param {string} msg 已 trim 的訊息
  * @param {string} position messagestr 的位置（chat / system / game_info）
  * @param {string} masterId
- * @returns {{command: string|null, text: string}|null}
- *   command 為 null 代表是主人私訊但不是已知指令
+ * @returns {{command: string|null, text: string, args: string}|null}
+ *   command 為 null 代表是主人私訊但不是已知指令；args 是指令後面的參數（目前只有 sethome 用）
  */
 function parseMasterMessage(msg, position, masterId) {
     if (position !== 'system' || OWN_MESSAGE_PATTERN.test(msg)) {
@@ -29,8 +31,10 @@ function parseMasterMessage(msg, position, masterId) {
     }
 
     const text = match[2].trim();
+    const setHome = SET_HOME_PATTERN.exec(text);
+    if (setHome) return { command: 'sethome', text, args: setHome[1] || '' };
     const command = text.toLowerCase();
-    return { command: COMMANDS.has(command) ? command : null, text };
+    return { command: COMMANDS.has(command) ? command : null, text, args: '' };
 }
 
 /**

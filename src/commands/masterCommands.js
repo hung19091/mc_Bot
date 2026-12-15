@@ -1,4 +1,4 @@
-// 主人私訊指令的處理：go、stop、storage、throw、board、task、here。
+// 主人私訊指令的處理：go、stop、storage、throw、board、task、here、reload、sethome。
 // 指令格式的解析在 chatCommands.js；新增指令時兩邊都要加。
 const config = require('../../config');
 const fsm = require('../mining/fsm');
@@ -8,8 +8,9 @@ const { readSidebar } = require('../core/scoreboard');
 const { toMinecraftAngles } = require('../core/utils');
 const { reloadTaskRules, describeReload } = require('../task/taskRules');
 const { parseMasterMessage, isMasterTeleportRequest } = require('./chatCommands');
+const { setHome } = require('./homes');
 
-const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）';
+const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）';
 
 function replyMaster(bot, text) {
   bot.chat(`/m ${config.MY_MASTER_ID} ${text}`);
@@ -180,6 +181,11 @@ function handleChatMessage(bot, msg, position) {
 
     case 'reload':
       announceTaskReload(bot, reloadTaskRules());
+      return;
+
+    case 'sethome':
+      setHome(bot, parsed.args, (text) => replyMaster(bot, text))
+        .catch((err) => console.error('❌ [sethome]', err));
       return;
 
     default:
