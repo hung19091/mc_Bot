@@ -35,7 +35,7 @@ const SKIP_EXHAUSTED_TEXT = '沒有任務跳過次數';
 // 短時間內一直死代表那裡有危險（火、岩漿、怪），停下來讓主人處理，不要一直送死。
 const DEATH_RECOVERY = {
     restartDelayMs: 3000,      // 重生後等一下再重跑步驟，太快伺服器可能還沒準備好
-    maxDeaths: 3,
+    maxDeaths: 300,
     windowMs: 10 * 60 * 1000   // maxDeaths 次死亡發生在這段時間內就停止任務模式
 };
 
@@ -158,7 +158,7 @@ async function runLoop(bot, isActive, notices) {
                 continue;
             } else if (info.status === 'available') {
                 lastWaitingLog = '';
-                await acceptTask(bot, isActive, notices);
+                await acceptTask(bot, isActive, notices, { storeItems: () => storeAtBase(bot, isActive) });
                 continue;
             } else {
                 await handleActiveTask(bot, info, isActive, notices, logWaiting);

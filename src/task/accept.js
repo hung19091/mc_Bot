@@ -1,4 +1,5 @@
 // 接任務：切到空手（或普通方塊）→ 蹲下左鍵點腳下地板 → 確認側邊欄出現任務。
+// 快捷欄塞滿拿不出空手時，先回基地存倉把東西清掉再接。
 const { waitForCondition } = require('../core/utils');
 const { describeTask } = require('./taskInfo');
 const { TASK_CONFIG, pause, readTask } = require('./shared');
@@ -37,7 +38,7 @@ function holdEmptyHand(bot) {
  */
 async function clickFloor(bot, notices) {
     if (!holdEmptyHand(bot)) {
-        notices.once('accept:no-hand', '要接任務，但快捷欄沒有空格，也沒有泥土、圓石這類普通方塊可以拿。');
+        notices.once('accept:no-hand', '要接任務，但存倉後快捷欄還是沒有空格，也沒有泥土、圓石這類普通方塊可以拿，請幫 BOT 清一下快捷欄。');
         return false;
     }
 
@@ -63,8 +64,19 @@ async function clickFloor(bot, notices) {
     return true;
 }
 
-async function acceptTask(bot, isActive, notices) {
+/**
+ * @param {import('mineflayer').Bot} bot
+ * @param {() => boolean} isActive
+ * @param {object} notices
+ * @param {{storeItems?: () => Promise<void>}} [options] storeItems：快捷欄沒空格時呼叫，回基地存倉
+ */
+async function acceptTask(bot, isActive, notices, { storeItems } = {}) {
     console.log('✨ [任務] 目前沒有任務，嘗試接取...');
+    if (!holdEmptyHand(bot) && storeItems) {
+        console.log('🎒 [任務] 快捷欄沒有空格可以空手接任務，先回基地存倉');
+        await storeItems();
+        if (!isActive()) return;
+    }
     for (let attempt = 1; attempt <= TASK_CONFIG.acceptAttempts && isActive(); attempt++) {
         if (!(await clickFloor(bot, notices))) break;
 
