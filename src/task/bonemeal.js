@@ -1,14 +1,16 @@
 // 骨粉催熟：站在定點（裝置會自動把骨粉噴給 BOT），拿骨粉右鍵夠得到的樹苗，直到任務系統叫停。
 // 不會為了找樹苗而離開定點：離開踏板就拿不到骨粉，樹苗在斜對角也直接從定點右鍵。
 // 只要離開定點那一格（被推、被長出來的樹擠開…）就立刻踏回去；死亡後由任務模式從第一步（/warp）重新來過。
-const { sleep, errorMessage, haltBot } = require('../core/utils');
-const { stepOnto, isOnBlock } = require('./movement');
+const { sleep, errorMessage, haltBot, withTimeout } = require('../core/utils');
+const { stepOnto, isCenteredOn } = require('./movement');
 
 const BONEMEAL_CONFIG = {
     reach: 4.5,             // 站著不動能點到的距離（從眼睛算）
     useEveryMs: 250,        // 每次右鍵的間隔，太快可能被伺服器當成作弊
     waitMs: 1000,           // 沒骨粉或沒樹苗時，隔多久再看
-    reportEveryMs: 30000
+    reportEveryMs: 30000,
+    actionTimeoutMs: 5000,  // 換骨粉、右鍵超過這麼久沒回應就放棄這一下，避免整個迴圈卡住不再檢查位置
+    centerTolerance: 0.35   // 腳的中心離踏板中央超過這麼多就站回去（再偏就可能被判定不在踏板上）
 };
 
 const BONE_MEAL = 'bone_meal';
@@ -81,12 +83,13 @@ async function bonemealLoop(bot, { ids, standAt }, isActive) {
 
     while (isActive()) {
         if (Date.now() - lastReportAt >= BONEMEAL_CONFIG.reportEveryMs) {
-            console.log(`📊 [骨粉催熟] 已使用骨粉 ${used} 次`);
+            const { x, y, z } = bot.entity.position;
+            console.log(`📊 [骨粉催熟] 已使用骨粉 ${used} 次，目前在 (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})`);
             lastReportAt = Date.now();
         }
 
         // 踏板只在腳踩著的時候作用：離開那一格（不管是被推、被樹葉擠開或其他原因）就立刻踏回去
-        if (standAt && !isOnBlock(bot, ...standAt)) {
+        if (standAt && !isCenteredOn(bot, ...standAt, BONEMEAL_CONFIG.centerTolerance)) {
             if (!offReported) {
                 const { x, y, z } = bot.entity.position;
                 console.log(`⚠️ [骨粉催熟] 離開定點，目前在 (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})，上一個動作：${lastAction}`);
@@ -117,10 +120,12 @@ async function bonemealLoop(bot, { ids, standAt }, isActive) {
         try {
             // 站在定點上只轉頭、右鍵，不留任何移動按鍵
             bot.clearControlStates();
-            if (!bot.heldItem || bot.heldItem.name !== BONE_MEAL) await bot.equip(boneMeal, 'hand');
+            if (!bot.heldItem || bot.heldItem.name !== BONE_MEAL) {
+                await withTimeout(bot.equip(boneMeal, 'hand'), BONEMEAL_CONFIG.actionTimeoutMs, '換上骨粉逾時');
+            }
             const { x, y, z } = target.position;
             lastAction = `對 (${x}, ${y}, ${z}) 的 ${target.name} 使用骨粉`;
-            await bot.activateBlock(target);
+            await withTimeout(bot.activateBlock(target), BONEMEAL_CONFIG.actionTimeoutMs, '右鍵逾時');
             used += 1;
         } catch (err) {
             if (!isActive()) return;

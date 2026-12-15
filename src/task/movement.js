@@ -96,6 +96,17 @@ function isOnBlock(bot, x, y, z) {
 }
 
 /**
+ * 比 isOnBlock 嚴格：腳的中心要在那格正中央 tolerance 格內。踏板類裝置用這個，
+ * 偏到格子邊緣時伺服器（或插件）可能已經判定人不在那一格，要站回中央。
+ */
+function isCenteredOn(bot, x, y, z, tolerance = 0.35) {
+    const position = bot.entity.position;
+    return Math.abs(position.x - (x + 0.5)) < tolerance
+        && Math.abs(position.z - (z + 0.5)) < tolerance
+        && Math.abs(position.y - y) < 1;
+}
+
+/**
  * goto 的座標是「腳所在的那格」。常見錯誤是填成腳下方塊（F3 的 Targeted Block），
  * 目標格變成實心方塊，pathfinder 只會回 No path。區塊已載入時先檢查，給看得懂的錯誤。
  */
@@ -209,4 +220,4 @@ async function face(bot, [yawDeg, pitchDeg]) {
     console.log(`🧭 [任務步驟] 面向 ${yawDeg} / ${pitchDeg}`);
 }
 
-module.exports = { goToBlock, face, planAndWalk, stepOnto, isOnBlock };
+module.exports = { goToBlock, face, planAndWalk, stepOnto, isOnBlock, isCenteredOn };

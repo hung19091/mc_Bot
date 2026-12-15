@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { Vec3 } = require('vec3');
-const { planAndWalk } = require('./movement');
+const { planAndWalk, isOnBlock, isCenteredOn } = require('./movement');
 
 const registry = require('prismarine-registry')('1.20.4');
 
@@ -45,4 +45,13 @@ test('planAndWalk：算出完整路線才開始走', async () => {
     const { bot, calls } = createBot(['partial', 'success']);
     assert.deepStrictEqual(await planAndWalk(bot, {}, () => true), { ok: true });
     assert.strictEqual(calls.goto, 1);
+});
+
+test('isCenteredOn 比 isOnBlock 嚴格：偏到格子邊緣就要站回中央', () => {
+    const at = (x, z) => ({ entity: { position: new Vec3(x, 47, z) } });
+    // 踏板在 (-1984, 47, 4048)，中央是 (-1983.5, 4048.5)
+    assert.strictEqual(isCenteredOn(at(-1983.6, 4048.4), -1984, 47, 4048), true);
+    const edge = at(-1984.15, 4048.5); // 腳已經跨到 -1985 那格
+    assert.strictEqual(isOnBlock(edge, -1984, 47, 4048), true);
+    assert.strictEqual(isCenteredOn(edge, -1984, 47, 4048), false);
 });
