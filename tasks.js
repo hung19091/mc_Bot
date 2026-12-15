@@ -73,19 +73,18 @@ module.exports = [
         ]
     },
     {
-        match: '收集掉落物 凋零骷髏',
+        match: '凋零骷髏',
         steps: [
+            ...TAKE_SWORD,
             { cmd: '/warp MungBeanCake_2', wait: 5 },
-            { goto: [-959, 17, 327] }
+            { goto: [-959, 17, 327] },
+            { attack: ['wither_skeleton'] }
         ]
     },
     {
         match: '殭屍',
         steps: [
-            ...TAKE_SWORD,
-            { cmd: '/warp MungBeanCake_42', wait: 5 },
-            { goto: [770, -63, 7391] },
-            { attack: ['zombie'] }
+            { cmd: '/warp timcheung', wait: 5 }
         ]
     },
     {
@@ -180,6 +179,14 @@ module.exports = [
         steps: [
             { cmd: '/warp CedricLin', wait: 5 },
             { goto: [-2128, 56, -440] }
+        ]
+    },
+    {
+        match: '成熟收穫 地獄疙瘩',
+        steps: [
+            { cmd: '/warp jyhsu', wait: 5 },
+            // 傳送點為中心、半徑 12 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
+            { harvest: ['nether_wart'], radius: 12, mature: true }
         ]
     },
     {
