@@ -1,5 +1,5 @@
 // 接任務：切到空手（或普通方塊）→ 蹲下左鍵點腳下地板 → 確認側邊欄出現任務。
-// 快捷欄塞滿拿不出空手時，先回基地存倉把東西清掉再接。
+// 快捷欄塞滿拿不出空手時，先把快捷欄的一樣東西挪進背包；背包也滿了才回基地存倉，存完再挪一次。
 const { waitForCondition } = require('../core/utils');
 const { describeTask } = require('./taskInfo');
 const { TASK_CONFIG, pause, readTask } = require('./shared');
@@ -32,13 +32,65 @@ function holdEmptyHand(bot) {
     return false;
 }
 
+// 挪去背包時的優先順序：越前面越先挪。工具留在快捷欄，之後挖土、打怪不用再換
+const isTool = (name) => /_(sword|axe|pickaxe|shovel|hoe)$/.test(name) || name === 'fishing_rod';
+
+/**
+ * 把快捷欄的一樣東西挪到背包（主背包 27 格）的空位，騰出空手。優先挪非工具（例如食物），都是工具才挪工具。
+ * @returns {Promise<boolean>} 是否騰出空格
+ */
+async function moveHotbarItemToBackpack(bot) {
+    const { slots, hotbarStart } = bot.inventory;
+    let emptySlot = -1;
+    for (let slot = 9; slot < hotbarStart; slot++) {
+        if (!slots[slot]) {
+            emptySlot = slot;
+            break;
+        }
+    }
+    if (emptySlot < 0) return false;
+
+    const hotbar = [];
+    for (let i = 0; i < 9; i++) {
+        if (slots[hotbarStart + i]) hotbar.push(hotbarStart + i);
+    }
+    const source = hotbar.find((slot) => !isTool(slots[slot].name)) ?? hotbar[0];
+    if (source === undefined) return true; // 其實有空格
+
+    const name = slots[source].name;
+    try {
+        await bot.moveSlotItem(source, emptySlot);
+    } catch (err) {
+        console.log(`⚠️ [任務] 把 ${name} 挪去背包失敗：${err.message}`);
+        return false;
+    }
+    console.log(`🎒 [任務] 快捷欄滿了，把 ${name} 挪去背包，空出手接任務`);
+    return !slots[source];
+}
+
+/**
+ * 騰出空手：快捷欄有空格或普通方塊就直接拿；沒有就挪一樣東西去背包；背包也滿就存倉後再挪一次。
+ * @returns {Promise<boolean>}
+ */
+async function freeHand(bot, isActive, storeItems) {
+    if (holdEmptyHand(bot)) return true;
+    if (await moveHotbarItemToBackpack(bot) && holdEmptyHand(bot)) return true;
+    if (!storeItems || !isActive()) return false;
+
+    console.log('🎒 [任務] 快捷欄和背包都滿了，先回基地存倉');
+    await storeItems();
+    if (!isActive()) return false;
+    if (holdEmptyHand(bot)) return true;
+    return await moveHotbarItemToBackpack(bot) && holdEmptyHand(bot);
+}
+
 /**
  * 蹲下並左鍵點腳下地板。左鍵 = 送出「開始挖掘」後立刻「取消挖掘」，不會真的把地板挖掉。
  * @returns {Promise<boolean>} 是否有點下去（不代表伺服器有接受）
  */
 async function clickFloor(bot, notices) {
     if (!holdEmptyHand(bot)) {
-        notices.once('accept:no-hand', '要接任務，但存倉後快捷欄還是沒有空格，也沒有泥土、圓石這類普通方塊可以拿，請幫 BOT 清一下快捷欄。');
+        notices.once('accept:no-hand', '要接任務，但存倉後快捷欄和背包還是滿的（都是存倉會保留的工具、食物），騰不出空手。');
         return false;
     }
 
@@ -72,11 +124,8 @@ async function clickFloor(bot, notices) {
  */
 async function acceptTask(bot, isActive, notices, { storeItems } = {}) {
     console.log('✨ [任務] 目前沒有任務，嘗試接取...');
-    if (!holdEmptyHand(bot) && storeItems) {
-        console.log('🎒 [任務] 快捷欄沒有空格可以空手接任務，先回基地存倉');
-        await storeItems();
-        if (!isActive()) return;
-    }
+    await freeHand(bot, isActive, storeItems);
+    if (!isActive()) return;
     for (let attempt = 1; attempt <= TASK_CONFIG.acceptAttempts && isActive(); attempt++) {
         if (!(await clickFloor(bot, notices))) break;
 

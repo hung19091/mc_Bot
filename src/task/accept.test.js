@@ -4,8 +4,9 @@ const { Vec3 } = require('vec3');
 const { acceptTask } = require('./accept');
 const { TASK_CONFIG, createNotices } = require('./shared');
 
-function createBot(hotbar) {
+function createBot(hotbar, { backpackFull = false } = {}) {
     const slots = [];
+    for (let slot = 9; slot < 36; slot++) slots[slot] = backpackFull ? { name: 'cobweb' } : null;
     hotbar.forEach((name, i) => { slots[36 + i] = name ? { name } : null; });
     const bot = {
         inventory: { hotbarStart: 36, slots },
@@ -20,14 +21,28 @@ function createBot(hotbar) {
         waitForTicks: async () => { },
         lookAt: async () => { },
         swingArm() { },
+        async moveSlotItem(from, to) {
+            slots[to] = slots[from];
+            slots[from] = null;
+        },
         _client: { write() { bot.clicks += 0.5; } }
     };
     return bot;
 }
 
-test('接任務：快捷欄沒空格就先存倉，存完空出位置再空手點地板', async () => {
+test('接任務：快捷欄滿了就把食物挪去背包（工具留著），不用存倉', async () => {
     Object.assign(TASK_CONFIG, { acceptAttempts: 1, acceptVerifyMs: 10, acceptRetryCooldownMs: 10 });
-    const bot = createBot(Array(9).fill('oak_log'));
+    const bot = createBot(['iron_sword', 'iron_pickaxe', 'cooked_beef', 'iron_shovel', 'fishing_rod', 'iron_axe', 'diamond_sword', 'stone_sword', 'golden_sword']);
+    let stored = 0;
+    await acceptTask(bot, () => true, createNotices(bot), { storeItems: async () => { stored += 1; } });
+    assert.strictEqual(stored, 0);
+    assert.strictEqual(bot.quickBarSlot, 2);              // 牛排原本在第 3 格
+    assert.strictEqual(bot.inventory.slots[9].name, 'cooked_beef');
+    assert.strictEqual(bot.clicks, 1);
+});
+
+test('接任務：快捷欄和背包都滿了才存倉，存完再空手點地板', async () => {
+    const bot = createBot(Array(9).fill('oak_log'), { backpackFull: true });
     let stored = 0;
     const storeItems = async () => {
         stored += 1;
