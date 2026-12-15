@@ -21,6 +21,7 @@ const state = {
     lastSkipAt: 0,
     skipBlockedUntil: 0,
     unknownTask: null, // { key, since }：目前遇到的沒設定任務，從什麼時候開始
+    restartRequested: false, // 任務中死亡：這次嘗試作廢，重生後從第一步重來
     notices: null,
     removeDeathRecovery: null,
     removeSkipWatcher: null
@@ -29,10 +30,11 @@ const state = {
 // 伺服器回「[任務] 您沒有任務跳過次數了！」時的關鍵字
 const SKIP_EXHAUSTED_TEXT = '沒有任務跳過次數';
 
-// 任務中死亡：重生後 /back 回到死亡地點，繼續原本的工作（例如骨粉定點會自己踏回去）。
+// 任務中死亡：中斷這次嘗試，重生後從規則的第一步（通常是 /warp）重新做一次。
+// 不用 /back：死亡地點不一定回得去（傳送失靈、回到危險的格子），重跑 /warp 比較穩。
 // 短時間內一直死代表那裡有危險（火、岩漿、怪），停下來讓主人處理，不要一直送死。
 const DEATH_RECOVERY = {
-    backDelayMs: 2000,         // 重生後等一下再 /back，太快伺服器可能還沒準備好
+    restartDelayMs: 3000,      // 重生後等一下再重跑步驟，太快伺服器可能還沒準備好
     maxDeaths: 3,
     windowMs: 10 * 60 * 1000   // maxDeaths 次死亡發生在這段時間內就停止任務模式
 };
@@ -77,13 +79,12 @@ function stopTaskLoop() {
 }
 
 /**
- * 監聽死亡與重生。回傳移除監聽的函式。
+ * 監聽死亡：要求目前的任務從第一步重來；短時間死太多次就關掉任務模式。回傳移除監聽的函式。
  * @param {import('mineflayer').Bot} bot
  * @param {() => boolean} isActive
  */
 function installDeathRecovery(bot, isActive) {
     const deaths = [];
-    let backPending = false;
 
     const onDeath = () => {
         if (!isActive()) return;
@@ -98,26 +99,14 @@ function installDeathRecovery(bot, isActive) {
             stopTaskLoop();
             return;
         }
-        backPending = true;
-        console.log(`💀 [任務] BOT 死亡（第 ${deaths.length} 次），重生後 /back 回去`);
-    };
-
-    const onSpawn = async () => {
-        if (!backPending || !isActive()) return;
-        backPending = false;
-        await sleep(DEATH_RECOVERY.backDelayMs);
-        if (!isActive()) return;
-        console.log('🔙 [任務] 已重生，/back 回到死亡地點');
-        notifyMaster(bot, '💀 任務中死亡，已 /back 回去繼續。');
-        bot.chat('/back');
+        state.restartRequested = true;
+        stopWorkers();
+        console.log(`💀 [任務] BOT 死亡（第 ${deaths.length} 次），重生後從第一步重新開始`);
+        notifyMaster(bot, '💀 任務中死亡，重生後從第一步（/warp）重新開始。');
     };
 
     bot.on('death', onDeath);
-    bot.on('spawn', onSpawn);
-    return () => {
-        bot.removeListener('death', onDeath);
-        bot.removeListener('spawn', onSpawn);
-    };
+    return () => bot.removeListener('death', onDeath);
 }
 
 /**
@@ -221,13 +210,20 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
 
     console.log(`📋 [任務] 開始執行：${label}`);
     const borrowed = []; // take 步驟從箱子借的東西，任務結束（或步驟失敗）後放回去
+    state.restartRequested = false;
+    // 這次嘗試是否還有效：任務模式關掉或 BOT 死掉都算結束
+    const attemptActive = () => isActive() && !state.restartRequested;
     try {
-        await runSteps(bot, rule.steps || [], isActive, borrowed);
+        await runSteps(bot, rule.steps || [], attemptActive, borrowed);
     } catch (err) {
         stopWorkers();
         haltBot(bot);
         if (bot.currentWindow) bot.closeWindow(bot.currentWindow); // 重試時重新打開選單
         if (!isActive()) return;
+        if (state.restartRequested) {
+            await restartAfterDeath(bot, borrowed, isActive, notices);
+            return;
+        }
         await giveBack(bot, borrowed, isActive, notices);
         notices.once(`step-failed:${label}`, `任務步驟失敗：${errorMessage(err)}，1 分鐘後重試。`);
         await pause(TASK_CONFIG.stepFailCooldownMs, isActive);
@@ -235,10 +231,14 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
     }
     if (!isActive()) return;
 
-    const ending = await waitForTaskEnd(bot, info, isActive);
+    const ending = await waitForTaskEnd(bot, info, attemptActive);
     stopWorkers();
     haltBot(bot);
     if (!isActive()) return;
+    if (state.restartRequested) {
+        await restartAfterDeath(bot, borrowed, isActive, notices);
+        return;
+    }
     if (!ending) {
         await giveBack(bot, borrowed, isActive, notices);
         return;
@@ -286,6 +286,18 @@ function handleUnknownTask(bot, info, label, notices) {
     notifyMaster(bot, text);
 }
 
+/**
+ * 死亡後收尾：等重生，把身上還留著的借用物品還回去（有 keepInventory 時才會還在），
+ * 然後回到主循環；下一輪讀到同一個任務就會從第一步重跑。
+ */
+async function restartAfterDeath(bot, borrowed, isActive, notices) {
+    await sleep(DEATH_RECOVERY.restartDelayMs);
+    if (!isActive()) return;
+    await giveBack(bot, borrowed, isActive, notices);
+    state.restartRequested = false;
+    console.log('🔁 [任務] 已重生，從第一步重新開始');
+}
+
 /** 把 take 步驟借來的東西放回箱子；放不回去的私訊主人（同一件事只提醒一次）。 */
 async function giveBack(bot, borrowed, isActive, notices) {
     if (borrowed.length === 0) return;
@@ -311,5 +323,6 @@ async function storeAtBase(bot, isActive) {
 module.exports = {
     startTaskLoop, stopTaskLoop, isTaskLoopRunning, resetTaskNotices,
     installDeathRecovery, installSkipWatcher, DEATH_RECOVERY, TASK_CONFIG,
-    getSkipBlockedUntil: () => state.skipBlockedUntil
+    getSkipBlockedUntil: () => state.skipBlockedUntil,
+    isRestartRequested: () => state.restartRequested
 };

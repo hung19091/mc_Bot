@@ -1,6 +1,6 @@
 // 骨粉催熟：站在定點（裝置會自動把骨粉噴給 BOT），拿骨粉右鍵夠得到的樹苗，直到任務系統叫停。
 // 不會為了找樹苗而離開定點：離開踏板就拿不到骨粉，樹苗在斜對角也直接從定點右鍵。
-// 只要離開定點那一格（被推、被長出來的樹擠開…）就立刻踏回去；死亡重生後由任務模式 /back 回到附近。
+// 只要離開定點那一格（被推、被長出來的樹擠開…）就立刻踏回去；死亡後由任務模式從第一步（/warp）重新來過。
 const { sleep, errorMessage, haltBot } = require('../core/utils');
 const { stepOnto, isOnBlock } = require('./movement');
 
@@ -94,7 +94,7 @@ async function bonemealLoop(bot, { ids, standAt }, isActive) {
             }
             haltBot(bot);
             if (!(await stepOnto(bot, standAt, isActive))) {
-                // 太遠（例如死亡重生）：任務模式會在重生後 /back，回到附近再踏回來
+                // 太遠（例如被傳走）：等待；死亡的話任務模式會從第一步重來
                 await wait('離定點太遠或被擋住，等待回到附近...');
             }
             continue;
