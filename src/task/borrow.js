@@ -1,12 +1,14 @@
 // 向箱子借東西：任務開始時從任務點旁的箱子拿釣竿、飼料…，任務結束後放回同一個箱子。
-// 拿的時候記下「哪個箱子、哪些物品」，歸還時把身上這些物品全部放回去（用掉的就算了）。
+// 拿的時候記下「哪個箱子、拿了哪些物品、拿之前用哪個 /warp 過去」，歸還時把身上這些物品全部放回去
+// （用掉的就算了）；人已經不在箱子附近（例如拿完劍又傳送去打怪），就先用同一個 /warp 回去再放。
 const { Vec3 } = require('vec3');
-const { TASK_SUPPLY_SIGN_KEYWORD } = require('../../config');
+const { TASK_SUPPLY_SIGN_KEYWORD, TELEPORT_WAIT_MS } = require('../../config');
 const { runChestTransaction, findSignChest } = require('../mining/signChest');
 const { sleep, errorMessage } = require('../core/utils');
 
 const BORROW_CONFIG = {
-    returnMaxDistance: 32,  // 歸還時離箱子超過這個距離（例如被傳走了）就不走回去
+    returnMaxDistance: 32,  // 歸還時離箱子超過這個距離，就先用拿東西時的 /warp 傳送回去
+    warpWaitMs: TELEPORT_WAIT_MS,
     actionPauseMs: 300
 };
 
@@ -36,18 +38,26 @@ function findBorrowChest(bot, { chest: chestPos, sign } = {}) {
 }
 
 /**
- * 從箱子拿出指定物品。count 沒寫就整箱的這些物品都拿。箱子：chest 座標 > sign 告示牌關鍵字 > 預設告示牌。
- * 箱子找不到或一件都沒有時丟出錯誤（任務步驟失敗，1 分鐘後重來）。
+ * 從箱子拿出指定物品。箱子：chest 座標 > sign 告示牌關鍵字 > 預設告示牌。
+ * - count 沒寫就整箱的這些物品都拿；寫了就每種各拿這麼多
+ * - first：照 names 的順序，只拿箱子裡有的第一種（例如劍從最好的排到最差，拿一把最好的）
+ * - optional：箱子裡沒有（或找不到箱子）就不拿，任務照常進行；沒寫的話丟出錯誤（步驟失敗，1 分鐘後重來）
  * @param {import('mineflayer').Bot} bot
- * @param {{names: string[], chest?: number[], sign?: string, count?: number}} options
+ * @param {{names: string[], chest?: number[], sign?: string, count?: number, first?: boolean, optional?: boolean, warp?: string|null}} options
+ *   warp：拿東西前最後一個 cmd 步驟，歸還時人不在附近就用它傳送回來
  * @param {() => boolean} isActive
- * @returns {Promise<{chest: number[], names: string[]}|null>} 借用紀錄；任務停止時為 null
+ * @returns {Promise<{chest: number[], names: string[], warp: string|null}|null>} 借用紀錄；沒拿到或任務停止時為 null
  */
-async function takeFromChest(bot, { names, chest: chestPos, sign, count }, isActive) {
+async function takeFromChest(bot, { names, chest: chestPos, sign, count, first = false, optional = false, warp = null }, isActive) {
     const { chest: chestBlock, reason } = findBorrowChest(bot, { chest: chestPos, sign });
-    if (!chestBlock) throw new Error(reason);
+    if (!chestBlock) {
+        if (!optional) throw new Error(reason);
+        console.log(`⚠️ [拿取] ${reason}，不拿 ${names.join('、')}，繼續任務`);
+        return null;
+    }
 
     const before = new Map(names.map((name) => [name, countItems(bot, name)]));
+    const taken = new Set();
     let empty = false;
     const result = await runChestTransaction(bot, chestBlock, {
         label: '拿取',
@@ -61,10 +71,16 @@ async function takeFromChest(bot, { names, chest: chestPos, sign, count }, isAct
             }
             const totals = new Map();
             for (const item of stacks) totals.set(item.type, { name: item.name, count: (totals.get(item.type)?.count ?? 0) + item.count });
-            for (const [type, { name, count: available }] of totals) {
-                const amount = Math.min(count ?? available, available);
+            let entries = [...totals.entries()];
+            if (first) {
+                const best = names.find((name) => entries.some(([, entry]) => entry.name === name));
+                entries = entries.filter(([, entry]) => entry.name === best).slice(0, 1);
+            }
+            for (const [type, { name, count: available }] of entries) {
+                const amount = Math.min(count ?? (first ? 1 : available), available);
                 console.log(`📥 [拿取] 從箱子拿 ${name} x${amount}`);
                 await container.withdraw(type, null, amount);
+                taken.add(name);
                 await sleep(BORROW_CONFIG.actionPauseMs);
             }
             return undefined;
@@ -73,16 +89,19 @@ async function takeFromChest(bot, { names, chest: chestPos, sign, count }, isAct
 
     if (result.reason === 'cancelled') return null;
     if (!result.ok) {
-        throw new Error(empty ? `箱子裡沒有 ${names.join('、')}` : `從箱子拿 ${names.join('、')} 失敗（${result.reason}）`);
+        const text = empty ? `箱子裡沒有 ${names.join('、')}` : `從箱子拿 ${names.join('、')} 失敗（${result.reason}）`;
+        if (!optional) throw new Error(text);
+        console.log(`ℹ️ [拿取] ${text}，不拿，繼續任務`);
+        return null;
     }
     const { x, y, z } = chestBlock.position;
-    return { chest: [x, y, z], names };
+    return { chest: [x, y, z], names: [...taken], warp };
 }
 
 /**
  * 把借來的東西放回原本的箱子。失敗只印出來，不影響任務流程。
  * @param {import('mineflayer').Bot} bot
- * @param {{chest: number[], names: string[]}[]} records
+ * @param {{chest: number[], names: string[], warp?: string|null}[]} records
  * @param {() => boolean} isActive
  * @returns {Promise<string[]>} 沒能放回去的說明（全部成功為空陣列）
  */
@@ -94,8 +113,15 @@ async function returnToChests(bot, records, isActive) {
         if (names.length === 0) continue; // 全部用完了（例如釣竿釣到壞）
 
         const label = `${names.join('、')} → 箱子 (${record.chest.join(', ')})`;
-        if (bot.entity.position.distanceTo(new Vec3(...record.chest)) > BORROW_CONFIG.returnMaxDistance) {
-            problems.push(`${label}：離箱子太遠`);
+        const tooFar = () => bot.entity.position.distanceTo(new Vec3(...record.chest)) > BORROW_CONFIG.returnMaxDistance;
+        if (tooFar() && record.warp) {
+            console.log(`🌀 [歸還] 離箱子太遠，先傳送回去：${record.warp}`);
+            bot.chat(record.warp);
+            await sleep(BORROW_CONFIG.warpWaitMs);
+            if (!isActive()) return problems;
+        }
+        if (tooFar()) {
+            problems.push(`${label}：離箱子太遠${record.warp ? `（${record.warp} 後還是太遠）` : ''}`);
             continue;
         }
         const chestBlock = chestAt(bot, record.chest);

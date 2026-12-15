@@ -239,9 +239,10 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
     stopWorkers();
     haltBot(bot);
     if (!isActive()) return;
-    // 任務一結束就先歸還（BOT 還在箱子旁邊），等獎金不受影響
-    await giveBack(bot, borrowed, isActive, notices);
-    if (!ending || !isActive()) return;
+    if (!ending) {
+        await giveBack(bot, borrowed, isActive, notices);
+        return;
+    }
 
     console.log('🎰 [任務] 任務結束，等待獎金與抽獎加碼入帳...');
     const endEmeralds = await waitForPayout(bot, isActive);
@@ -249,6 +250,9 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
 
     reportResult(bot, ending.last, ending.baselineEmeralds, endEmeralds);
     notices.clear(`step-failed:${label}`);
+    // 抽獎發完才歸還：箱子可能在別的傳送點（例如裝備區的劍），傳送走會錯過抽獎訊息
+    await giveBack(bot, borrowed, isActive, notices);
+    if (!isActive()) return;
 
     if (rule.storeAfter) {
         await storeAtBase(bot, isActive);

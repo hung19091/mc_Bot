@@ -36,9 +36,21 @@
 //                                                 任務結束後自動放回同一個箱子（用掉的就算了）。
 //                                                 換告示牌：sign: '飼料區'；直接指定箱子：chest: [x, y, z]；
 //                                                 只拿幾個：count: 3（每種物品各拿這麼多）
+//                                                 first: true 照清單順序只拿箱子裡有的第一種（沒寫 count 就拿 1 個）；
+//                                                 optional: true 箱子裡沒有就不拿，任務照常進行。
+//                                                 歸還在抽獎發完之後；人不在箱子附近時，會先用 take 前面最後一個 cmd 傳送回去再放
 //
 // 小技巧：自己站到要讓 BOT 站的格子、面向要看的方向，私訊 BOT「here」，
 //        小黑窗會印出一行 goto 設定可以直接貼進來（BOT 要看得到你）。
+
+// 狩獵任務開頭：先去裝備區拿一把最好的劍（沒有就空手打），抽獎發完後自動傳送回裝備區歸還
+const TAKE_SWORD = [
+    { cmd: '/warp HIRO_QQX_2', wait: 5 },
+    {
+        take: ['netherite_sword', 'diamond_sword', 'iron_sword', 'stone_sword', 'golden_sword', 'wooden_sword'],
+        sign: '裝備區', first: true, optional: true
+    }
+];
 
 module.exports = [
     // ===== 一般任務 =====
@@ -70,19 +82,25 @@ module.exports = [
     {
         match: '殭屍',
         steps: [
-            { cmd: '/warp HOLOW105', wait: 5 }
+            { cmd: '/warp MungBeanCake_42', wait: 5 },
+            { goto: [770, -63, 7391] },
+            { attack: ['zombie'] }
         ]
     },
     {
         match: '苦力怕',
         steps: [
-            { cmd: '/warp HOLOW105', wait: 5 }
+            { cmd: '/warp MungBeanCake_42', wait: 5 },
+            { goto: [770, -63, 7391] },
+            { attack: ['creeper'] }
         ]
     },
     {
         match: '骷髏弓箭手',
         steps: [
-            { cmd: '/warp HOLOW105', wait: 5 }
+            { cmd: '/warp MungBeanCake_42', wait: 5 },
+            { goto: [770, -63, 7391] },
+            { attack: ['skeleton'] }
         ]
     },
     {
@@ -96,6 +114,7 @@ module.exports = [
     {
         match: '擊殺 掠奪者',
         steps: [
+            ...TAKE_SWORD,
             { cmd: '/warp MungBeanCake_42', wait: 5 },
             { goto: [770, -63, 7391] },
             { attack: ['pillager'] }
@@ -167,6 +186,12 @@ module.exports = [
             { farm: 'potato', at: [-2091, 47, 4064] }
         ]
     },
+    {
+        match: '剪刀採集 綿羊',
+        steps: [
+            { cmd: '/warp ILSinon_2', wait: 5 }
+        ]
+    },
     // 小麥、胡蘿蔔：舊設定只有作物座標、沒有站立點，補上 goto 後再打開
     // { match: '成熟收穫 小麥', steps: [{ cmd: '/warp MikeDaGiGi_4', wait: 5 }, { goto: [x, y, z] }, { farm: 'wheat', at: [-10, 60, 20] }] },
     // { match: '成熟收穫 胡蘿蔔', steps: [{ cmd: '/warp MikeDaGiGi_4', wait: 5 }, { goto: [x, y, z] }, { farm: 'carrot', at: [50, 60, 80] }] },
@@ -209,6 +234,11 @@ module.exports = [
     // 沒設定的新任務等 20 分鐘沒加規則，BOT 會自動在下一行插入 skip 規則（標註「自動加入」與時間）；
     // 想改成真正去做，就把那條改成 steps 並移到上面。下面這行標記不要改，BOT 靠它找位置
     // ===== 待新增 =====
+    { match: '破壞 任何木頭', skip: true }, // 自動加入：2026/12/15 05:43:40
+    { match: '成熟收穫 海帶', skip: true }, // 自動加入：2026/12/15 05:14:32
+    { match: '成熟收穫 可可豆', skip: true }, // 自動加入：2026/12/15 03:23:46
+    //{ match: '剪刀採集 綿羊', skip: true }, // 自動加入：2026/12/15 03:03:33
+    { match: '收集掉落物 終界使者', skip: true }, // 自動加入：2026/12/15 02:36:11
     { match: '垂泣藤', skip: true },
 
     { match: '收集掉落物 岩漿立方怪', skip: true }

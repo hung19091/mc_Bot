@@ -48,7 +48,7 @@ test('take：從「HIRO_NAGA 釣竿飼料區」告示牌旁的箱子拿指定物
     });
 
     const record = await takeFromChest(bot, { names: ['fishing_rod'] }, () => true);
-    assert.deepStrictEqual(record, { chest: [3, 64, 0], names: ['fishing_rod'] });
+    assert.deepStrictEqual(record, { chest: [3, 64, 0], names: ['fishing_rod'], warp: null });
     assert.ok(inventory.some((item) => item.name === 'fishing_rod'));
     assert.ok(chestItems.some((item) => item.name === 'dirt')); // 沒寫的不拿
 
@@ -78,4 +78,48 @@ test('歸還：借的東西用完了就不用開箱；離箱子太遠就回報',
     bot.entity.position = new Vec3(500, 64, 0);
     const problems = await returnToChests(bot, [{ chest: [3, 64, 0], names: ['wheat'] }], () => true);
     assert.match(problems[0], /離箱子太遠/);
+});
+
+test('take first + optional：拿清單裡最前面有的一把劍；沒有就不拿也不報錯', async () => {
+    const { bot, inventory } = createBot({
+        chestItems: [
+            { name: 'stone_sword', type: 21, count: 1 },
+            { name: 'iron_sword', type: 22, count: 1 },
+            { name: 'iron_sword', type: 22, count: 1 }
+        ]
+    });
+    const swords = ['diamond_sword', 'iron_sword', 'stone_sword'];
+    const record = await takeFromChest(bot, { names: swords, sign: '裝備區', first: true, optional: true, warp: '/warp HIRO_QQX_2' }, () => true)
+        .catch((err) => err);
+    // 告示牌寫的是「釣竿飼料區」，找不到「裝備區」：optional 不報錯
+    assert.strictEqual(record, null);
+
+    const equip = createBot({
+        signText: ['HIRO_NAGA', '裝備區'],
+        chestItems: [{ name: 'stone_sword', type: 21, count: 1 }, { name: 'iron_sword', type: 22, count: 1 }]
+    });
+    const taken = await takeFromChest(equip.bot, { names: swords, sign: '裝備區', first: true, optional: true, warp: '/warp HIRO_QQX_2' }, () => true);
+    assert.deepStrictEqual(taken, { chest: [3, 64, 0], names: ['iron_sword'], warp: '/warp HIRO_QQX_2' });
+    assert.deepStrictEqual(equip.inventory.map((item) => item.name), ['iron_sword']);
+
+    const empty = createBot({ signText: ['HIRO_NAGA', '裝備區'], chestItems: [{ name: 'dirt', type: 6, count: 1 }] });
+    assert.strictEqual(await takeFromChest(empty.bot, { names: swords, sign: '裝備區', first: true, optional: true }, () => true), null);
+    assert.strictEqual(inventory.length, 0);
+});
+
+test('歸還：離箱子太遠時先用拿東西前的 /warp 傳送回去再放', async () => {
+    const { BORROW_CONFIG } = require('./borrow');
+    BORROW_CONFIG.warpWaitMs = 5;
+    const { bot, inventory, chestItems } = createBot({ inventory: [{ name: 'iron_sword', type: 22, count: 1 }] });
+    bot.entity.position = new Vec3(800, 64, 7000); // 在打怪的地方
+    const chats = [];
+    bot.chat = (text) => {
+        chats.push(text);
+        bot.entity.position = new Vec3(1, 64, 0); // 傳送回裝備區
+    };
+    const problems = await returnToChests(bot, [{ chest: [3, 64, 0], names: ['iron_sword'], warp: '/warp HIRO_QQX_2' }], () => true);
+    assert.deepStrictEqual(problems, []);
+    assert.deepStrictEqual(chats, ['/warp HIRO_QQX_2']);
+    assert.strictEqual(inventory.length, 0);
+    assert.ok(chestItems.some((item) => item.name === 'iron_sword'));
 });

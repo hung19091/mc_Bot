@@ -24,7 +24,7 @@ function stopWorkers() {
 /**
  * @param {object[]} steps
  * @param {() => boolean} isActive
- * @param {{chest: number[], names: string[]}[]} [borrowed] take 步驟借來的東西記在這裡，任務結束後歸還
+ * @param {{chest: number[], names: string[], warp: string|null}[]} [borrowed] take 步驟借來的東西記在這裡，任務結束後歸還
  */
 async function runSteps(bot, steps, isActive, borrowed = []) {
     // 指令可能跳出選單視窗，整個印出來，方便設定 click 步驟
@@ -40,12 +40,14 @@ async function runSteps(bot, steps, isActive, borrowed = []) {
 async function runStepList(bot, steps, isActive, borrowed) {
     let standAt = null;
     let faced = false; // 有用 face 指定過方向，釣魚就不自動找水面
+    let lastCmd = null; // 最近一次送出的指令（通常是 /warp），take 歸還時用來傳送回箱子
     for (const step of steps) {
         if (!isActive()) return;
 
         if (step.cmd) {
             console.log(`💬 [任務步驟] 送出：${step.cmd}（目前在 ${positionText(bot)}）`);
             bot.chat(step.cmd);
+            lastCmd = step.cmd;
         } else if (step.goto) {
             await goToBlock(bot, step.goto, isActive);
             standAt = step.goto;
@@ -74,7 +76,10 @@ async function runStepList(bot, steps, isActive, borrowed) {
                 throw new Error(`attack 步驟設定錯誤：${JSON.stringify(step)}`);
             }
         } else if (step.take) {
-            const record = await takeFromChest(bot, { names: step.take, chest: step.chest, sign: step.sign, count: step.count }, isActive);
+            const record = await takeFromChest(bot, {
+                names: step.take, chest: step.chest, sign: step.sign, count: step.count,
+                first: step.first, optional: step.optional, warp: lastCmd
+            }, isActive);
             if (record) borrowed.push(record);
         } else if (step.fish) {
             fishing.startFishingLoop(bot, { standAt, autoAim: !faced });

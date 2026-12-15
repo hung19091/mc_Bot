@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { Vec3 } = require('vec3');
+const config = require('../../config');
 const { setHome, makeHomeName, isValidHomeName, HOME_CONFIG } = require('./homes');
 
 test('自動取名：t + 月日時分；名稱只收英數底線', () => {
@@ -23,8 +24,8 @@ test('sethome：送出指令，收集伺服器回覆，私訊主人 home 名稱'
     };
     const replies = [];
     await setHome(bot, 'fish1', (text) => replies.push(text));
-    assert.deepEqual(bot.chats, ['/sethome fish1']);
-    assert.match(replies[0], /\/home fish1/);
+    assert.deepEqual(bot.chats, [`${config.SET_HOME_COMMAND} fish1`]);
+    assert.ok(replies[0].includes(`${config.HOME_COMMAND} fish1`));
     assert.match(replies[0], /已設定家 fish1/);
     assert.doesNotMatch(replies[0], /別的私訊/);
     assert.equal(bot.listenerCount('messagestr'), 0);
