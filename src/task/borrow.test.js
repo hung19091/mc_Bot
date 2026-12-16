@@ -48,7 +48,7 @@ test('take：從「HIRO_NAGA 釣竿飼料區」告示牌旁的箱子拿指定物
     });
 
     const record = await takeFromChest(bot, { names: ['fishing_rod'] }, () => true);
-    assert.deepStrictEqual(record, { chest: [3, 64, 0], names: ['fishing_rod'], warp: null });
+    assert.deepStrictEqual(record, { chest: [3, 64, 0], sign: undefined, names: ['fishing_rod'], warp: null });
     assert.ok(inventory.some((item) => item.name === 'fishing_rod'));
     assert.ok(chestItems.some((item) => item.name === 'dirt')); // 沒寫的不拿
 
@@ -99,7 +99,7 @@ test('take first + optional：拿清單裡最前面有的一把劍；沒有就�
         chestItems: [{ name: 'stone_sword', type: 21, count: 1 }, { name: 'iron_sword', type: 22, count: 1 }]
     });
     const taken = await takeFromChest(equip.bot, { names: swords, sign: '裝備區', first: true, optional: true, warp: '/warp HIRO_QQX_2' }, () => true);
-    assert.deepStrictEqual(taken, { chest: [3, 64, 0], names: ['iron_sword'], warp: '/warp HIRO_QQX_2' });
+    assert.deepStrictEqual(taken, { chest: [3, 64, 0], sign: '裝備區', names: ['iron_sword'], warp: '/warp HIRO_QQX_2' });
     assert.deepStrictEqual(equip.inventory.map((item) => item.name), ['iron_sword']);
 
     const empty = createBot({ signText: ['HIRO_NAGA', '裝備區'], chestItems: [{ name: 'dirt', type: 6, count: 1 }] });
@@ -135,7 +135,7 @@ test('take skipIfHave：身上已經有釣竿就不開箱，但記下箱子，�
 
     const record = await takeFromChest(bot, { names: ['fishing_rod'], skipIfHave: true, warp: '/warp HIRO_NAGA' }, () => true);
     assert.strictEqual(opened, 0);
-    assert.deepStrictEqual(record, { chest: [3, 64, 0], names: ['fishing_rod'], warp: '/warp HIRO_NAGA' });
+    assert.deepStrictEqual(record, { chest: [3, 64, 0], sign: undefined, names: ['fishing_rod'], warp: '/warp HIRO_NAGA' });
 
     assert.deepStrictEqual(await returnToChests(bot, [record], () => true), []);
     assert.strictEqual(inventory.length, 0);
@@ -146,5 +146,45 @@ test('take skipIfHave：身上沒有就照常開箱拿', async () => {
     const { bot, inventory } = createBot({ chestItems: [{ name: 'fishing_rod', type: 5, count: 1 }] });
     const record = await takeFromChest(bot, { names: ['fishing_rod'], skipIfHave: true }, () => true);
     assert.deepStrictEqual(record.names, ['fishing_rod']);
+    assert.strictEqual(inventory.length, 1);
+});
+
+test('take via + skipIfHave：身上有劍就連傳送都省掉；結束時傳送過去、靠告示牌找到箱子歸還', async () => {
+    const { BORROW_CONFIG } = require('./borrow');
+    BORROW_CONFIG.warpWaitMs = 5;
+    const { bot, inventory, chestItems } = createBot({
+        inventory: [{ name: 'iron_sword', type: 22, count: 1 }],
+        signText: ['HIRO_NAGA', '裝備區']
+    });
+    const atEquipArea = bot.findBlocks;
+    bot.findBlocks = () => []; // 在打怪的地方，附近沒有裝備區告示牌
+    bot.entity.position = new Vec3(800, 64, 7000);
+    const chats = [];
+    bot.chat = (text) => {
+        chats.push(text);
+        bot.entity.position = new Vec3(1, 64, 0);
+        bot.findBlocks = atEquipArea;
+    };
+    const options = { names: ['diamond_sword', 'iron_sword'], sign: '裝備區', via: '/warp HIRO_QQX_2', first: true, optional: true, skipIfHave: true };
+
+    const record = await takeFromChest(bot, options, () => true);
+    assert.deepStrictEqual(chats, []); // 沒有傳送
+    assert.deepStrictEqual(record, { chest: null, sign: '裝備區', names: ['iron_sword'], warp: '/warp HIRO_QQX_2' });
+
+    assert.deepStrictEqual(await returnToChests(bot, [record], () => true), []);
+    assert.deepStrictEqual(chats, ['/warp HIRO_QQX_2']);
+    assert.strictEqual(inventory.length, 0);
+    assert.ok(chestItems.some((item) => item.name === 'iron_sword'));
+});
+
+test('take via：身上沒劍才傳送去裝備區拿', async () => {
+    const { BORROW_CONFIG } = require('./borrow');
+    BORROW_CONFIG.warpWaitMs = 5;
+    const { bot, inventory } = createBot({ signText: ['HIRO_NAGA', '裝備區'], chestItems: [{ name: 'diamond_sword', type: 23, count: 1 }] });
+    const chats = [];
+    bot.chat = (text) => chats.push(text);
+    const record = await takeFromChest(bot, { names: ['diamond_sword', 'iron_sword'], sign: '裝備區', via: '/warp HIRO_QQX_2', first: true, optional: true, skipIfHave: true }, () => true);
+    assert.deepStrictEqual(chats, ['/warp HIRO_QQX_2']);
+    assert.deepStrictEqual(record.names, ['diamond_sword']);
     assert.strictEqual(inventory.length, 1);
 });

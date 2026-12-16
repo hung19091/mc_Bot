@@ -39,17 +39,18 @@
 //                                                 first: true 照清單順序只拿箱子裡有的第一種（沒寫 count 就拿 1 個）；
 //                                                 optional: true 箱子裡沒有就不拿，任務照常進行。
 //                                                 skipIfHave: true 身上已經有就不開箱，但結束後一樣把身上這些物品還進那個箱子。
+//                                                 via: '/warp 某處' 要開箱時才先傳送過去；搭配 skipIfHave，身上有就連傳送都省掉
 //                                                 歸還在抽獎發完之後；人不在箱子附近時，會先用 take 前面最後一個 cmd 傳送回去再放
 //
 // 小技巧：自己站到要讓 BOT 站的格子、面向要看的方向，私訊 BOT「here」，
 //        小黑窗會印出一行 goto 設定可以直接貼進來（BOT 要看得到你）。
 
-// 狩獵任務開頭：先去裝備區拿一把最好的劍（沒有就空手打），抽獎發完後自動傳送回裝備區歸還
+// 狩獵任務開頭：身上已經有劍就直接去打；沒有才傳送到裝備區拿一把最好的劍（裝備區也沒有就空手打）。
+// 抽獎發完後，身上的劍會自動傳送回裝備區歸還（包括本來就帶在身上的）
 const TAKE_SWORD = [
-    { cmd: '/warp HIRO_QQX_2', wait: 5 },
     {
         take: ['netherite_sword', 'diamond_sword', 'iron_sword', 'stone_sword', 'golden_sword', 'wooden_sword'],
-        sign: '裝備區', first: true, optional: true
+        sign: '裝備區', via: '/warp HIRO_QQX_2', first: true, optional: true, skipIfHave: true
     }
 ];
 

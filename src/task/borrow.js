@@ -43,24 +43,40 @@ function findBorrowChest(bot, { chest: chestPos, sign } = {}) {
  * - first：照 names 的順序，只拿箱子裡有的第一種（例如劍從最好的排到最差，拿一把最好的）
  * - optional：箱子裡沒有（或找不到箱子）就不拿，任務照常進行；沒寫的話丟出錯誤（步驟失敗，1 分鐘後重來）
  * - skipIfHave：身上已經有其中一種就不開箱，但一樣記下這個箱子，結束後把身上這些物品還進去
+ * - via：要開箱時才送出的傳送指令（例如 /warp HIRO_QQX_2）；搭配 skipIfHave，身上已經有就連傳送都省掉，
+ *   歸還時再用它傳送過去、靠告示牌找箱子
  * @param {import('mineflayer').Bot} bot
- * @param {{names: string[], chest?: number[], sign?: string, count?: number, first?: boolean, optional?: boolean, skipIfHave?: boolean, warp?: string|null}} options
+ * @param {{names: string[], chest?: number[], sign?: string, count?: number, first?: boolean, optional?: boolean, skipIfHave?: boolean, via?: string, warp?: string|null}} options
  *   warp：拿東西前最後一個 cmd 步驟，歸還時人不在附近就用它傳送回來
  * @param {() => boolean} isActive
- * @returns {Promise<{chest: number[], names: string[], warp: string|null}|null>} 借用紀錄；沒拿到或任務停止時為 null
+ * @returns {Promise<{chest: number[]|null, sign?: string, names: string[], warp: string|null}|null>}
+ *   借用紀錄（chest 為 null 代表還沒去過箱子，歸還時傳送過去用告示牌找）；沒拿到或任務停止時為 null
  */
-async function takeFromChest(bot, { names, chest: chestPos, sign, count, first = false, optional = false, skipIfHave = false, warp = null }, isActive) {
+async function takeFromChest(bot, { names, chest: chestPos, sign, count, first = false, optional = false, skipIfHave = false, via = null, warp = null }, isActive) {
+    if (via) warp = via;
     const owned = names.filter((name) => countItems(bot, name) > 0);
-    const { chest: chestBlock, reason } = findBorrowChest(bot, { chest: chestPos, sign });
     if (skipIfHave && owned.length > 0) {
-        if (!chestBlock) {
-            console.log(`⚠️ [拿取] 身上已經有 ${owned.join('、')}，不用拿；但${reason}，結束後沒辦法歸還`);
-            return null;
+        const { chest: nearby } = findBorrowChest(bot, { chest: chestPos, sign });
+        if (nearby) {
+            const { x, y, z } = nearby.position;
+            console.log(`🎒 [拿取] 身上已經有 ${owned.join('、')}，不開箱；結束後一樣還到 (${x}, ${y}, ${z}) 的箱子`);
+            return { chest: [x, y, z], sign, names: owned, warp };
         }
-        const { x, y, z } = chestBlock.position;
-        console.log(`🎒 [拿取] 身上已經有 ${owned.join('、')}，不開箱；結束後一樣還到 (${x}, ${y}, ${z}) 的箱子`);
-        return { chest: [x, y, z], names: owned, warp };
+        if (warp || chestPos) {
+            console.log(`🎒 [拿取] 身上已經有 ${owned.join('、')}，不用去拿；結束後${warp ? ` ${warp} ` : ''}過去歸還`);
+            return { chest: chestPos ?? null, sign, names: owned, warp };
+        }
+        console.log(`⚠️ [拿取] 身上已經有 ${owned.join('、')}，不用拿；但附近找不到箱子，結束後沒辦法歸還`);
+        return null;
     }
+
+    if (via) {
+        console.log(`🌀 [拿取] 傳送去拿 ${names.join('、')}：${via}`);
+        bot.chat(via);
+        await sleep(BORROW_CONFIG.warpWaitMs);
+        if (!isActive()) return null;
+    }
+    const { chest: chestBlock, reason } = findBorrowChest(bot, { chest: chestPos, sign });
     if (!chestBlock) {
         if (!optional) throw new Error(reason);
         console.log(`⚠️ [拿取] ${reason}，不拿 ${names.join('、')}，繼續任務`);
@@ -106,7 +122,7 @@ async function takeFromChest(bot, { names, chest: chestPos, sign, count, first =
         return null;
     }
     const { x, y, z } = chestBlock.position;
-    return { chest: [x, y, z], names: [...taken], warp };
+    return { chest: [x, y, z], sign, names: [...taken], warp };
 }
 
 /**
@@ -123,19 +139,30 @@ async function returnToChests(bot, records, isActive) {
         const names = record.names.filter((name) => countItems(bot, name) > 0);
         if (names.length === 0) continue; // 全部用完了（例如釣竿釣到壞）
 
-        const label = `${names.join('、')} → 箱子 (${record.chest.join(', ')})`;
-        const tooFar = () => bot.entity.position.distanceTo(new Vec3(...record.chest)) > BORROW_CONFIG.returnMaxDistance;
+        let chestPos = record.chest;
+        const where = () => (chestPos ? `箱子 (${chestPos.join(', ')})` : `「${record.sign || TASK_SUPPLY_SIGN_KEYWORD}」箱子`);
+        const tooFar = () => !chestPos || bot.entity.position.distanceTo(new Vec3(...chestPos)) > BORROW_CONFIG.returnMaxDistance;
         if (tooFar() && record.warp) {
-            console.log(`🌀 [歸還] 離箱子太遠，先傳送回去：${record.warp}`);
+            console.log(`🌀 [歸還] 不在${where()}旁邊，先傳送過去：${record.warp}`);
             bot.chat(record.warp);
             await sleep(BORROW_CONFIG.warpWaitMs);
             if (!isActive()) return problems;
         }
+        if (!chestPos) {
+            const { chest: found, reason } = findBorrowChest(bot, { sign: record.sign });
+            if (!found) {
+                problems.push(`${names.join('、')} → ${where()}：${reason}`);
+                continue;
+            }
+            const { x, y, z } = found.position;
+            chestPos = [x, y, z];
+        }
+        const label = `${names.join('、')} → ${where()}`;
         if (tooFar()) {
             problems.push(`${label}：離箱子太遠${record.warp ? `（${record.warp} 後還是太遠）` : ''}`);
             continue;
         }
-        const chestBlock = chestAt(bot, record.chest);
+        const chestBlock = chestAt(bot, chestPos);
         if (!chestBlock) {
             problems.push(`${label}：箱子不見了`);
             continue;
