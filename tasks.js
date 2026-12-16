@@ -237,6 +237,17 @@ module.exports = [
         ]
     },
     {
+        match: '成熟收穫 螢光莓',
+        storeAfter: true,
+        steps: [
+            { cmd: '/warp MikeDaGiGi_4', wait: 5 },
+            { goto: [-2022, 46, 4041] },
+            { goto: [-2021, 46, 4047] },
+            { goto: [-1984, 47, 4046] },
+            { bonemeal: true }
+        ]
+    },
+    {
         match: '成熟收穫 小麥',
         steps: [
             { cmd: '/warp jyhsu', wait: 5 },
@@ -283,6 +294,8 @@ module.exports = [
         steps: [
             { cmd: '/warp HIRO_NAGA', wait: 5 },
             { take: ['fishing_rod'], skipIfHave: true },  // 身上沒釣竿才開箱拿；結束後身上的釣竿都還回箱子
+            { cmd: '/warp Gardnc', wait: 5 },
+            { goto: [2720, 69, 8231], face: [88.6, 23.9] },
             { fish: true }              // 沒寫 face：自動找附近的水面拋竿
         ]
     },
