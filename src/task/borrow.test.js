@@ -123,3 +123,28 @@ test('歸還：離箱子太遠時先用拿東西前的 /warp 傳送回去再放'
     assert.strictEqual(inventory.length, 0);
     assert.ok(chestItems.some((item) => item.name === 'iron_sword'));
 });
+
+test('take skipIfHave：身上已經有釣竿就不開箱，但記下箱子，結束後一樣歸還', async () => {
+    const { bot, inventory, chestItems } = createBot({
+        inventory: [{ name: 'fishing_rod', type: 5, count: 1 }],
+        chestItems: [{ name: 'fishing_rod', type: 5, count: 1 }]
+    });
+    let opened = 0;
+    const openChest = bot.openChest.bind(bot);
+    bot.openChest = async (...args) => { opened += 1; return openChest(...args); };
+
+    const record = await takeFromChest(bot, { names: ['fishing_rod'], skipIfHave: true, warp: '/warp HIRO_NAGA' }, () => true);
+    assert.strictEqual(opened, 0);
+    assert.deepStrictEqual(record, { chest: [3, 64, 0], names: ['fishing_rod'], warp: '/warp HIRO_NAGA' });
+
+    assert.deepStrictEqual(await returnToChests(bot, [record], () => true), []);
+    assert.strictEqual(inventory.length, 0);
+    assert.strictEqual(chestItems.filter((item) => item.name === 'fishing_rod').length, 2);
+});
+
+test('take skipIfHave：身上沒有就照常開箱拿', async () => {
+    const { bot, inventory } = createBot({ chestItems: [{ name: 'fishing_rod', type: 5, count: 1 }] });
+    const record = await takeFromChest(bot, { names: ['fishing_rod'], skipIfHave: true }, () => true);
+    assert.deepStrictEqual(record.names, ['fishing_rod']);
+    assert.strictEqual(inventory.length, 1);
+});

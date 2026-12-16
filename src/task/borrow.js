@@ -42,14 +42,25 @@ function findBorrowChest(bot, { chest: chestPos, sign } = {}) {
  * - count 沒寫就整箱的這些物品都拿；寫了就每種各拿這麼多
  * - first：照 names 的順序，只拿箱子裡有的第一種（例如劍從最好的排到最差，拿一把最好的）
  * - optional：箱子裡沒有（或找不到箱子）就不拿，任務照常進行；沒寫的話丟出錯誤（步驟失敗，1 分鐘後重來）
+ * - skipIfHave：身上已經有其中一種就不開箱，但一樣記下這個箱子，結束後把身上這些物品還進去
  * @param {import('mineflayer').Bot} bot
- * @param {{names: string[], chest?: number[], sign?: string, count?: number, first?: boolean, optional?: boolean, warp?: string|null}} options
+ * @param {{names: string[], chest?: number[], sign?: string, count?: number, first?: boolean, optional?: boolean, skipIfHave?: boolean, warp?: string|null}} options
  *   warp：拿東西前最後一個 cmd 步驟，歸還時人不在附近就用它傳送回來
  * @param {() => boolean} isActive
  * @returns {Promise<{chest: number[], names: string[], warp: string|null}|null>} 借用紀錄；沒拿到或任務停止時為 null
  */
-async function takeFromChest(bot, { names, chest: chestPos, sign, count, first = false, optional = false, warp = null }, isActive) {
+async function takeFromChest(bot, { names, chest: chestPos, sign, count, first = false, optional = false, skipIfHave = false, warp = null }, isActive) {
+    const owned = names.filter((name) => countItems(bot, name) > 0);
     const { chest: chestBlock, reason } = findBorrowChest(bot, { chest: chestPos, sign });
+    if (skipIfHave && owned.length > 0) {
+        if (!chestBlock) {
+            console.log(`⚠️ [拿取] 身上已經有 ${owned.join('、')}，不用拿；但${reason}，結束後沒辦法歸還`);
+            return null;
+        }
+        const { x, y, z } = chestBlock.position;
+        console.log(`🎒 [拿取] 身上已經有 ${owned.join('、')}，不開箱；結束後一樣還到 (${x}, ${y}, ${z}) 的箱子`);
+        return { chest: [x, y, z], names: owned, warp };
+    }
     if (!chestBlock) {
         if (!optional) throw new Error(reason);
         console.log(`⚠️ [拿取] ${reason}，不拿 ${names.join('、')}，繼續任務`);

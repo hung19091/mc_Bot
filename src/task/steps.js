@@ -78,7 +78,7 @@ async function runStepList(bot, steps, isActive, borrowed) {
         } else if (step.take) {
             const record = await takeFromChest(bot, {
                 names: step.take, chest: step.chest, sign: step.sign, count: step.count,
-                first: step.first, optional: step.optional, warp: lastCmd
+                first: step.first, optional: step.optional, skipIfHave: step.skipIfHave, warp: lastCmd
             }, isActive);
             if (record) borrowed.push(record);
         } else if (step.fish) {

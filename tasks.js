@@ -38,6 +38,7 @@
 //                                                 只拿幾個：count: 3（每種物品各拿這麼多）
 //                                                 first: true 照清單順序只拿箱子裡有的第一種（沒寫 count 就拿 1 個）；
 //                                                 optional: true 箱子裡沒有就不拿，任務照常進行。
+//                                                 skipIfHave: true 身上已經有就不開箱，但結束後一樣把身上這些物品還進那個箱子。
 //                                                 歸還在抽獎發完之後；人不在箱子附近時，會先用 take 前面最後一個 cmd 傳送回去再放
 //
 // 小技巧：自己站到要讓 BOT 站的格子、面向要看的方向，私訊 BOT「here」，
@@ -61,6 +62,12 @@ module.exports = [
         ]
     },
     {
+        match: '合成物品時消耗 金製物品',
+        steps: [
+            { cmd: '/warp MikeDaGiGi_4', wait: 5 }
+        ]
+    },
+    {
         match: '合成物品時消耗 石英製物品',
         steps: [
             { cmd: '/warp MikeDaGiGi_4', wait: 5 }
@@ -75,10 +82,7 @@ module.exports = [
     {
         match: '凋零骷髏',
         steps: [
-            ...TAKE_SWORD,
-            { cmd: '/warp MungBeanCake_2', wait: 5 },
-            { goto: [-959, 17, 327] },
-            { attack: ['wither_skeleton'] }
+            { cmd: '/warp _CZK_4', wait: 5 }
         ]
     },
     {
@@ -90,37 +94,49 @@ module.exports = [
     {
         match: '苦力怕',
         steps: [
-            ...TAKE_SWORD,
-            { cmd: '/warp MungBeanCake_42', wait: 5 },
-            { goto: [770, -63, 7391] },
-            { attack: ['creeper'] }
+            { cmd: '/warp jerry_lu_7', wait: 5 }
         ]
     },
     {
         match: '骷髏弓箭手',
         steps: [
-            ...TAKE_SWORD,
-            { cmd: '/warp MungBeanCake_42', wait: 5 },
-            { goto: [770, -63, 7391] },
-            { attack: ['skeleton'] }
+            { cmd: '/warp jerry_lu_7', wait: 5 }
         ]
     },
     {
         match: '蜘蛛',
         steps: [
-            ...TAKE_SWORD,
-            { cmd: '/warp MungBeanCake_42', wait: 5 },
-            { goto: [770, -63, 7391] },
-            { attack: ['spider'] }
+            { cmd: '/warp jerry_lu_7', wait: 5 }
         ]
     },
     {
-        match: '擊殺 掠奪者',
+        match: '掠奪者',
         steps: [
             ...TAKE_SWORD,
             { cmd: '/warp MungBeanCake_42', wait: 5 },
             { goto: [770, -63, 7391] },
             { attack: ['pillager'] }
+        ]
+    },
+    {
+        match: '屍殼',
+        steps: [
+            ...TAKE_SWORD,
+            { cmd: '/warp MungBeanCake_42', wait: 5 },
+            { goto: [770, -63, 7391] },
+            { attack: ['husk'] }
+        ]
+    },
+    {
+        match: '終界使者',
+        steps: [
+            { cmd: '/warp DragonTaki_7', wait: 5 }
+        ]
+    },
+    {
+        match: '豬布獸',
+        steps: [
+            { cmd: '/warp 4itz16kk_28', wait: 5 }
         ]
     },
     {
@@ -141,7 +157,7 @@ module.exports = [
             { cmd: '/warp MikeDaGiGi_4', wait: 5 },
             { goto: [-2022, 46, 4041] },
             { goto: [-2021, 46, 4047] },
-            { goto: [-1984, 47, 4048] },
+            { goto: [-1984, 47, 4046] },
             { bonemeal: true }
         ]
     },
@@ -164,7 +180,7 @@ module.exports = [
     {
         match: '成熟收穫 西瓜',
         steps: [
-            { cmd: '/warp MikeDaGiGi_3', wait: 5 }
+            { cmd: '/warp jerry_lu_10', wait: 5 }
         ]
     },
     {
@@ -182,13 +198,69 @@ module.exports = [
         ]
     },
     {
+        match: '成熟收穫 緋紅蕈菇',
+        steps: [
+            { cmd: '/warp CedricLin', wait: 5 },
+            { goto: [-2128, 56, -440] }
+        ]
+    },
+    {
+        match: '成熟收穫 緋紅蕈根',
+        steps: [
+            { cmd: '/warp CedricLin', wait: 5 },
+            { goto: [-2128, 56, -440] }
+        ]
+    },
+    {
         match: '成熟收穫 地獄疙瘩',
         steps: [
             { cmd: '/warp jyhsu', wait: 5 },
+            { goto: [1911, 84, -246] },
+            { goto: [1912, 94, -265] },
+            { goto: [1945, 109, -265] },
+            { goto: [1944, 124, -235] },
             // 傳送點為中心、半徑 12 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
             { harvest: ['nether_wart'], radius: 12, mature: true }
         ]
     },
+    {
+        match: '成熟收穫 可可豆',
+        steps: [
+            { cmd: '/warp jyhsu', wait: 5 },
+            { goto: [1911, 84, -246] },
+            { goto: [1912, 94, -265] },
+            { goto: [1945, 109, -265] },
+            { goto: [1944, 119, -242] },
+            // 傳送點為中心、半徑 12 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
+            { harvest: ['cocoa'], radius: 12, mature: true }
+        ]
+    },
+    {
+        match: '成熟收穫 小麥',
+        steps: [
+            { cmd: '/warp jyhsu', wait: 5 },
+            { goto: [1912, 80, -237] },
+            // 傳送點為中心、半徑 12 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
+            { harvest: ['wheat'], radius: 12, mature: true }
+        ]
+    },
+    {
+        match: '成熟收穫 胡蘿蔔',
+        steps: [
+            { cmd: '/warp jyhsu', wait: 5 },
+            { goto: [1912, 89, -254] },
+            // 傳送點為中心、半徑 12 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
+            { harvest: ['carrots'], radius: 12, mature: true }
+        ]
+    },
+    /*
+    {
+        match: '成熟收穫 樹脂團',  // 效率差，後續有裝備再考慮
+        steps: [
+            { cmd: '/warp asdsgogo_8', wait: 5 }
+        ]
+    },
+    */
     {
         match: '成熟收穫 任何農作物',
         steps: [
@@ -203,17 +275,13 @@ module.exports = [
             { cmd: '/warp ILSinon_2', wait: 5 }
         ]
     },
-    // 小麥、胡蘿蔔：舊設定只有作物座標、沒有站立點，補上 goto 後再打開
-    // { match: '成熟收穫 小麥', steps: [{ cmd: '/warp MikeDaGiGi_4', wait: 5 }, { goto: [x, y, z] }, { farm: 'wheat', at: [-10, 60, 20] }] },
-    // { match: '成熟收穫 胡蘿蔔', steps: [{ cmd: '/warp MikeDaGiGi_4', wait: 5 }, { goto: [x, y, z] }, { farm: 'carrot', at: [50, 60, 80] }] },
-
     // 釣魚、繁殖共用 /warp HIRO_NAGA 的傳送點與「HIRO_NAGA 釣竿飼料區」箱子；傳送後原地不動
     {
         match: '釣',               // 側邊欄寫「釣魚」或「釣起」都吃得到
         storeAfter: true,          // 釣到的雜物回基地存倉（釣竿已先放回箱子）
         steps: [
             { cmd: '/warp HIRO_NAGA', wait: 5 },
-            { take: ['fishing_rod'] },  // 從箱子拿釣竿，任務結束後放回去
+            { take: ['fishing_rod'], skipIfHave: true },  // 身上沒釣竿才開箱拿；結束後身上的釣竿都還回箱子
             { fish: true }              // 沒寫 face：自動找附近的水面拋竿
         ]
     },
@@ -235,22 +303,21 @@ module.exports = [
     { match: '黑石', skip: true },
     { match: '地獄石', skip: true },
     { match: '玄武岩', skip: true },
+    { match: '靈魂土', skip: true },
     { match: '挖取 青金石', skip: true },
     { match: '蕈光體', skip: true },
     { match: '終界石', skip: true },
-    { match: '屍殼', skip: true },
-    { match: '蜘蛛', skip: true },
     { match: '流浪商人', skip: true },
 
     // 沒設定的新任務等 20 分鐘沒加規則，BOT 會自動在下一行插入 skip 規則（標註「自動加入」與時間）；
     // 想改成真正去做，就把那條改成 steps 並移到上面。下面這行標記不要改，BOT 靠它找位置
     // ===== 待新增 =====
+    { match: '合成物品時消耗 鵝卵石', skip: true }, // 自動加入：2026/12/15 20:54:02
     { match: '破壞 任何木頭', skip: true }, // 自動加入：2026/12/15 05:43:40
     { match: '成熟收穫 海帶', skip: true }, // 自動加入：2026/12/15 05:14:32
-    { match: '成熟收穫 可可豆', skip: true }, // 自動加入：2026/12/15 03:23:46
-    //{ match: '剪刀採集 綿羊', skip: true }, // 自動加入：2026/12/15 03:03:33
-    { match: '收集掉落物 終界使者', skip: true }, // 自動加入：2026/12/15 02:36:11
-    { match: '垂泣藤', skip: true },
+    //{ match: '垂泣藤', skip: true }, // /warp Renwei123_4
+    { match: '紅石', skip: true },
 
-    { match: '收集掉落物 岩漿立方怪', skip: true }
+    { match: '樹脂團', skip: true },
+    { match: '岩漿立方怪', skip: true }
 ];
