@@ -5,7 +5,9 @@ const { castOnce, FISHING_CONFIG } = require('./fishing');
 function createBot(fish) {
     return {
         heldItem: { name: 'fishing_rod' },
-        entities: { 7: { name: 'fishing_bobber' } },
+        entity: { position: { distanceTo: () => 3 } },
+        entities: { 7: { name: 'fishing_bobber', position: { x: 3, y: 63, z: 0, distanceTo: () => 3, offset() { return this; } } } },
+        blockAt: () => ({ name: 'water' }),
         reeled: 0,
         activateItem() { this.reeled += 1; },
         fish
@@ -58,4 +60,40 @@ test('findWaterTargets：挑水池中央、上方是空氣、不會太近的水�
     assert.ok(!targets.some((pos) => pos.x === 2 && pos.z === 0)); // 上面有東西蓋著
     const best = targets[0];
     assert.ok(best.x >= 3 && best.x <= 5 && Math.abs(best.z) <= 1); // 水池中央那一圈
+});
+
+test('castOnce：浮標落在地上（沒進水）就收竿，不用等滿逾時', async () => {
+    const original = { ...FISHING_CONFIG };
+    Object.assign(FISHING_CONFIG, { landCheckMs: 10, castTimeoutMs: 5000 });
+    try {
+        const bot = createBot(() => new Promise(() => {}));
+        bot.blockAt = () => ({ name: 'gravel' });
+        const startedAt = Date.now();
+        assert.strictEqual(await castOnce(bot, () => true), false);
+        assert.strictEqual(bot.reeled, 1);
+        assert.ok(Date.now() - startedAt < 1000);
+    } finally {
+        Object.assign(FISHING_CONFIG, original);
+    }
+});
+
+test('findWaterTargets：視線被柵欄擋住的水面不選', () => {
+    const { Vec3 } = require('vec3');
+    const { findWaterTargets } = require('./fishing');
+    const registry = require('prismarine-registry')('1.20.4');
+    const water = registry.blocksByName.water.id;
+    const pool = [new Vec3(4, 63, 0), new Vec3(-4, 63, 0)];
+    const bot = {
+        registry,
+        entity: { position: new Vec3(0.5, 64, 0.5), eyeHeight: 1.62 },
+        findBlocks: () => pool,
+        blockAt: (pos) => (pos.y === 63 && pool.some((p) => p.x === pos.x && p.z === pos.z)
+            ? { type: water, name: 'water' } : { type: 0, name: 'air' }),
+        world: {
+            // +x 方向 2 格處有柵欄
+            raycast: (from, dir) => (dir.x > 0 ? { position: new Vec3(2, 64, 0), intersect: new Vec3(2, 64.8, 0.5) } : null)
+        }
+    };
+    const targets = findWaterTargets(bot);
+    assert.deepStrictEqual(targets.map((pos) => pos.x), [-4]);
 });

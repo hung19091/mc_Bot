@@ -12,7 +12,10 @@ const FISHING_CONFIG = {
     reportEveryMs: 60000,
     aimMinDistance: 2,      // 自動找水面：離 BOT 太近浮標會打到自己腳邊
     aimMaxDistance: 8,
-    aimCandidates: 8        // 最多記住幾個候選水面，拋失敗就換下一個
+    aimCandidates: 8,       // 最多記住幾個候選水面，拋失敗就換下一個
+    lookSettleTicks: 3,     // 轉頭後等幾個 tick 再拋：轉頭要等下一個 tick 才送到伺服器，太快拋會用舊方向
+    landCheckMs: 3000,      // 拋出後等這麼久檢查浮標是不是落在水裡，落在地上就收竿換位置
+    bobberSearchRadius: 12  // 找自己浮標的範圍（取離 BOT 最近的那個）
 };
 
 const FISHING_ROD = 'fishing_rod';
@@ -116,6 +119,8 @@ async function fishingLoop(bot, { standAt, autoAim }, isActive) {
             if (!bot.heldItem || bot.heldItem.name !== FISHING_ROD) await bot.equip(rod, 'hand');
             if (!isActive()) return;
             if (autoAim) await bot.lookAt(targets[0].offset(0.5, 1, 0.5), true);
+            await bot.waitForTicks(FISHING_CONFIG.lookSettleTicks); // 確定伺服器已經收到新方向再拋
+            if (!isActive()) return;
             if (await castOnce(bot, isActive)) {
                 caught += 1;
                 missStreak = 0;
@@ -146,6 +151,15 @@ function findWaterTargets(bot) {
     const feet = bot.entity.position;
     const isWater = (pos) => bot.blockAt(pos)?.type === water;
     const isOpen = (pos) => ['air', 'cave_air', 'void_air'].includes(bot.blockAt(pos)?.name);
+    const eye = feet.offset(0, bot.entity.eyeHeight ?? 1.62, 0);
+    // 視線上有柵欄、牆之類的東西擋著，浮標會打到它掉在地上
+    const isVisible = (pos) => {
+        if (typeof bot.world?.raycast !== 'function') return true;
+        const aim = pos.offset(0.5, 0.9, 0.5);
+        const distance = eye.distanceTo(aim);
+        const hit = bot.world.raycast(eye, aim.minus(eye).normalize(), distance);
+        return !hit || eye.distanceTo(hit.intersect ?? hit.position.offset(0.5, 0.5, 0.5)) >= distance - 0.6;
+    };
 
     return bot.findBlocks({ matching: water, maxDistance: FISHING_CONFIG.aimMaxDistance, count: 256 })
         .filter((pos) => isOpen(pos.offset(0, 1, 0)))
@@ -158,34 +172,61 @@ function findWaterTargets(bot) {
             return { pos, distance, score: neighbours * 2 - Math.abs(distance - 4) };
         })
         .filter((entry) => entry.distance >= FISHING_CONFIG.aimMinDistance && entry.distance <= FISHING_CONFIG.aimMaxDistance)
+        .filter((entry) => isVisible(entry.pos))
         .sort((a, b) => b.score - a.score)
         .slice(0, FISHING_CONFIG.aimCandidates)
         .map((entry) => entry.pos);
 }
 
+/** 自己的浮標：離 BOT 最近的 fishing_bobber。 */
+function findOwnBobber(bot) {
+    let best = null;
+    let bestDistance = FISHING_CONFIG.bobberSearchRadius;
+    for (const entity of Object.values(bot.entities)) {
+        if (!entity || entity.name !== 'fishing_bobber') continue;
+        const distance = entity.position.distanceTo(bot.entity.position);
+        if (distance < bestDistance) {
+            best = entity;
+            bestDistance = distance;
+        }
+    }
+    return best;
+}
+
+/** 浮標所在或正下方一點是水：浮在水面上的浮標，座標可能剛好在水面那格的上緣。 */
+function isBobberInWater(bot, bobber) {
+    return [0, -0.3].some((dy) => bot.blockAt(bobber.position.offset(0, dy, 0))?.name === 'water');
+}
+
 /**
- * 拋一竿，等魚上鉤自動收竿。逾時就收竿。
+ * 拋一竿，等魚上鉤自動收竿。浮標落在地上（沒進水）或太久沒動靜就收竿。
  * @returns {Promise<boolean>} 有釣起東西回傳 true
  */
 async function castOnce(bot, isActive) {
-    let timer = null;
+    const timers = [];
+    const later = (ms, value) => new Promise((resolve) => timers.push(setTimeout(() => resolve(value), ms)));
     const fishing = bot.fish().then(() => true);
-    const timeout = new Promise((resolve) => {
-        timer = setTimeout(() => resolve('timeout'), FISHING_CONFIG.castTimeoutMs);
+    fishing.catch(() => {}); // 收竿會讓 bot.fish() 以「Fishing cancelled」結束
+    const landed = later(FISHING_CONFIG.landCheckMs).then(() => {
+        const bobber = findOwnBobber(bot);
+        if (bobber && !isBobberInWater(bot, bobber)) {
+            const { x, y, z } = bobber.position;
+            return { missed: `浮標落在 (${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)}) 的 ${bot.blockAt(bobber.position)?.name ?? '?'}，沒進水` };
+        }
+        return new Promise(() => {}); // 在水裡：繼續等魚
     });
     try {
-        const result = await Promise.race([fishing, timeout]);
-        if (result === 'timeout') {
-            fishing.catch(() => {}); // 收竿會讓 bot.fish() 以「Fishing cancelled」結束
-            if (isActive()) {
-                console.log('⚠️ [釣魚] 拋出去太久沒動靜，收竿重拋（浮標可能沒落進水裡，檢查 face 角度）');
-                reelIn(bot);
-            }
-            return false;
+        const result = await Promise.race([fishing, later(FISHING_CONFIG.castTimeoutMs, 'timeout'), landed]);
+        if (result === true) return true;
+        if (isActive()) {
+            console.log(result === 'timeout'
+                ? '⚠️ [釣魚] 拋出去太久沒動靜，收竿重拋（浮標可能沒落進水裡，檢查 face 角度）'
+                : `⚠️ [釣魚] ${result.missed}，收竿換位置`);
+            reelIn(bot);
         }
-        return true;
+        return false;
     } finally {
-        clearTimeout(timer);
+        timers.forEach(clearTimeout);
     }
 }
 
