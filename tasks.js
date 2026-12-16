@@ -244,7 +244,8 @@ module.exports = [
             { goto: [-2022, 46, 4041] },
             { goto: [-2021, 46, 4047] },
             { goto: [-1984, 47, 4046] },
-            { bonemeal: true }
+            // 拿骨粉一直右鍵螢光莓藤：沒莓果時骨粉催熟，有莓果時右鍵就是採收，兩件事自動交替
+            { bonemeal: ['cave_vines', 'cave_vines_plant'] }
         ]
     },
     {
