@@ -97,3 +97,21 @@ test('findWaterTargets：視線被柵欄擋住的水面不選', () => {
     const targets = findWaterTargets(bot);
     assert.deepStrictEqual(targets.map((pos) => pos.x), [-4]);
 });
+
+test('castOnce：浮標 biting 變成 true 就收竿，不用等水花', async () => {
+    const { EventEmitter } = require('node:events');
+    const registry = require('prismarine-registry')('1.20.4');
+    const index = registry.entitiesByName.fishing_bobber.metadataKeys.indexOf('biting');
+    const bot = Object.assign(new EventEmitter(), createBot(() => new Promise(() => {})), { registry });
+    const bobber = bot.entities[7];
+    bobber.metadata = [];
+    setTimeout(() => {
+        bot.emit('entityUpdate', { name: 'fishing_bobber', metadata: { [index]: true } }); // 別人的浮標，不理
+        assert.strictEqual(bot.reeled, 0);
+        bobber.metadata[index] = true;
+        bot.emit('entityUpdate', bobber);
+    }, 10);
+    assert.strictEqual(await castOnce(bot, () => true), true);
+    assert.strictEqual(bot.reeled, 1);
+    assert.strictEqual(bot.listenerCount('entityUpdate'), 0);
+});

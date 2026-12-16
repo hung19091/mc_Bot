@@ -165,7 +165,7 @@ why: findAttackTarget 先用名單過濾，再挑最近的；不在名單裡的�
 ```
 
 ## 釣魚（fish）
-站在釣魚點、面向水面，一直拋竿。魚上鉤的判斷交給 mineflayer 的 `bot.fish()`：它看浮標旁邊有沒有冒出水花粒子。
+站在釣魚點、面向水面，一直拋竿。魚上鉤有兩道判斷，先到先收竿：mineflayer 的 `bot.fish()` 看浮標旁邊有沒有冒出水花粒子；另一道看浮標實體的 `biting` 欄位，魚咬鉤時伺服器會把它設成 true，伺服器關掉粒子也看得到。
 
 ```code
 file: src/task/fishing.js

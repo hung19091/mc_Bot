@@ -1,5 +1,6 @@
 // 定點釣魚：站在釣魚點、面向水面，拿釣竿一直拋竿、收竿，直到任務系統叫停。
-// 魚上鉤的判斷交給 mineflayer 的 bot.fish()（看浮標旁邊的水花粒子）。
+// 魚上鉤的判斷有兩道，先到先算：mineflayer 的 bot.fish()（看浮標旁邊的水花粒子），
+// 以及浮標實體的 biting 欄位（魚咬鉤時伺服器設成 true，不依賴粒子，伺服器關掉粒子也看得到）。
 // 拋出去太久沒反應（浮標卡在方塊上、沒落進水裡）就收竿重拋。
 // 沒用 face 指定方向時自動找水面：挑附近上方是空氣、四周也是水的水格轉過去拋；拋了沒反應就換下一格。
 const { sleep, errorMessage, haltBot, notifyMaster } = require('../core/utils');
@@ -199,10 +200,29 @@ function isBobberInWater(bot, bobber) {
 }
 
 /**
+ * 等浮標的 biting 欄位變成 true（魚咬鉤）。回傳 { promise, stop }。
+ * 跟水花判斷是兩條獨立的路，誰先到誰收竿；收竿後浮標消失，另一條就不會再觸發。
+ */
+function watchBite(bot) {
+    const index = bot.registry?.entitiesByName?.fishing_bobber?.metadataKeys?.indexOf('biting') ?? -1;
+    if (index < 0 || typeof bot.on !== 'function') return { promise: new Promise(() => {}), stop: () => {} };
+    let onUpdate = null;
+    const promise = new Promise((resolve) => {
+        onUpdate = (entity) => {
+            if (entity?.name !== 'fishing_bobber' || entity.metadata?.[index] !== true) return;
+            if (entity === findOwnBobber(bot)) resolve('bite');
+        };
+        bot.on('entityUpdate', onUpdate);
+    });
+    return { promise, stop: () => bot.removeListener('entityUpdate', onUpdate) };
+}
+
+/**
  * 拋一竿，等魚上鉤自動收竿。浮標落在地上（沒進水）或太久沒動靜就收竿。
  * @returns {Promise<boolean>} 有釣起東西回傳 true
  */
 async function castOnce(bot, isActive) {
+    const bite = watchBite(bot);
     const timers = [];
     const later = (ms, value) => new Promise((resolve) => timers.push(setTimeout(() => resolve(value), ms)));
     const fishing = bot.fish().then(() => true);
@@ -216,8 +236,12 @@ async function castOnce(bot, isActive) {
         return new Promise(() => {}); // 在水裡：繼續等魚
     });
     try {
-        const result = await Promise.race([fishing, later(FISHING_CONFIG.castTimeoutMs, 'timeout'), landed]);
-        if (result === true) return true;
+        const result = await Promise.race([fishing, bite.promise, later(FISHING_CONFIG.castTimeoutMs, 'timeout'), landed]);
+        if (result === true) return true; // 水花判斷：mineflayer 已經收竿
+        if (result === 'bite') {
+            reelIn(bot); // biting 判斷先到：自己收竿（浮標消失後 bot.fish() 會以 cancelled 結束，已忽略）
+            return true;
+        }
         if (isActive()) {
             console.log(result === 'timeout'
                 ? '⚠️ [釣魚] 拋出去太久沒動靜，收竿重拋（浮標可能沒落進水裡，檢查 face 角度）'
@@ -227,6 +251,7 @@ async function castOnce(bot, isActive) {
         return false;
     } finally {
         timers.forEach(clearTimeout);
+        bite.stop();
     }
 }
 
