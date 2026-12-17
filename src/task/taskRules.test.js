@@ -36,7 +36,7 @@ test('格式檢查抓得到常見錯誤', () => {
     const animalErrors = validateTaskRules([{ match: 'H', steps: [{ fish: 'yes' }, { breed: ['wolf'] }] }]).join('\n');
     assert.match(animalErrors, /fish 要寫 true/);
     assert.match(animalErrors, /breed 要寫 true/);
-    assert.deepStrictEqual(validateTaskRules([{ match: 'I', steps: [{ take: ['wheat'] }, { take: ['fishing_rod'], chest: [1, 2, 3], count: 3 }, { take: ['carrot'], sign: '飼料區' }, { take: ['iron_sword'], via: '/warp A', skipIfHave: true }, { stay: [1, 2, 3], face: [90, 10] }] }]), []);
+    assert.deepStrictEqual(validateTaskRules([{ match: 'I', steps: [{ harvest: ['potatoes'], fixed: true }, { take: ['wheat'] }, { take: ['fishing_rod'], chest: [1, 2, 3], count: 3 }, { take: ['carrot'], sign: '飼料區' }, { take: ['iron_sword'], via: '/warp A', skipIfHave: true }, { stay: [1, 2, 3], face: [90, 10] }] }]), []);
     const takeErrors = validateTaskRules([{ match: 'J', steps: [{ take: 'wheat' }, { take: ['wheet'], chest: [1, 2], count: 0, sign: '' }, { take: ['iron_sword'], via: 'warp A' }, { stay: [1, 2] }] }]).join('\n');
     assert.match(takeErrors, /take 要寫物品名稱陣列/);
     assert.match(takeErrors, /沒有這種物品：wheet/);

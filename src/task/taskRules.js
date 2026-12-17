@@ -4,7 +4,7 @@ const path = require('path');
 const { resolveBreedingAnimals, BREEDING_FOODS } = require('./breeding');
 
 const TASKS_PATH = path.resolve(__dirname, '../../tasks.js');
-const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via', 'stay']);
+const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via', 'stay', 'fixed']);
 const WATCH_DEBOUNCE_MS = 500; // 編輯器存檔常連發好幾個事件，等安靜下來再讀
 
 let currentRules = [];
@@ -73,6 +73,7 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
                         if (!blockRegistry.blocksByName[name]) errors.push(`${stepLabel} 沒有這種方塊：${name}`);
                     }
                 }
+                if (step.fixed !== undefined && typeof step.fixed !== 'boolean') errors.push(`${stepLabel} fixed 要寫 true 或 false`);
             }
             if (step.attack !== undefined) {
                 if (!Array.isArray(step.attack) || step.attack.length === 0) {

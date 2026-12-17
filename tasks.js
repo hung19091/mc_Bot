@@ -22,6 +22,8 @@
 //                                                 以目前位置為中心、半徑內找這些方塊來採，夠不到就走過去，直到任務結束；
 //                                                 mature: true 只採成熟的（有 age 屬性的方塊要到最大值）；
 //                                                 notOn: ['end_stone'] 長在這些方塊上的不採（例如作物根部）
+//                                                 fixed: true 定點採集：只採站著夠得到的、不走動，被伺服器擋下也不等 5 分鐘
+//                                                 （通常搭配 stay 站好位置；方塊名稱注意是 potatoes、carrots 這種複數）
 //   { bonemeal: true }                            站在原地拿骨粉右鍵夠得到的樹苗，直到任務結束（站立點用上一個 goto，
 //                                                 被擠開會走回去；身上沒骨粉就等）。只催熟特定方塊：bonemeal: ['oak_sapling']
 //   { attack: ['pillager'] }                      站在原地攻擊打得到的這些怪物（自動換上最好的劍或斧頭），直到任務結束；
@@ -64,6 +66,12 @@ module.exports = [
         ]
     },
     {
+        match: '合成物品時消耗 鐵製物品',
+        steps: [
+            { cmd: '/warp MikeDaGiGi_4', wait: 5 }
+        ]
+    },
+    {
         match: '合成物品時消耗 金製物品',
         steps: [
             { cmd: '/warp MikeDaGiGi_4', wait: 5 }
@@ -87,6 +95,7 @@ module.exports = [
             { cmd: '/warp HIRO_QQX_3', wait: 5 }
         ]
     },
+    { match: '擊殺 凋零骷髏', skip: true },
     {
         match: '凋零骷髏',
         steps: [
@@ -109,15 +118,42 @@ module.exports = [
         ]
     },
     {
+        match: '擊殺 苦力怕',
+        steps: [
+            ...TAKE_SWORD,
+            { cmd: '/warp MungBeanCake_42', wait: 5 },
+            { goto: [770, -63, 7391] },
+            { attack: ['creeper'] }
+        ]
+    },
+    {
         match: '苦力怕',
         steps: [
             { cmd: '/warp jerry_lu_7', wait: 5 }
         ]
     },
     {
+        match: '擊殺 骷髏弓箭手',
+        steps: [
+            ...TAKE_SWORD,
+            { cmd: '/warp MungBeanCake_42', wait: 5 },
+            { goto: [770, -63, 7391] },
+            { attack: ['skeleton'] }
+        ]
+    },
+    {
         match: '骷髏弓箭手',
         steps: [
             { cmd: '/warp jerry_lu_7', wait: 5 }
+        ]
+    },
+    {
+        match: '擊殺 蜘蛛',
+        steps: [
+            ...TAKE_SWORD,
+            { cmd: '/warp MungBeanCake_42', wait: 5 },
+            { goto: [770, -63, 7391] },
+            { attack: ['spider'] }
         ]
     },
     {
@@ -144,12 +180,14 @@ module.exports = [
             { attack: ['husk'] }
         ]
     },
+    { match: '擊殺 終界使者', skip: true },
     {
         match: '終界使者',
         steps: [
             { cmd: '/warp DragonTaki_7', wait: 5 }
         ]
     },
+    { match: '擊殺 豬布獸', skip: true },
     {
         match: '豬布獸',
         steps: [
@@ -182,9 +220,9 @@ module.exports = [
     {
         match: '成熟收穫 馬鈴薯',
         steps: [
-            { cmd: '/warp MikeDaGiGi_4', wait: 5 },
-            { goto: [-2093, 46, 4064] },
-            { farm: 'potato', at: [-2091, 47, 4064] }
+            { cmd: '/warp yuan_1217', wait: 5 },
+            { stay: [7737, 95, -2537], face: [2.8, 18.3] },
+            { harvest: ['potatoes'], fixed: true }  // 定點採集：不走動、不管成熟，被擋下也很快再試
         ]
     },
     /*
@@ -371,7 +409,7 @@ module.exports = [
     { match: '合成物品時消耗 鵝卵石', skip: true }, // 自動加入：2026/12/15 20:54:02
     { match: '破壞 任何木頭', skip: true }, // 自動加入：2026/12/15 05:43:40
     //{ match: '垂泣藤', skip: true }, // /warp Renwei123_4
-    { match: '蒼白垂絲', skip: true },
+    //{ match: '蒼白垂絲', skip: true },
 
     { match: '紅石', skip: true },
     { match: '樹脂團', skip: true },

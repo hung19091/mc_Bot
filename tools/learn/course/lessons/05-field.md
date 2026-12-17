@@ -107,6 +107,15 @@ to: harvested += 1;
 note: 採完等 10 個 tick 再看一次：方塊還在就是被擋下，5 分鐘內不再採那一格。
 ```
 
+## 定點採集（fixed）
+有些農場是站在固定位置、一直採腳邊那幾格。加上 `fixed: true`：只採站著夠得到的、**不走動**，被擋下也只先換別格、約 1 秒後再試，不等 5 分鐘。通常搭配 `stay` 站好位置。
+
+```code
+file: src/task/harvest.js
+at: function findTarget
+note: fixed 時候選只留 reachable（夠得到的）；一格都夠不到就回傳 null，乾等，不會走過去。
+```
+
 ```quiz
 q: 為什麼歌萊要由高往低採？
 * 從低處採會連帶弄掉上面還沒成熟的部分，公共農田會擋下
