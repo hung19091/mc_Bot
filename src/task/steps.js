@@ -1,10 +1,11 @@
-// 依 tasks.js 的 steps 逐步執行：cmd、wait、goto、face、click、farm、harvest、bonemeal、attack、fish、breed、take。
+// 依 tasks.js 的 steps 逐步執行：cmd、wait、goto、face、click、farm、harvest、bonemeal、attack、fish、breed、take、stay。
 const farming = require('./farming');
 const harvest = require('./harvest');
 const bonemeal = require('./bonemeal');
 const attack = require('./attack');
 const fishing = require('./fishing');
 const breeding = require('./breeding');
+const stand = require('./stand');
 const { waitForCondition } = require('../core/utils');
 const { windowTitle, listWindowItems, logWindow } = require('../core/windowText');
 const { TASK_CONFIG, pause, positionText } = require('./shared');
@@ -19,6 +20,7 @@ function stopWorkers() {
     attack.stopAttackLoop();
     fishing.stopFishingLoop();
     breeding.stopBreedingLoop();
+    stand.stopStandLoop();
 }
 
 /**
@@ -48,6 +50,13 @@ async function runStepList(bot, steps, isActive, borrowed) {
             console.log(`💬 [任務步驟] 送出：${step.cmd}（目前在 ${positionText(bot)}）`);
             bot.chat(step.cmd);
             lastCmd = step.cmd;
+        } else if (step.stay) {
+            // goto 加上「站著不動直到任務結束」：被推開會踏回來並轉回原本的方向
+            await goToBlock(bot, step.stay, isActive);
+            standAt = step.stay;
+            if (step.face) await face(bot, step.face);
+            faced = Boolean(step.face);
+            stand.startStandLoop(bot, { standAt: step.stay, faceTo: step.face ?? null });
         } else if (step.goto) {
             await goToBlock(bot, step.goto, isActive);
             standAt = step.goto;

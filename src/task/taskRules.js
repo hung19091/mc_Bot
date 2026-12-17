@@ -4,7 +4,7 @@ const path = require('path');
 const { resolveBreedingAnimals, BREEDING_FOODS } = require('./breeding');
 
 const TASKS_PATH = path.resolve(__dirname, '../../tasks.js');
-const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via']);
+const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via', 'stay']);
 const WATCH_DEBOUNCE_MS = 500; // 編輯器存檔常連發好幾個事件，等安靜下來再讀
 
 let currentRules = [];
@@ -59,6 +59,7 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
                 if (!STEP_KEYS.has(key)) errors.push(`${stepLabel} 看不懂的欄位 ${key}`);
             }
             if (step.goto !== undefined && !isCoords(step.goto)) errors.push(`${stepLabel} goto 要是 [x, y, z]`);
+            if (step.stay !== undefined && !isCoords(step.stay)) errors.push(`${stepLabel} stay 要是 [x, y, z]`);
             if (step.face !== undefined && !(Array.isArray(step.face) && step.face.length === 2)) {
                 errors.push(`${stepLabel} face 要是 [yaw, pitch]`);
             }

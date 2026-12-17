@@ -13,6 +13,7 @@
 //   { cmd: '/ts 1', wait: 3 }                     送出指令或聊天
 //   { wait: 5 }                                   單純等待
 //   { goto: [x, y, z], face: [左右, 上下] }        走到這格正中央站好；face 是 F3 的 Facing 角度，可省略
+//   { stay: [x, y, z], face: [左右, 上下] }        跟 goto 一樣走過去站好，然後站著不動直到任務結束（被推開會踏回來、轉回方向）
 //   { face: [左右, 上下] }                         原地轉向
 //   { click: '傳送', wait: 5 }                     點選目前選單視窗裡名稱或說明包含這段字的格子；
 //   { click: 13 }                                  寫數字就點那個槽位。指令跳出視窗時小黑窗會列出每一格
@@ -75,6 +76,12 @@ module.exports = [
         ]
     },
     {
+        match: '破壞 玄武岩',
+        steps: [
+            { cmd: '/warp Renwei123_4', wait: 5 }
+        ]
+    },
+    {
         match: '破壞 任何方塊',
         steps: [
             { cmd: '/warp HIRO_QQX_3', wait: 5 }
@@ -84,6 +91,15 @@ module.exports = [
         match: '凋零骷髏',
         steps: [
             { cmd: '/warp _CZK_4', wait: 5 }
+        ]
+    },
+    {
+        match: '擊殺 殭屍',
+        steps: [
+            ...TAKE_SWORD,
+            { cmd: '/warp MungBeanCake_42', wait: 5 },
+            { goto: [770, -63, 7391] },
+            { attack: ['zombie'] }
         ]
     },
     {
@@ -147,9 +163,10 @@ module.exports = [
             { cmd: '/warp MikeDaGiGi_6', wait: 5 },
             // 歌萊株（採下掉歌萊果）＋已成熟、不再長的歌萊花（age 5）；
             // 公共農田不准採根部，長在終界石上的那一格跳過
-            { harvest: ['chorus_plant', 'chorus_flower'], radius: 12, mature: true, notOn: ['end_stone'] }
+            { harvest: ['chorus_plant', 'chorus_flower'], radius: 20, mature: true, notOn: ['end_stone'] }
         ]
     },
+    { match: '骨粉催熟 任何方塊', skip: true },
     {
         // 定點有裝置，站上去會自動噴骨粉給 BOT；拿骨粉催熟附近的樹苗
         match: '骨粉催熟 任何方塊',
@@ -170,6 +187,7 @@ module.exports = [
             { farm: 'potato', at: [-2091, 47, 4064] }
         ]
     },
+    /*
     {
         match: '成熟收穫 蒼白垂絲',
         steps: [
@@ -178,6 +196,7 @@ module.exports = [
             { farm: 'hanging_roots', at: [-1996, 48, 4003] }
         ]
     },
+    */
     {
         match: '成熟收穫 西瓜',
         steps: [
@@ -212,6 +231,7 @@ module.exports = [
             { goto: [-2128, 56, -440] }
         ]
     },
+    { match: '地獄疙瘩塊', skip: true },
     {
         match: '成熟收穫 地獄疙瘩',
         steps: [
@@ -220,8 +240,8 @@ module.exports = [
             { goto: [1912, 94, -265] },
             { goto: [1945, 109, -265] },
             { goto: [1944, 124, -235] },
-            // 傳送點為中心、半徑 12 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
-            { harvest: ['nether_wart'], radius: 12, mature: true }
+            // 傳送點為中心、半徑 20 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
+            { harvest: ['nether_wart'], radius: 20, mature: true }
         ]
     },
     {
@@ -232,20 +252,17 @@ module.exports = [
             { goto: [1912, 94, -265] },
             { goto: [1945, 109, -265] },
             { goto: [1944, 119, -242] },
-            // 傳送點為中心、半徑 12 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
-            { harvest: ['cocoa'], radius: 12, mature: true }
+            // 傳送點為中心、半徑 20 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
+            { harvest: ['cocoa'], radius: 20, mature: true }
         ]
     },
     {
         match: '成熟收穫 螢光莓',
         storeAfter: true,
         steps: [
-            { cmd: '/warp MikeDaGiGi_4', wait: 5 },
-            { goto: [-2022, 46, 4041] },
-            { goto: [-2021, 46, 4047] },
-            { goto: [-1984, 47, 4046] },
-            // 拿骨粉一直右鍵螢光莓藤：沒莓果時骨粉催熟，有莓果時右鍵就是採收，兩件事自動交替
-            { bonemeal: ['cave_vines', 'cave_vines_plant'] }
+            { cmd: '/warp yuan_1217', wait: 5 },
+            { goto: [7745, 95, -2538], face: [-1.4, 4.2] },
+            { harvest: ['cave_vines'], radius: 3, mature: true }
         ]
     },
     {
@@ -253,8 +270,8 @@ module.exports = [
         steps: [
             { cmd: '/warp jyhsu', wait: 5 },
             { goto: [1912, 80, -237] },
-            // 傳送點為中心、半徑 12 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
-            { harvest: ['wheat'], radius: 12, mature: true }
+            // 傳送點為中心、半徑 20 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
+            { harvest: ['wheat'], radius: 20, mature: true }
         ]
     },
     {
@@ -262,8 +279,14 @@ module.exports = [
         steps: [
             { cmd: '/warp jyhsu', wait: 5 },
             { goto: [1912, 89, -254] },
-            // 傳送點為中心、半徑 12 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
-            { harvest: ['carrots'], radius: 12, mature: true }
+            // 傳送點為中心、半徑 20 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
+            { harvest: ['carrots'], radius: 20, mature: true }
+        ]
+    },
+    {
+        match: '成熟收穫 甘蔗',
+        steps: [
+            { cmd: '/warp YYY978_14', wait: 5 }
         ]
     },
     /*
@@ -274,12 +297,30 @@ module.exports = [
         ]
     },
     */
+   {
+        match: '成熟收穫 海帶',
+        steps: [
+            { cmd: '/warp MungBeanCake_40', wait: 5 },
+            { goto: [-3609, 76, 2342], face: [92.8, -1.4] },
+            // 傳送點為中心、半徑 20 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
+            { harvest: ['kelp_plant'], radius: 20, mature: true }
+        ]
+    },
+    {
+        match: '成熟收穫 藤蔓',
+        steps: [
+            { cmd: '/warp Brianch_3', wait: 5 },
+            { goto: [7061, 63, -847] },
+            // 傳送點為中心、半徑 20 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
+            { harvest: ['vine'], radius: 20, mature: true }
+        ]
+    },
     {
         match: '成熟收穫 任何農作物',
         steps: [
-            { cmd: '/warp MikeDaGiGi_4', wait: 5 },
-            { goto: [-2093, 46, 4064] },
-            { farm: 'potato', at: [-2091, 47, 4064] }
+            { cmd: '/warp yuan_1217', wait: 5 },
+            { goto: [7734, 95, -2539], face: [-88.6, 18.3] },
+            { stay: [7758, 95, -2540], face: [-91.4, 16.9] }  // 站在這格不動，直到任務完成
         ]
     },
     {
@@ -317,8 +358,8 @@ module.exports = [
     // ===== 不划算，直接跳過 =====
     { match: '黑石', skip: true },
     { match: '地獄石', skip: true },
-    { match: '玄武岩', skip: true },
     { match: '靈魂土', skip: true },
+    { match: '靈魂砂', skip: true },
     { match: '挖取 青金石', skip: true },
     { match: '蕈光體', skip: true },
     { match: '終界石', skip: true },
@@ -329,10 +370,12 @@ module.exports = [
     // ===== 待新增 =====
     { match: '合成物品時消耗 鵝卵石', skip: true }, // 自動加入：2026/12/15 20:54:02
     { match: '破壞 任何木頭', skip: true }, // 自動加入：2026/12/15 05:43:40
-    { match: '成熟收穫 海帶', skip: true }, // 自動加入：2026/12/15 05:14:32
     //{ match: '垂泣藤', skip: true }, // /warp Renwei123_4
-    { match: '紅石', skip: true },
+    { match: '蒼白垂絲', skip: true },
 
+    { match: '紅石', skip: true },
     { match: '樹脂團', skip: true },
+    { match: '界伏蚌', skip: true },
+    { match: '染料', skip: true },
     { match: '岩漿立方怪', skip: true }
 ];
