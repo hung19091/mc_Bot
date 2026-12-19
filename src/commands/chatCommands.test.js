@@ -61,10 +61,13 @@ test('test 指令：關鍵字可以有空白，參數整段交給 masterCommands
     assert.deepEqual(parse('test'), { command: 'test', text: 'test', args: '' });
 });
 
-test('warp 指令：名稱不能有空白，單打 warp 交給 masterCommands 回用法', () => {
+test('wp 指令：名稱不能有空白，單打 wp 交給 masterCommands 回用法；舊的 warp 不再觸發', () => {
     const parse = (text) => parseMasterMessage(`[HIRO_QQX -> 你] ${text}`, 'system', MASTER);
-    assert.deepEqual(parse('warp HIRO_NAGA'), { command: 'warp', text: 'warp HIRO_NAGA', args: 'HIRO_NAGA' });
-    assert.equal(parse('WARP abc').args, 'abc');
-    assert.deepEqual(parse('warp'), { command: 'warp', text: 'warp', args: '' });
-    assert.equal(parse('warp a /op me').command, null); // 有空白就不認
+    assert.deepEqual(parse('wp HIRO_NAGA'), { command: 'warp', text: 'wp HIRO_NAGA', args: 'HIRO_NAGA' });
+    assert.equal(parse('WP abc').args, 'abc');
+    assert.deepEqual(parse('wp'), { command: 'warp', text: 'wp', args: '' });
+    assert.equal(parse('wp a /op me').command, null); // 有空白就不認
+    assert.equal(parse('warp HIRO_NAGA').command, null);
+    assert.equal(parse('warp').command, null);
+    assert.equal(parse('wpx').command, null);
 });

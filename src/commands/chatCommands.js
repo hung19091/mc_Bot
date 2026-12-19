@@ -8,13 +8,13 @@ const OWN_MESSAGE_PATTERN = /^\[(?:你|您) -> /;
 // tpa 預期為同樣開頭（[系統] 玩家 想要...傳送...），公頻訊息無法以「[系統]」開頭偽造。
 const TELEPORT_REQUEST_PATTERN = /^\[系統\] ([A-Za-z0-9_]{1,16}) 想要.*傳送/;
 
-const COMMANDS = new Set(['go', 'stop', 'storage', 'throw', 'board', 'task', 'here', 'reload', 'sethome', 'test', 'warp']);
+const COMMANDS = new Set(['go', 'stop', 'storage', 'throw', 'board', 'task', 'here', 'reload', 'sethome', 'test']);
 // 可以帶參數的指令：「sethome」「sethome 名稱」「set home 名稱」
 const SET_HOME_PATTERN = /^set\s*home(?:\s+(\S+))?$/i;
 // 試跑：「test 關鍵字」「test 關鍵字 秒數」，關鍵字可以有空白（例如 test 成熟收穫 甜莓 30）
 const TEST_PATTERN = /^test\s+(.+)$/i;
-// 傳送：「warp 名稱」，名稱不能有空白（避免夾帶其他指令）
-const WARP_PATTERN = /^warp\s+(\S+)$/i;
+// 傳送：「wp 名稱」（單打 wp 回用法），名稱不能有空白（避免夾帶其他指令）
+const WARP_PATTERN = /^wp(?:\s+(\S+))?$/i;
 
 /**
  * 解析私訊；不是主人送的、或不是已知指令時回傳 null。
@@ -22,7 +22,7 @@ const WARP_PATTERN = /^warp\s+(\S+)$/i;
  * @param {string} position messagestr 的位置（chat / system / game_info）
  * @param {string} masterId
  * @returns {{command: string|null, text: string, args: string}|null}
- *   command 為 null 代表是主人私訊但不是已知指令；args 是指令後面的參數（sethome、test、warp 用）
+ *   command 為 null 代表是主人私訊但不是已知指令；args 是指令後面的參數（sethome、test、wp 用）
  */
 function parseMasterMessage(msg, position, masterId) {
     if (position !== 'system' || OWN_MESSAGE_PATTERN.test(msg)) {
@@ -38,7 +38,7 @@ function parseMasterMessage(msg, position, masterId) {
     const setHome = SET_HOME_PATTERN.exec(text);
     if (setHome) return { command: 'sethome', text, args: setHome[1] || '' };
     const warp = WARP_PATTERN.exec(text);
-    if (warp) return { command: 'warp', text, args: warp[1] };
+    if (warp) return { command: 'warp', text, args: warp[1] || '' };
     const testRun = TEST_PATTERN.exec(text);
     if (testRun) return { command: 'test', text, args: testRun[1].trim() };
     const command = text.toLowerCase();

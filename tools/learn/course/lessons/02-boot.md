@@ -142,8 +142,8 @@ q: 私訊 BOT「sethome 釣魚點」會怎樣？
 why: 多數伺服器的 home 名稱不收中文，與其送出去失敗，不如先擋下來說清楚。
 ```
 
-## warp：叫 BOT 傳送到某個傳送點
-私訊 `warp HIRO_NAGA`，BOT 會先停掉挖土、任務模式與試跑（不然傳走後它們會在新地方亂走），再送 `/warp HIRO_NAGA`，等傳送完私訊回報前後位置。常和 sethome 搭配：先 warp 到附近、再 tpahere 微調、最後 sethome。名稱只收英數、底線、`-`、`.`，有空白就不認，避免夾帶其他指令。
+## wp：叫 BOT 傳送到某個傳送點
+私訊 `wp HIRO_NAGA`，BOT 會先停掉挖土、任務模式與試跑（不然傳走後它們會在新地方亂走），再送 `/warp HIRO_NAGA`，等傳送完私訊回報前後位置。常和 sethome 搭配：先 wp 到附近、再 tpahere 微調、最後 sethome。名稱只收英數、底線、`-`、`.`，有空白就不認，避免夾帶其他指令。
 
 ```code
 file: src/commands/masterCommands.js

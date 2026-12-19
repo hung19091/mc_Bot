@@ -13,7 +13,7 @@ const testRun = require('../task/testRun');
 const { getTaskRules } = require('../task/taskRules');
 const { positionText } = require('../task/shared');
 
-const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、warp 名稱（停下工作並執行 /warp 名稱）';
+const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）';
 
 function replyMaster(bot, text) {
   bot.chat(`/m ${config.MY_MASTER_ID} ${text}`);
@@ -54,13 +54,13 @@ function stopTaskMode() {
 const WARP_NAME_PATTERN = /^[A-Za-z0-9_\-.]{1,32}$/;
 
 /**
- * warp 指令：先停掉挖土、任務模式與試跑（不然傳走後它們會亂走），再送 /warp 名稱，傳送完回報位置。
+ * wp 指令（私訊 wp 名稱）：先停掉挖土、任務模式與試跑（不然傳走後它們會亂走），再送 /warp 名稱，傳送完回報位置。
  * @param {import('mineflayer').Bot} bot
  * @param {string} name
  */
 function warpTo(bot, name) {
   if (!name) {
-    replyMaster(bot, '用法：warp 名稱，例如 warp HIRO_NAGA。');
+    replyMaster(bot, '用法：wp 名稱，例如 wp HIRO_NAGA。');
     return;
   }
   if (!WARP_NAME_PATTERN.test(name)) {
