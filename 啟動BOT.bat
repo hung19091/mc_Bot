@@ -2,6 +2,9 @@
 title mc_Bot - 廢土伺服器
 cd /d "%~dp0"
 
+rem Turn off QuickEdit: a stray click in this window would freeze the BOT until right-click
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\disable-quickedit.ps1" >nul 2>nul
+
 where node >nul 2>nul
 if errorlevel 1 (
     echo [錯誤] 找不到 Node.js，請先到 https://nodejs.org 安裝 LTS 版本。
