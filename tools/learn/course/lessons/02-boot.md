@@ -94,7 +94,7 @@ why: 第一關就要求 position === 'system'；公頻訊息也不可能以「[�
 ```code
 file: src/commands/masterCommands.js
 at: function handleChatMessage
-note: 主人的 tpa／tpahere 請求最先處理（自動 /tpaccept）。go、storage、stop、throw 都會先 `stopTaskMode()`，保證兩種模式不會同時跑。
+note: 主人的 tpa／tpahere 請求最先處理（自動 /tpaccept）。go、stop、throw 都會先 `stopTaskMode()`，保證兩種模式不會同時跑。storage 例外（`storeNow`）：挖土中就插隊存倉；任務模式中先停任務、回基地存倉，存完重新開始任務模式，不會跑去挖土。
 ```
 
 ````task

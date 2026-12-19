@@ -12,8 +12,9 @@ const { setHome } = require('./homes');
 const testRun = require('../task/testRun');
 const { getTaskRules } = require('../task/taskRules');
 const { positionText } = require('../task/shared');
+const store = require('../task/store'); // 用 store.storeAtBase 呼叫，測試才換得掉
 
-const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）';
+const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）';
 
 function replyMaster(bot, text) {
   bot.chat(`/m ${config.MY_MASTER_ID} ${text}`);
@@ -45,10 +46,40 @@ function dumpSidebar(bot) {
     : `側邊欄已印在小黑窗（共 ${sidebar.lines.length} 行）。`);
 }
 
-/** 挖土和任務互斥：切到其他工作前先關掉任務模式（含試跑）。 */
+// storage 指令（沒在挖土時）回基地存倉的編號：主人又下了別的指令就換號，存到一半的那次停下、不接回任務
+let storeRun = 0;
+
+/** 挖土和任務互斥：切到其他工作前先關掉任務模式（含試跑），也取消進行中的 storage 存倉。 */
 function stopTaskMode() {
+  storeRun += 1;
   if (taskManager.isTaskLoopRunning()) taskManager.stopTaskLoop();
   testRun.stopTaskTest();
+}
+
+/**
+ * storage 指令：挖土中就照舊插隊存倉（存完繼續挖）；沒在挖土就停下手邊的任務、回基地存倉，
+ * 原本在任務模式的話存完重新開始任務模式（從讀側邊欄、第一步重來），不會開始挖土。
+ * @param {import('mineflayer').Bot} bot
+ */
+async function storeNow(bot) {
+  if (fsm.state.isLoopRunning) {
+    fsm.requestStorage();
+    replyMaster(bot, '收到，準備儲存物品，存完繼續挖土。');
+    return;
+  }
+  const resumeTask = taskManager.isTaskLoopRunning();
+  stopTaskMode();
+  const run = storeRun;
+  const isActive = () => storeRun === run && Boolean(bot.entity);
+  replyMaster(bot, resumeTask ? '收到，先回基地存倉，存完繼續任務。' : '收到，回基地存倉。');
+  const stored = await store.storeAtBase(bot, isActive);
+  if (!isActive()) return; // 中途主人下了別的指令（或斷線），照新的指令走
+  if (resumeTask) {
+    taskManager.startTaskLoop(bot);
+    replyMaster(bot, stored ? '✅ 存倉完成，繼續任務模式。' : '⚠️ 存倉沒有完成，先繼續任務模式。');
+  } else {
+    replyMaster(bot, stored ? '✅ 存倉完成，在基地待命。' : '⚠️ 存倉沒有完成。');
+  }
 }
 
 const WARP_NAME_PATTERN = /^[A-Za-z0-9_\-.]{1,32}$/;
@@ -119,6 +150,7 @@ function toggleTaskMode(bot) {
     return;
   }
   if (fsm.state.isLoopRunning) fsm.stopLoop();
+  storeRun += 1; // 存倉到一半就改成直接進任務模式
   taskManager.startTaskLoop(bot);
   replyMaster(bot, '收到，進入任務模式：自動接任務、做完回報並回家待命。再私訊 task 或 stop 可關閉。');
 }
@@ -210,12 +242,7 @@ function handleChatMessage(bot, msg, position) {
       return;
 
     case 'storage':
-      stopTaskMode();
-      if (!fsm.state.isLoopRunning) {
-        fsm.startLoop(bot);
-      }
-      fsm.requestStorage();
-      replyMaster(bot, '收到，準備儲存物品。');
+      storeNow(bot).catch((err) => console.error('❌ [storage]', err));
       return;
 
     case 'stop':
@@ -263,4 +290,4 @@ function handleChatMessage(bot, msg, position) {
   }
 }
 
-module.exports = { handleChatMessage, replyMaster, announceTaskReload };
+module.exports = { handleChatMessage, replyMaster, announceTaskReload, storeNow };
