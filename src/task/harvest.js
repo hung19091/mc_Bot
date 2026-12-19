@@ -1,5 +1,7 @@
-// 範圍採收：在起點附近找指定方塊，夠得到就採，夠不到就走過去再採，直到任務系統叫停。
-// 適合一大片、位置不固定的作物（例如歌萊株）；固定一格的骨粉流用 farmingModule。
+// 範圍採收（harvest 步驟）與破壞方塊（dig 步驟，見 dig.js）共用的引擎：
+// 在起點附近找指定方塊，夠得到就採，夠不到就走過去再採，直到任務系統叫停。
+// harvest 適合一大片、位置不固定的作物（例如歌萊株）；固定一格的骨粉流用 farmingModule。
+// maxDepth、craft、rtp 只給 dig 用（tasks.js 檢查時會擋），收穫作物不會亂跑去別的地方。
 const { goals: { GoalNear }, Movements } = require('mineflayer-pathfinder');
 const { Vec3 } = require('vec3');
 const { sleep, withTimeout, haltBot, errorMessage } = require('../core/utils');
@@ -30,32 +32,35 @@ const HARVEST_CONFIG = {
 
 let generation = 0;
 let running = false;
+let label = '範圍採收'; // 小黑窗的標籤：harvest 是「範圍採收」，dig 是「破壞方塊」
 
 /**
  * @param {import('mineflayer').Bot} bot
- * @param {{blocks: string[], radius?: number, mature?: boolean, notOn?: string[], fixed?: boolean, maxDepth?: number, craft?: string, rtp?: boolean|string}} options
+ * @param {{blocks: string[], radius?: number, mature?: boolean, notOn?: string[], fixed?: boolean, maxDepth?: number, craft?: string, rtp?: boolean|string, mode?: string}} options
  *   blocks：要採的方塊名稱；radius：以起點為中心的搜尋半徑；mature：只採 age 已到最大值的方塊（沒有 age 的方塊不受影響）；
  *   notOn：長在這些方塊上的不採（例如歌萊的根部長在終界石上，公共農田不准採）；
  *   fixed：定點採集，只採站著就夠得到的，不走動；被伺服器擋下也不等 5 分鐘，很快就再試；
  *   maxDepth：最多挖到腳下幾格深（1 = 只挖腳底那一層），避免越挖越深把自己困在坑裡；
  *   craft：每挖完一格就撿掉落物，材料夠就用背包 2×2 合成這個物品（例如 end_stone_bricks）；
  *   rtp：附近挖完或一直失敗時自動隨機傳送換地方（true = '/rtp'，也可以寫別的指令）
+ *   maxDepth、craft、rtp 只有 dig 步驟會傳進來；mode 是小黑窗標籤
  *   不論設定，都不會挖自己腳下踩著的方塊（終界外島腳下就是虛空）
  * @returns {boolean} 設定正確並啟動時回傳 true
  */
-function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = [], fixed = false, maxDepth, craft, rtp }) {
+function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = [], fixed = false, maxDepth, craft, rtp, mode = '範圍採收' }) {
     stopHarvestLoop();
+    label = mode;
     const blockTypes = (blocks || []).map((name) => bot.registry.blocksByName[name]).filter(Boolean);
     if (blockTypes.length === 0 || blockTypes.length !== blocks.length) {
-        console.log(`❌ [範圍採收] 方塊名稱有誤：${JSON.stringify(blocks)}`);
+        console.log(`❌ [${label}] 方塊名稱有誤：${JSON.stringify(blocks)}`);
         return false;
     }
     if (!notOn.every((name) => bot.registry.blocksByName[name])) {
-        console.log(`❌ [範圍採收] notOn 方塊名稱有誤：${JSON.stringify(notOn)}`);
+        console.log(`❌ [${label}] notOn 方塊名稱有誤：${JSON.stringify(notOn)}`);
         return false;
     }
     if (craft && !bot.registry.itemsByName[craft]) {
-        console.log(`❌ [範圍採收] craft 物品名稱有誤：${craft}`);
+        console.log(`❌ [${label}] craft 物品名稱有誤：${craft}`);
         return false;
     }
 
@@ -65,10 +70,10 @@ function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = []
     const origin = bot.entity.position.floored();
     console.log(fixed
         ? `🌱 [定點採集] 站在 (${origin.x}, ${origin.y}, ${origin.z}) 採收夠得到的 ${blocks.join('、')}，不走動`
-        : `🌱 [範圍採收] 開始採收 ${blocks.join('、')}，以 (${origin.x}, ${origin.y}, ${origin.z}) 為中心半徑 ${radius} 格`);
+        : `${label === '破壞方塊' ? '⛏️' : '🌱'} [${label}] 開始${label === '破壞方塊' ? '破壞' : '採收'} ${blocks.join('、')}，以 (${origin.x}, ${origin.y}, ${origin.z}) 為中心半徑 ${radius} 格`);
 
     harvestLoop(bot, { blockTypes, radius, mature, notOn: new Set(notOn), origin, fixed, maxDepth, craft, rtpCommand: rtp === true ? '/rtp' : (rtp || null) }, isActive)
-        .catch((err) => console.error('❌ [範圍採收] 意外結束：', errorMessage(err)))
+        .catch((err) => console.error(`❌ [${label}] 意外結束：`, errorMessage(err)))
         .finally(() => {
             if (generation === myGeneration) running = false;
         });
@@ -79,7 +84,7 @@ function stopHarvestLoop() {
     if (!running) return;
     running = false;
     generation += 1;
-    console.log('🛑 [範圍採收] 已停止。');
+    console.log(`🛑 [${label}] 已停止。`);
 }
 
 /** age 屬性到最大值才算成熟；方塊沒有 age 屬性時一律算成熟。 */
@@ -109,7 +114,7 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: sta
 
     while (isActive()) {
         if (Date.now() - lastReportAt >= HARVEST_CONFIG.reportEveryMs) {
-            console.log(`📊 [範圍採收] 已採 ${harvested} 格`);
+            console.log(`📊 [${label}] 已採 ${harvested} 格`);
             lastReportAt = Date.now();
         }
 
@@ -160,7 +165,7 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: sta
                     console.log(`🚫 [定點採集] (${key}) ${current.name} 被伺服器擋下，先換別格，等等再試`);
                 } else {
                     skipped.set(key, Date.now() + HARVEST_CONFIG.rejectedSkipMs);
-                    console.log(`🚫 [範圍採收] (${key}) ${current.name} 被伺服器擋下，5 分鐘內不再採這格`);
+                    console.log(`🚫 [${label}] (${key}) ${current.name} 被伺服器擋下，5 分鐘內不再採這格`);
                 }
                 failures += 1;
                 continue;
@@ -177,7 +182,7 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: sta
             if (!isActive()) return;
             skipped.set(key, Date.now() + (fixed ? HARVEST_CONFIG.fixedRetryMs : HARVEST_CONFIG.skipMs));
             failures += 1;
-            console.log(`⚠️ [範圍採收] 略過 (${key})：${errorMessage(err)}`);
+            console.log(`⚠️ [${label}] 略過 (${key})：${errorMessage(err)}`);
         }
     }
 }
@@ -189,17 +194,17 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: sta
 async function randomTeleport(bot, command, reason, isActive) {
     haltBot(bot);
     const before = bot.entity.position.clone();
-    console.log(`🎲 [範圍採收] ${reason}，送出 ${command} 換地方`);
+    console.log(`🎲 [${label}] ${reason}，送出 ${command} 換地方`);
     bot.chat(command);
     await pause(HARVEST_CONFIG.rtpWaitMs, isActive);
     if (!isActive()) return null;
     const after = bot.entity.position;
     if (after.distanceTo(before) < HARVEST_CONFIG.rtpMovedDistance) {
-        console.log(`⚠️ [範圍採收] ${command} 後位置沒變，可能還在冷卻，${HARVEST_CONFIG.rtpMinIntervalMs / 1000} 秒後再試`);
+        console.log(`⚠️ [${label}] ${command} 後位置沒變，可能還在冷卻，${HARVEST_CONFIG.rtpMinIntervalMs / 1000} 秒後再試`);
         return null;
     }
     const origin = after.floored();
-    console.log(`📍 [範圍採收] 傳送到 (${origin.x}, ${origin.y}, ${origin.z})，以這裡為中心繼續採`);
+    console.log(`📍 [${label}] 傳送到 (${origin.x}, ${origin.y}, ${origin.z})，以這裡為中心繼續採`);
     return origin;
 }
 
@@ -286,11 +291,11 @@ async function craftAll(bot, itemName) {
             await withTimeout(bot.craft(recipe, 1, null), HARVEST_CONFIG.craftTimeoutMs, '合成逾時');
             crafted += 1;
         } catch (err) {
-            console.log(`⚠️ [範圍採收] 合成 ${itemName} 失敗：${errorMessage(err)}`);
+            console.log(`⚠️ [${label}] 合成 ${itemName} 失敗：${errorMessage(err)}`);
             break;
         }
     }
-    if (crafted > 0) console.log(`🔨 [範圍採收] 合成了 ${crafted} 份 ${itemName}`);
+    if (crafted > 0) console.log(`🔨 [${label}] 合成了 ${crafted} 份 ${itemName}`);
     return crafted;
 }
 

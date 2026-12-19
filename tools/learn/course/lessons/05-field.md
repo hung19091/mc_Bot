@@ -116,8 +116,15 @@ at: function findTarget
 note: fixed 時候選只留 reachable（夠得到的）；一格都夠不到就回傳 null，乾等，不會走過去。
 ```
 
-## 挖終界石、邊挖邊合成（maxDepth、craft）
-「破壞 終界石」要 /rtp 到終界外島挖地表。外島腳下就是虛空，所以 harvest **永遠不挖自己踩著的方塊**；再加上 `maxDepth: 1` 只挖到腳下一層深，不會越挖越深把自己困在坑裡。挖之前會用 pathfinder 的 `bestHarvestTool` 自動換上十字鎬。
+## 破壞方塊（dig）：挖終界石、邊挖邊合成（maxDepth、craft、rtp）
+「收穫」和「破壞方塊」是兩個步驟：`harvest` 收農作物，`dig` 挖到處都有的方塊。兩個共用 harvest.js 的找方塊、走過去、挖的引擎，但設定分開，tasks.js 檢查時會擋下混用（例如 harvest 加 rtp）：農田不會到處都有，收穫途中 rtp 只會跑到沒農田的地方。
+
+```code
+file: src/task/dig.js
+at: function startDigLoop
+```
+
+「破壞 終界石」要 /rtp 到終界外島挖地表。外島腳下就是虛空，所以引擎**永遠不挖自己踩著的方塊**；再加上 `maxDepth: 1` 只挖到腳下一層深，不會越挖越深把自己困在坑裡。挖之前會用 pathfinder 的 `bestHarvestTool` 自動換上十字鎬。
 
 ```code
 file: src/task/harvest.js
@@ -133,7 +140,7 @@ at: async function craftAll
 note: recipesFor 的第四個參數傳 null 代表不用工作台；材料不夠時回傳空陣列，就停手。
 ```
 
-再加上 `rtp: true`：附近 30 秒找不到可挖的，或連續 5 次走不到／挖失敗／被擋下，就自動 `/rtp` 換地方。兩次 rtp 至少隔 1 分鐘；傳送後位置沒動（rtp 冷卻中）就留在原地，下次間隔到了再試。
+dig 再加上 `rtp: true`：附近 30 秒找不到可挖的，或連續 5 次走不到／挖失敗／被擋下，就自動 `/rtp` 換地方。兩次 rtp 至少隔 1 分鐘；傳送後位置沒動（rtp 冷卻中）就留在原地，下次間隔到了再試。
 
 ```code
 file: src/task/harvest.js

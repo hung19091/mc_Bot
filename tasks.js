@@ -24,10 +24,13 @@
 //                                                 notOn: ['end_stone'] 長在這些方塊上的不採（例如作物根部）
 //                                                 fixed: true 定點採集：只採站著夠得到的、不走動，被伺服器擋下也不等 5 分鐘
 //                                                 （通常搭配 stay 站好位置；方塊名稱注意是 potatoes、carrots 這種複數）
+//   { dig: ['end_stone'], radius: 16, maxDepth: 1 }
+//                                                 破壞方塊（不是收穫作物）：以目前位置為中心挖這些方塊，夠不到就走過去，直到任務結束；
+//                                                 挖之前自動換上最適合的工具，不會挖自己腳下踩的方塊。
 //                                                 maxDepth: 1 最多挖到腳下 1 格深（只挖地表），避免越挖越深困在坑裡
 //                                                 craft: 'end_stone_bricks' 每挖一格就撿掉落物，材料夠就用背包合成這個物品
 //                                                 rtp: true 附近 30 秒找不到可挖的、或連續 5 次失敗，就自動 /rtp 換地方（至少隔 1 分鐘）
-//                                                 （挖之前會自動換上最適合的工具；不會挖自己腳下踩的方塊）
+//                                                 maxDepth／craft／rtp 只能用在 dig；mature／notOn／fixed 只能用在 harvest
 //   { store: true }                               回基地把身上雜物存進倉儲箱（工具、牛排、釣竿留在身上）
 //   { bonemeal: true }                            站在原地拿骨粉右鍵夠得到的樹苗，直到任務結束（站立點用上一個 goto，
 //                                                 被擠開會走回去；身上沒骨粉就等）。只催熟特定方塊：bonemeal: ['oak_sapling']
@@ -106,7 +109,7 @@ module.exports = [
             { store: true },                       // 先回基地存掉雜物
             { cmd: '/warp DragonTaki_2', wait: 5 },
             { cmd: '/rtp', wait: 10 },             // 隨機傳送到外島
-            { harvest: ['end_stone'], radius: 16, maxDepth: 1, rtp: true }  // 只挖地表那層，不挖腳下
+            { dig: ['end_stone'], radius: 16, maxDepth: 1, rtp: true }  // 只挖地表那層，不挖腳下
         ]
     },
     {
@@ -115,7 +118,7 @@ module.exports = [
             { store: true },
             { cmd: '/warp DragonTaki_2', wait: 5 },
             { cmd: '/rtp', wait: 10 },
-            { harvest: ['end_stone'], radius: 16, maxDepth: 1, craft: 'end_stone_bricks', rtp: true }  // 每湊滿 4 個就合成終界石磚
+            { dig: ['end_stone'], radius: 16, maxDepth: 1, craft: 'end_stone_bricks', rtp: true }  // 每湊滿 4 個就合成終界石磚
         ]
     },
     {

@@ -1,6 +1,7 @@
-// 依 tasks.js 的 steps 逐步執行：cmd、wait、goto、face、click、farm、harvest、bonemeal、attack、fish、breed、take、stay、store。
+// 依 tasks.js 的 steps 逐步執行：cmd、wait、goto、face、click、farm、harvest、dig、bonemeal、attack、fish、breed、take、stay、store。
 const farming = require('./farming');
 const harvest = require('./harvest');
+const dig = require('./dig');
 const bonemeal = require('./bonemeal');
 const attack = require('./attack');
 const fishing = require('./fishing');
@@ -13,10 +14,11 @@ const { goToBlock, face } = require('./movement');
 const { takeFromChest } = require('./borrow');
 const { storeAtBase } = require('./store');
 
-/** 停掉所有背景工作（定點採收、範圍採收、骨粉催熟、定點擊殺、釣魚、繁殖）。 */
+/** 停掉所有背景工作（定點採收、範圍採收、破壞方塊、骨粉催熟、定點擊殺、釣魚、繁殖）。 */
 function stopWorkers() {
     farming.stopFarmingLoop();
     harvest.stopHarvestLoop();
+    dig.stopDigLoop();
     bonemeal.stopBonemealLoop();
     attack.stopAttackLoop();
     fishing.stopFishingLoop();
@@ -76,10 +78,14 @@ async function runStepList(bot, steps, isActive, borrowed) {
                 throw new Error(`farm 步驟設定錯誤：${JSON.stringify(step)}`);
             }
         } else if (step.harvest) {
-            const options = { blocks: step.harvest, radius: step.radius, mature: step.mature, notOn: step.notOn,
-                fixed: step.fixed, maxDepth: step.maxDepth, craft: step.craft, rtp: step.rtp };
+            const options = { blocks: step.harvest, radius: step.radius, mature: step.mature, notOn: step.notOn, fixed: step.fixed };
             if (!harvest.startHarvestLoop(bot, options)) {
                 throw new Error(`harvest 步驟設定錯誤：${JSON.stringify(step)}`);
+            }
+        } else if (step.dig) {
+            const options = { blocks: step.dig, radius: step.radius, maxDepth: step.maxDepth, craft: step.craft, rtp: step.rtp };
+            if (!dig.startDigLoop(bot, options)) {
+                throw new Error(`dig 步驟設定錯誤：${JSON.stringify(step)}`);
             }
         } else if (step.bonemeal) {
             if (!bonemeal.startBonemealLoop(bot, { blocks: step.bonemeal, standAt })) {

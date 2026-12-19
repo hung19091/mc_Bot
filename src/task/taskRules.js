@@ -4,7 +4,7 @@ const path = require('path');
 const { resolveBreedingAnimals, BREEDING_FOODS } = require('./breeding');
 
 const TASKS_PATH = path.resolve(__dirname, '../../tasks.js');
-const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via', 'stay', 'fixed', 'maxDepth', 'craft', 'store', 'rtp']);
+const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via', 'stay', 'fixed', 'maxDepth', 'craft', 'store', 'rtp', 'dig']);
 const WATCH_DEBOUNCE_MS = 500; // 編輯器存檔常連發好幾個事件，等安靜下來再讀
 
 let currentRules = [];
@@ -74,6 +74,15 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
                     }
                 }
                 if (step.fixed !== undefined && typeof step.fixed !== 'boolean') errors.push(`${stepLabel} fixed 要寫 true 或 false`);
+            }
+            if (step.dig !== undefined) {
+                if (!Array.isArray(step.dig) || step.dig.length === 0) {
+                    errors.push(`${stepLabel} dig 要是方塊名稱陣列，例如 ['end_stone']`);
+                } else {
+                    for (const name of step.dig) {
+                        if (!blockRegistry.blocksByName[name]) errors.push(`${stepLabel} 沒有這種方塊：${name}`);
+                    }
+                }
                 if (step.maxDepth !== undefined && !(Number.isInteger(step.maxDepth) && step.maxDepth >= 0)) {
                     errors.push(`${stepLabel} maxDepth 要是 0 以上的整數`);
                 }
@@ -81,6 +90,13 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
                     errors.push(`${stepLabel} rtp 要寫 true 或傳送指令，例如 '/rtp'`);
                 }
                 if (step.craft !== undefined && !blockRegistry.itemsByName[step.craft]) errors.push(`${stepLabel} 沒有這種物品：${step.craft}`);
+            }
+            // 收穫（harvest）和破壞方塊（dig）的設定分開：農田不會到處都有，收穫時不能 rtp
+            for (const key of ['maxDepth', 'craft', 'rtp']) {
+                if (step[key] !== undefined && step.dig === undefined) errors.push(`${stepLabel} ${key} 只能用在 dig（破壞方塊）`);
+            }
+            for (const key of ['mature', 'notOn', 'fixed']) {
+                if (step[key] !== undefined && step.harvest === undefined) errors.push(`${stepLabel} ${key} 只能用在 harvest（收穫作物）`);
             }
             if (step.attack !== undefined) {
                 if (!Array.isArray(step.attack) || step.attack.length === 0) {
