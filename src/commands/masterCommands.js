@@ -83,11 +83,12 @@ function reportMasterSpot(bot) {
 /**
  * tasks.js 重新讀取後的回報：小黑窗印出全部錯誤，私訊主人摘要。存檔自動更新與 reload 指令共用。
  * @param {import('mineflayer').Bot|null} bot 還沒登入時只印小黑窗
- * @param {{ok: boolean, count: number, errors: string[]}} result
+ * @param {{ok: boolean, count: number, errors: string[], warnings?: string[]}} result
  */
 function announceTaskReload(bot, result) {
   if (result.ok) {
     console.log(`📋 [任務規則] 已重新讀取 tasks.js，共 ${result.count} 條。`);
+    for (const warning of result.warnings || []) console.log(`⚠️ [任務規則] ${warning}`);
     taskManager.resetTaskNotices();
   } else {
     console.log(`❌ [任務規則] tasks.js 有錯，繼續用舊規則（${result.count} 條）：`);

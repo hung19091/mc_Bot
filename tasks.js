@@ -32,6 +32,8 @@
 //                                                 rtp: true 附近 30 秒找不到可挖的、或連續 5 次失敗，就自動 /rtp 換地方（至少隔 1 分鐘）
 //                                                 maxDepth／craft／rtp 只能用在 dig；mature／notOn／fixed 只能用在 harvest
 //   { store: true }                               回基地把身上雜物存進倉儲箱（工具、牛排、釣竿留在身上）
+//                                                 只適合放在最前面（出發前清背包）。任務完成後存倉請在規則寫 storeAfter: true，
+//                                                 放在 dig／harvest 這類背景工作後面會剛開始做就回基地（重新讀取時會警告）
 //   { bonemeal: true }                            站在原地拿骨粉右鍵夠得到的樹苗，直到任務結束（站立點用上一個 goto，
 //                                                 被擠開會走回去；身上沒骨粉就等）。只催熟特定方塊：bonemeal: ['oak_sapling']
 //   { attack: ['pillager'] }                      站在原地攻擊打得到的這些怪物（自動換上最好的劍或斧頭），直到任務結束；
@@ -105,6 +107,7 @@ module.exports = [
     },
     {
         match: '破壞 終界石',
+        storeAfter: true,  // 任務完成、抽獎發完才回基地存倉
         steps: [
             { store: true },                       // 先回基地存掉雜物
             { cmd: '/warp DragonTaki_2', wait: 5 },
@@ -114,11 +117,21 @@ module.exports = [
     },
     {
         match: '合成物品時消耗 終界石',
+        storeAfter: true,  // 任務完成、抽獎發完才回基地存倉
         steps: [
             { store: true },
             { cmd: '/warp DragonTaki_2', wait: 5 },
             { cmd: '/rtp', wait: 10 },
             { dig: ['end_stone'], radius: 16, maxDepth: 1, craft: 'end_stone_bricks', rtp: true }  // 每湊滿 4 個就合成終界石磚
+        ]
+    },
+    {
+        match: '破壞 泥土',
+        steps: [
+            { store: true },                       // 先回基地存掉雜物
+            { cmd: '/warp HIRO_QQX_3', wait: 5 },
+            { cmd: '/rtp', wait: 10 },             // 隨機傳送到外島
+            { dig: ['dirt'], radius: 16, maxDepth: 1, rtp: true }  // 只挖地表那層，不挖腳下
         ]
     },
     {
@@ -475,7 +488,6 @@ module.exports = [
     { match: '地獄石', skip: true },
     { match: '靈魂土', skip: true },
     { match: '靈魂砂', skip: true },
-    { match: '泥土', skip: true },
     { match: '挖取 青金石', skip: true },
     { match: '蕈光體', skip: true },
     { match: '流浪商人', skip: true },

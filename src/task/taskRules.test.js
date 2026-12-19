@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const TASKS = require('../../tasks');
-const { validateTaskRules, loadTaskRules, reloadTaskRules, getTaskRules, describeReload, addPendingSkipRule } = require('./taskRules');
+const { validateTaskRules, loadTaskRules, reloadTaskRules, getTaskRules, describeReload, addPendingSkipRule, findRuleWarnings } = require('./taskRules');
 
 test('目前的 tasks.js 格式正確', () => {
     assert.deepStrictEqual(validateTaskRules(TASKS), []);
@@ -53,7 +53,7 @@ test('重新讀取：有錯時保留舊規則，修好後換成新規則', () =>
     const file = path.join(dir, 'tasks.js');
     try {
         fs.writeFileSync(file, "module.exports = [{ match: 'A', skip: true }];");
-        assert.deepStrictEqual(reloadTaskRules(file), { ok: true, count: 1, errors: [] });
+        assert.deepStrictEqual(reloadTaskRules(file), { ok: true, count: 1, errors: [], warnings: [] });
 
         fs.writeFileSync(file, "module.exports = [\n{ match: 'A', skip: true }\n{ match: 'B', idle: true }];");
         const broken = reloadTaskRules(file);
@@ -99,4 +99,16 @@ test('validateTaskRules：收穫（harvest）和破壞方塊（dig）的設定�
     ] }]);
     assert.ok(errors.some((text) => text.includes('第 1 步 rtp 只能用在 dig')));
     assert.ok(errors.some((text) => text.includes('第 2 步 mature 只能用在 harvest')));
+});
+
+test('findRuleWarnings：store 放在背景工作後面會警告，放最前面不會', () => {
+    const warnings = findRuleWarnings([
+        { match: 'A', steps: [{ store: true }, { cmd: '/warp X' }, { dig: ['end_stone'] }] },
+        { match: 'B', steps: [{ cmd: '/warp X' }, { dig: ['end_stone'] }, { store: true }] }
+    ]);
+    assert.strictEqual(warnings.length, 1);
+    assert.ok(warnings[0].includes('第 2 條（B） 第 3 步 store 在 dig 後面'));
+    assert.ok(warnings[0].includes('storeAfter: true'));
+    assert.ok(describeReload({ ok: true, count: 2, errors: [], warnings }).startsWith('⚠️ 任務規則已更新'));
+    assert.deepStrictEqual(findRuleWarnings(TASKS), []); // 目前的 tasks.js 沒有這種寫法
 });

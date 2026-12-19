@@ -18,6 +18,32 @@ function getRegistry() {
     return registry;
 }
 
+// 這些步驟只是「在背景開始做」，一開始就算完成，馬上接著跑下一步
+const BACKGROUND_STEPS = ['farm', 'harvest', 'dig', 'bonemeal', 'attack', 'fish', 'breed', 'stay'];
+
+/**
+ * 格式正確但邏輯可能不對的寫法，只提醒、照樣套用。
+ * 目前檢查：store 放在背景工作後面（會在剛開始做的時候就回基地，不是任務完成後）。
+ * @param {object[]} rules 已通過 validateTaskRules 的規則
+ * @returns {string[]}
+ */
+function findRuleWarnings(rules) {
+    const warnings = [];
+    rules.forEach((rule, index) => {
+        const label = `第 ${index + 1} 條（${[].concat(rule.match).join(' + ')}）`;
+        let background = null;
+        (rule.steps || []).forEach((step, stepIndex) => {
+            if (step.store && background) {
+                warnings.push(`${label} 第 ${stepIndex + 1} 步 store 在 ${background} 後面：${background} 是背景工作，`
+                    + `store 會在剛開始做時就回基地。任務完成（抽獎後）才存倉請在規則加 storeAfter: true`);
+            }
+            const found = BACKGROUND_STEPS.find((key) => step[key] !== undefined);
+            if (found && !background) background = found;
+        });
+    });
+    return warnings;
+}
+
 const isCoords = (value) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
 
 /**
@@ -166,17 +192,18 @@ function loadTaskRules(filePath = TASKS_PATH) {
         return { rules: null, errors: [`語法錯誤${line ? `（第 ${line[1]} 行附近）` : ''}：${err.message}`] };
     }
     const errors = validateTaskRules(rules);
-    return { rules: errors.length === 0 ? rules : null, errors };
+    if (errors.length > 0) return { rules: null, errors, warnings: [] };
+    return { rules, errors, warnings: findRuleWarnings(rules) };
 }
 
 /**
  * 讀取並套用 tasks.js。有錯時保留舊規則。
- * @returns {{ok: boolean, count: number, errors: string[]}}
+ * @returns {{ok: boolean, count: number, errors: string[], warnings: string[]}} warnings：格式正確但邏輯可能有問題（照樣套用）
  */
 function reloadTaskRules(filePath = TASKS_PATH) {
-    const { rules, errors } = loadTaskRules(filePath);
+    const { rules, errors, warnings = [] } = loadTaskRules(filePath);
     if (rules) currentRules = rules;
-    return { ok: Boolean(rules), count: currentRules.length, errors };
+    return { ok: Boolean(rules), count: currentRules.length, errors, warnings };
 }
 
 /** 目前使用中的規則。 */
@@ -185,7 +212,10 @@ function getTaskRules() {
 }
 
 /** 組出要給主人看的一行說明（私訊有長度限制，錯誤最多列 3 條）。 */
-function describeReload({ ok, count, errors }) {
+function describeReload({ ok, count, errors, warnings = [] }) {
+    if (ok && warnings.length > 0) {
+        return `⚠️ 任務規則已更新（共 ${count} 條），但有 ${warnings.length} 個寫法可能有問題：${warnings[0].slice(0, 120)}`;
+    }
     if (ok) return `✅ 任務規則已更新（共 ${count} 條）。`;
     const shown = errors.slice(0, 3).map((text) => text.slice(0, 80)).join('；');
     const more = errors.length > 3 ? `…等 ${errors.length} 個問題` : '';
@@ -272,6 +302,7 @@ function addPendingSkipRule(matchText, filePath = TASKS_PATH) {
 }
 
 module.exports = {
+    findRuleWarnings,
     TASKS_PATH,
     addPendingSkipRule,
     validateTaskRules,
