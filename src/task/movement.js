@@ -3,7 +3,7 @@ const { Vec3 } = require('vec3');
 const { goals: { GoalBlock, GoalNear }, Movements } = require('mineflayer-pathfinder');
 const { withTimeout, haltBot, errorMessage, fromMinecraftAngles } = require('../core/utils');
 const { TASK_CONFIG, positionText } = require('./shared');
-const { TaskMovements } = require('./pathMoves');
+const { TaskMovements, jumpBoostLevel } = require('./pathMoves');
 const { canFly, flyTo, FLIGHT_CONFIG } = require('./flight');
 
 async function goToBlock(bot, [x, y, z], isActive) {
@@ -19,16 +19,8 @@ async function goToBlock(bot, [x, y, z], isActive) {
     checkStandable(bot, x, y, z);
 
     // ⓪ 伺服器准飛、距離又夠遠：直接飛過去落地；飛不成就照常用走的
-    if (canFly(bot) && distance >= FLIGHT_CONFIG.minDistance) {
-        const flight = await flyTo(bot, new Vec3(x + 0.5, y, z + 0.5), isActive);
-        if (!isActive()) return;
-        if (flight.ok && isOnBlock(bot, x, y, z)) {
-            console.log(`🕊️ [任務步驟] 飛到 (${x}, ${y}, ${z}) 了`);
-            await centerOnBlock(bot, x, z, isActive);
-            return;
-        }
-        if (!flight.ok) console.log(`🕊️ [任務步驟] 沒有用飛的（${flight.reason}），改用走的`);
-    }
+    if (distance >= FLIGHT_CONFIG.minDistance && await tryFly(bot, x, y, z, isActive, '改用走的')) return;
+    if (!isActive()) return;
 
     // ① 先把整條路線算完再走。pathfinder 預設「邊算邊走」：還沒算出路線時會先往
     //    「直線距離最接近目標的點」走，目標其實到不了的話，那個點就是牆邊，於是一直撞牆。
@@ -41,16 +33,46 @@ async function goToBlock(bot, [x, y, z], isActive) {
         const near = await planAndWalk(bot, new GoalNear(x, y, z, TASK_CONFIG.nearRange), isActive);
         if (!isActive()) return;
         if (!near.ok) {
+            // 走不到（例如要跳 2 格高）：准飛的話不管距離都飛上去試試
+            if (await tryFly(bot, x, y, z, isActive, '')) return;
+            if (!isActive()) return;
             throw new Error(`從 ${hereText} 算不出到 (${x}, ${y}, ${z}) 的路線（${near.reason}），BOT 沒有移動。`
-                + `${near.closest ? `最接近只能到 ${near.closest}，` : ''}請在中間加一個 goto 中繼點（站上去私訊 here）`);
+                + `${near.closest ? `最接近只能到 ${near.closest}，` : ''}請在中間加一個 goto 中繼點（站上去私訊 here）。${movementInfo(bot, y)}`);
         }
         // ③ 已經在旁邊了：物理引擎會自動踏上樓梯、半磚
         if (!isOnBlock(bot, x, y, z) && !(await walkStraightTo(bot, x, y, z, isActive))) {
             if (!isActive()) return;
-            throw new Error(`走到 (${x}, ${y}, ${z}) 旁邊了，但最後一段被擋住，停在 ${positionText(bot)}`);
+            if (await tryFly(bot, x, y, z, isActive, '')) return;
+            if (!isActive()) return;
+            throw new Error(`走到 (${x}, ${y}, ${z}) 旁邊了，但最後一段被擋住，停在 ${positionText(bot)}。${movementInfo(bot, y)}`);
         }
     }
     await centerOnBlock(bot, x, z, isActive);
+}
+
+/**
+ * 准飛就飛到 (x, y, z) 落地並站到中央。飛成功回傳 true；不准飛或飛不成回傳 false（印出原因）。
+ * @param {string} fallbackText 飛不成之後要做什麼（印在原因後面）
+ */
+async function tryFly(bot, x, y, z, isActive, fallbackText) {
+    if (!canFly(bot)) return false;
+    const flight = await flyTo(bot, new Vec3(x + 0.5, y, z + 0.5), isActive);
+    if (!isActive()) return false;
+    if (flight.ok && isOnBlock(bot, x, y, z)) {
+        console.log(`🕊️ [任務步驟] 飛到 (${x}, ${y}, ${z}) 了`);
+        await centerOnBlock(bot, x, z, isActive);
+        return true;
+    }
+    console.log(`🕊️ [任務步驟] 飛不過去（${flight.ok ? '落地位置不對' : flight.reason}）${fallbackText ? `，${fallbackText}` : ''}`);
+    return false;
+}
+
+/** 走不到時附上的狀態：要往上多高、身上有沒有跳躍提升、伺服器准不准飛，方便判斷原因。 */
+function movementInfo(bot, targetY) {
+    const rise = targetY - bot.entity.position.y;
+    const level = jumpBoostLevel(bot);
+    return `（目標比 BOT 高 ${rise.toFixed(1)} 格；跳躍提升：${level > 0 ? `${level} 級` : '沒有'}；`
+        + `${canFly(bot) ? '伺服器准飛' : '伺服器沒開放飛行'}）`;
 }
 
 function createMovements(bot) {
@@ -180,8 +202,10 @@ async function walkStraightTo(bot, x, y, z, isActive, { quiet = false } = {}) {
             await bot.look(Math.atan2(-dx, -dz), 0, true);
             bot.setControlState('forward', true);
 
-            // 每 tick 幾乎沒前進，就是被擋住了，跳一下
-            stuckTicks = position.distanceTo(lastPosition) < 0.02 ? stuckTicks + 1 : 0;
+            // 水平方向每 tick 幾乎沒前進，就是被擋住了，按住跳躍直到水平有前進
+            //（只看水平：跳起來時往上動也算沒前進，不然跳到一半就放開，跳躍提升也跳不上 2 格）
+            const moved = Math.hypot(position.x - lastPosition.x, position.z - lastPosition.z);
+            stuckTicks = moved < 0.02 ? stuckTicks + 1 : 0;
             bot.setControlState('jump', stuckTicks >= 5);
             lastPosition = position.clone();
             await bot.waitForTicks(1);
