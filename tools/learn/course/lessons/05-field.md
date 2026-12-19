@@ -116,6 +116,15 @@ at: function findTarget
 note: fixed 時候選只留 reachable（夠得到的）；一格都夠不到就回傳 null，乾等，不會走過去。
 ```
 
+## 右鍵採果實（rightClick）
+甜莓叢、螢光莓藤不用挖：右鍵就會掉果實，植物留著繼續長。harvest 加上 `rightClick: true` 就改成右鍵，而且只挑「現在有果實」的那幾格；採完果實還在，就當成被擋下，先換別格。
+
+```code
+file: src/task/harvest.js
+at: function hasFruit
+note: 螢光莓藤看 berries 屬性；甜莓叢 age 2 以上就有果實。手上拿骨粉時右鍵會變成催熟，所以 pickFruit 會先把骨粉收起來。
+```
+
 ## 破壞方塊（dig）：挖終界石、邊挖邊合成（maxDepth、craft、rtp）
 「收穫」和「破壞方塊」是兩個步驟：`harvest` 收農作物，`dig` 挖到處都有的方塊。兩個共用 harvest.js 的找方塊、走過去、挖的引擎，但設定分開，tasks.js 檢查時會擋下混用（例如 harvest 加 rtp）：農田不會到處都有，收穫途中 rtp 只會跑到沒農田的地方。
 

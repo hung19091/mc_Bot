@@ -24,6 +24,7 @@
 //                                                 notOn: ['end_stone'] 長在這些方塊上的不採（例如作物根部）
 //                                                 fixed: true 定點採集：只採站著夠得到的、不走動，被伺服器擋下也不等 5 分鐘
 //                                                 （通常搭配 stay 站好位置；方塊名稱注意是 potatoes、carrots 這種複數）
+//                                                 rightClick: true 右鍵採果實、不破壞方塊（甜莓叢、螢光莓藤），只挑有果實的，植物留著再長
 //   { dig: ['end_stone'], radius: 16, maxDepth: 1 }
 //                                                 破壞方塊（不是收穫作物）：以目前位置為中心挖這些方塊，夠不到就走過去，直到任務結束；
 //                                                 挖之前自動換上最適合的工具，不會挖自己腳下踩的方塊。
@@ -225,7 +226,7 @@ module.exports = [
         ]
     },
     {
-        match: '收集掉落物蜘蛛',
+        match: '收集掉落物 蜘蛛',
         steps: [
             { cmd: '/warp jerry_lu_7', wait: 5 }
         ]
@@ -325,14 +326,6 @@ module.exports = [
         ]
     },
     {
-        match: '成熟收穫 海鞘',
-        steps: [
-            { cmd: '/warp yuan_1217', wait: 5 },
-            { goto: [7733, 96, -2548], face: [178.6, -2.8] },
-            { harvest: ['twisting_vines_plant'], fixed: true }  // 定點採集：不走動、不管成熟，被擋下也很快再試
-        ]
-    },
-    {
         match: '成熟收穫 西瓜',
         steps: [
             { cmd: '/warp jerry_lu_10', wait: 5 }
@@ -397,7 +390,16 @@ module.exports = [
         steps: [
             { cmd: '/warp yuan_1217', wait: 5 },
             { goto: [7745, 95, -2538], face: [-1.4, 4.2] },
-            { harvest: ['cave_vines'], radius: 3, mature: true }
+            { harvest: ['cave_vines', 'cave_vines_plant'], fixed: true, rightClick: true }  // 右鍵採有果實的螢光莓藤，藤蔓留著再長
+        ]
+    },
+    {
+        match: '成熟收穫 甜莓',
+        storeAfter: true,
+        steps: [
+            { cmd: '/warp yuan_1217', wait: 5 },
+            { goto: [7753, 95, -2537], face: [-1.4, 4.2] },
+            { harvest: ['sweet_berry_bush'], fixed: true, rightClick: true }  // 右鍵採有果實的甜莓叢，莓叢留著再長
         ]
     },
     {
@@ -496,8 +498,7 @@ module.exports = [
             { cmd: '/warp HIRO_NAGA', wait: 5 },
             // 羊吃小麥，從箱子拿，任務結束後放回去
             { take: ['wheat'] },
-            { breed: ['sheep'] }
-            // 羊排成兩排時改成巡邏：{ breed: ['sheep'], path: [[起點x, y, 起點z], [終點x, y, 終點z]] }
+            { breed: ['sheep'], path: [[-2000, 36, 4575], [-2001, 36, 4591]] }
         ]
     },
 
@@ -513,6 +514,8 @@ module.exports = [
     { match: '蕈光體', skip: true },
     { match: '流浪商人', skip: true },
     { match: '烈焰使者', skip: true },
+    { match: '海鞘', skip: true },
+    { match: '釀造', skip: true },
 
     // 沒設定的新任務等 20 分鐘沒加規則，BOT 會自動在下一行插入 skip 規則（標註「自動加入」與時間）；
     // 想改成真正去做，就把那條改成 steps 並移到上面。下面這行標記不要改，BOT 靠它找位置

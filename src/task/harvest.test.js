@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { Vec3 } = require('vec3');
-const { isMature, findTarget, isUnderFeet, craftAll } = require('./harvest');
+const { isMature, hasFruit, findTarget, isUnderFeet, craftAll } = require('./harvest');
 
 const registry = require('prismarine-registry')('1.20.4');
 const Block = require('prismarine-block')(registry);
@@ -146,4 +146,17 @@ test('randomTeleport：位置有移動才回傳新中心，沒動回傳 null', a
     } finally {
         HARVEST_CONFIG.rtpWaitMs = saved;
     }
+});
+
+test('hasFruit：甜莓叢 age 2 以上、螢光莓藤 berries=true 才有果實', () => {
+    assert.strictEqual(hasFruit(blockAtAge('sweet_berry_bush', 1), registry), false);
+    assert.strictEqual(hasFruit(blockAtAge('sweet_berry_bush', 2), registry), true);
+    assert.strictEqual(hasFruit(blockAtAge('sweet_berry_bush', 3), registry), true);
+    // 逐一找出 berries=true / false 的 state
+    const { minStateId, maxStateId } = registry.blocksByName.cave_vines_plant;
+    const states = [];
+    for (let id = minStateId; id <= maxStateId; id++) states.push(Block.fromStateId(id, 0));
+    assert.ok(states.some((b) => hasFruit(b, registry)));
+    assert.ok(states.some((b) => !hasFruit(b, registry)));
+    for (const b of states) assert.strictEqual(hasFruit(b, registry), String(b.getProperties().berries) === 'true');
 });

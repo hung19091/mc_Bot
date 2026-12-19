@@ -36,18 +36,19 @@ let label = '範圍採收'; // 小黑窗的標籤：harvest 是「範圍採收�
 
 /**
  * @param {import('mineflayer').Bot} bot
- * @param {{blocks: string[], radius?: number, mature?: boolean, notOn?: string[], fixed?: boolean, maxDepth?: number, craft?: string, rtp?: boolean|string, mode?: string}} options
+ * @param {{blocks: string[], radius?: number, mature?: boolean, notOn?: string[], fixed?: boolean, maxDepth?: number, craft?: string, rtp?: boolean|string, mode?: string, rightClick?: boolean}} options
  *   blocks：要採的方塊名稱；radius：以起點為中心的搜尋半徑；mature：只採 age 已到最大值的方塊（沒有 age 的方塊不受影響）；
  *   notOn：長在這些方塊上的不採（例如歌萊的根部長在終界石上，公共農田不准採）；
  *   fixed：定點採集，只採站著就夠得到的，不走動；被伺服器擋下也不等 5 分鐘，很快就再試；
  *   maxDepth：最多挖到腳下幾格深（1 = 只挖腳底那一層），避免越挖越深把自己困在坑裡；
  *   craft：每挖完一格就撿掉落物，材料夠就用背包 2×2 合成這個物品（例如 end_stone_bricks）；
  *   rtp：附近挖完或一直失敗時自動隨機傳送換地方（true = '/rtp'，也可以寫別的指令）
+ *   rightClick：右鍵採果實不破壞方塊（甜莓叢、螢光莓藤），只挑有果實的，採完植物還在會再長；
  *   maxDepth、craft、rtp 只有 dig 步驟會傳進來；mode 是小黑窗標籤
  *   不論設定，都不會挖自己腳下踩著的方塊（終界外島腳下就是虛空）
  * @returns {boolean} 設定正確並啟動時回傳 true
  */
-function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = [], fixed = false, maxDepth, craft, rtp, mode = '範圍採收' }) {
+function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = [], fixed = false, maxDepth, craft, rtp, mode = '範圍採收', rightClick = false }) {
     stopHarvestLoop();
     label = mode;
     const blockTypes = (blocks || []).map((name) => bot.registry.blocksByName[name]).filter(Boolean);
@@ -72,7 +73,7 @@ function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = []
         ? `🌱 [定點採集] 站在 (${origin.x}, ${origin.y}, ${origin.z}) 採收夠得到的 ${blocks.join('、')}，不走動`
         : `${label === '破壞方塊' ? '⛏️' : '🌱'} [${label}] 開始${label === '破壞方塊' ? '破壞' : '採收'} ${blocks.join('、')}，以 (${origin.x}, ${origin.y}, ${origin.z}) 為中心半徑 ${radius} 格`);
 
-    harvestLoop(bot, { blockTypes, radius, mature, notOn: new Set(notOn), origin, fixed, maxDepth, craft, rtpCommand: rtp === true ? '/rtp' : (rtp || null) }, isActive)
+    harvestLoop(bot, { blockTypes, radius, mature, notOn: new Set(notOn), origin, fixed, maxDepth, craft, rightClick, rtpCommand: rtp === true ? '/rtp' : (rtp || null) }, isActive)
         .catch((err) => console.error(`❌ [${label}] 意外結束：`, errorMessage(err)))
         .finally(() => {
             if (generation === myGeneration) running = false;
@@ -87,6 +88,25 @@ function stopHarvestLoop() {
     console.log(`🛑 [${label}] 已停止。`);
 }
 
+/**
+ * 右鍵採得到果實嗎：螢光莓藤看 berries 屬性；甜莓叢 age 2 以上就有果實（3 是滿的）；其他看是否成熟。
+ */
+function hasFruit(block, registry) {
+    const props = block.getProperties();
+    if (props.berries !== undefined) return props.berries === true || props.berries === 'true';
+    if (block.name === 'sweet_berry_bush') return Number(props.age) >= 2;
+    return isMature(block, registry);
+}
+
+/** 右鍵採果實。手上拿骨粉會變成催熟，先收起來。 */
+async function pickFruit(bot, block) {
+    if (bot.heldItem && bot.heldItem.name === 'bone_meal') {
+        await withTimeout(bot.unequip('hand'), HARVEST_CONFIG.digTimeoutMs, '收起骨粉逾時');
+    }
+    await bot.lookAt(block.position.offset(0.5, 0.5, 0.5), true);
+    await withTimeout(bot.activateBlock(block), HARVEST_CONFIG.digTimeoutMs, '右鍵逾時');
+}
+
 /** age 屬性到最大值才算成熟；方塊沒有 age 屬性時一律算成熟。 */
 function isMature(block, registry) {
     const rawAge = block.getProperties().age;
@@ -97,7 +117,7 @@ function isMature(block, registry) {
     return !ageState || age >= ageState.num_values - 1;
 }
 
-async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: startOrigin, fixed, maxDepth, craft, rtpCommand }, isActive) {
+async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: startOrigin, fixed, maxDepth, craft, rightClick, rtpCommand }, isActive) {
     const ids = blockTypes.map((type) => type.id);
     const skipped = new Map(); // "x,y,z" → 略過到什麼時候
     let origin = startOrigin;
@@ -134,7 +154,7 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: sta
             continue;
         }
 
-        const target = findTarget(bot, { ids, radius, mature, notOn, origin, skipped, fixed, maxDepth });
+        const target = findTarget(bot, { ids, radius, mature, notOn, origin, skipped, fixed, maxDepth, rightClick });
         if (!target) {
             if (idleSince === null) idleSince = Date.now();
             await sleep(HARVEST_CONFIG.idleWaitMs);
@@ -152,14 +172,22 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: sta
             }
             const current = bot.blockAt(target.position);
             if (!current || !ids.includes(current.type)) continue; // 已經被別人採走或連帶掉落
-            await equipBestTool(bot, current);
-            const digTimeoutMs = (bot.digTime ? bot.digTime(current) : 0) + HARVEST_CONFIG.digTimeoutMs;
-            await withTimeout(bot.dig(current, true), digTimeoutMs, 'DigTimeout');
+            if (rightClick) {
+                await pickFruit(bot, current);
+            } else {
+                await equipBestTool(bot, current);
+                const digTimeoutMs = (bot.digTime ? bot.digTime(current) : 0) + HARVEST_CONFIG.digTimeoutMs;
+                await withTimeout(bot.dig(current, true), digTimeoutMs, 'DigTimeout');
+            }
 
-            // 伺服器不准採時（例如公共農田的根部），方塊會被放回去；不確認的話會一直重採同一格
+            // 伺服器不准採時（例如公共農田的根部），方塊會被放回去；不確認的話會一直重採同一格。
+            // 右鍵採果實：果實還在就是沒採到
             await bot.waitForTicks(HARVEST_CONFIG.rejectCheckTicks);
             const after = bot.blockAt(target.position);
-            if (after && after.type === current.type) {
+            const failed = rightClick
+                ? Boolean(after) && hasFruit(after, bot.registry)
+                : Boolean(after) && after.type === current.type;
+            if (failed) {
                 if (fixed) {
                     skipped.set(key, Date.now() + HARVEST_CONFIG.fixedRetryMs);
                     console.log(`🚫 [定點採集] (${key}) ${current.name} 被伺服器擋下，先換別格，等等再試`);
@@ -224,7 +252,7 @@ function isOnExcludedBlock(bot, block, notOn) {
  * 先採夠得到的，再找走過去採得到的。同一批由高往低採：
  * 歌萊這類一整株的作物，先採低處會把上面還沒成熟的部分一起弄掉，公共農田會擋下。
  */
-function findTarget(bot, { ids, radius, mature, notOn, origin, skipped, fixed = false, maxDepth }) {
+function findTarget(bot, { ids, radius, mature, notOn, origin, skipped, fixed = false, maxDepth, rightClick = false }) {
     const now = Date.now();
     const minY = maxDepth === undefined ? -Infinity : Math.floor(bot.entity.position.y) - maxDepth;
     const positions = bot.findBlocks({ matching: ids, point: origin, maxDistance: radius, count: 256 });
@@ -232,7 +260,7 @@ function findTarget(bot, { ids, radius, mature, notOn, origin, skipped, fixed = 
         .filter((position) => (skipped.get(position.toString()) ?? 0) <= now)
         .map((position) => bot.blockAt(position))
         .filter((block) => block
-            && (!mature || isMature(block, bot.registry))
+            && (rightClick ? hasFruit(block, bot.registry) : (!mature || isMature(block, bot.registry)))
             && !isOnExcludedBlock(bot, block, notOn)
             && block.position.y >= minY
             && !isUnderFeet(bot, block));
@@ -313,4 +341,4 @@ async function walkNear(bot, block, range = 3, timeoutMs = HARVEST_CONFIG.gotoTi
     }
 }
 
-module.exports = { startHarvestLoop, stopHarvestLoop, isMature, findTarget, isUnderFeet, craftAll, randomTeleport, HARVEST_CONFIG };
+module.exports = { startHarvestLoop, stopHarvestLoop, isMature, hasFruit, findTarget, isUnderFeet, craftAll, randomTeleport, HARVEST_CONFIG };
