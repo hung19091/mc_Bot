@@ -55,3 +55,23 @@ test('isCenteredOn 比 isOnBlock 嚴格：偏到格子邊緣就要站回中央',
     assert.strictEqual(isOnBlock(edge, -1984, 47, 4048), true);
     assert.strictEqual(isCenteredOn(edge, -1984, 47, 4048), false);
 });
+
+test('watchProgress：照路線走卻站著不動太久，就停下 pathfinder 並丟錯', async () => {
+    const { watchProgress } = require('./movement');
+    const { TASK_CONFIG } = require('./shared');
+    const { Vec3 } = require('vec3');
+    const saved = TASK_CONFIG.pathStuckMs;
+    TASK_CONFIG.pathStuckMs = 300;
+    let stopped = false;
+    const bot = { entity: { position: new Vec3(1, 2, 3) }, pathfinder: { stop: () => { stopped = true; } } };
+    try {
+        await assert.rejects(watchProgress(bot, new Promise(() => {})), /卡在/);
+        assert.ok(stopped);
+        // 有在走就不會被打斷
+        const walking = new Promise((resolve) => setTimeout(resolve, 600));
+        const mover = setInterval(() => { bot.entity.position = bot.entity.position.offset(1, 0, 0); }, 100);
+        await watchProgress(bot, walking).finally(() => clearInterval(mover));
+    } finally {
+        TASK_CONFIG.pathStuckMs = saved;
+    }
+});

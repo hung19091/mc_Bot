@@ -9,7 +9,9 @@ const { canFly, flyTo, FLIGHT_CONFIG } = require('./flight');
 async function goToBlock(bot, [x, y, z], isActive) {
     const hereText = positionText(bot);
     const distance = Math.round(bot.entity.position.distanceTo(new Vec3(x + 0.5, y, z + 0.5)));
-    console.log(`🚶 [任務步驟] 從 ${hereText} 走到 (${x}, ${y}, ${z})，距離 ${distance} 格`);
+    const level = jumpBoostLevel(bot);
+    console.log(`🚶 [任務步驟] 從 ${hereText} 走到 (${x}, ${y}, ${z})，距離 ${distance} 格`
+        + `（跳躍提升：${level > 0 ? `${level} 級` : '沒有'}；${canFly(bot) ? '可以飛' : '不能飛'}）`);
 
     // 太遠代表前面的傳送沒成功，路徑也算不出來，直接回報位置比較好查
     if (distance > TASK_CONFIG.gotoMaxDistance) {
@@ -32,7 +34,9 @@ async function goToBlock(bot, [x, y, z], isActive) {
         console.log(`🚶 [任務步驟] 算不出站到那一格的路線（${exact.reason}），改走到旁邊 ${TASK_CONFIG.nearRange} 格內`);
         const near = await planAndWalk(bot, new GoalNear(x, y, z, TASK_CONFIG.nearRange), isActive);
         if (!isActive()) return;
-        if (!near.ok) {
+        // 照路線走卻卡住了，但人已經在目標附近：交給下面的直走（被擋會按住跳躍，有跳躍提升就跳得上 2 格）
+        const closeEnough = !near.ok && horizontalDistance(bot, x, z) <= TASK_CONFIG.straightWalkMaxDistance;
+        if (!near.ok && !closeEnough) {
             // 走不到（例如要跳 2 格高）：准飛的話不管距離都飛上去試試
             if (await tryFly(bot, x, y, z, isActive, '')) return;
             if (!isActive()) return;
@@ -40,6 +44,7 @@ async function goToBlock(bot, [x, y, z], isActive) {
                 + `${near.closest ? `最接近只能到 ${near.closest}，` : ''}請在中間加一個 goto 中繼點（站上去私訊 here）。${movementInfo(bot, y)}`);
         }
         // ③ 已經在旁邊了：物理引擎會自動踏上樓梯、半磚
+        if (closeEnough) console.log(`🚶 [任務步驟] 照路線走卡住了（${near.reason}），離目標很近，改用直走`);
         if (!isOnBlock(bot, x, y, z) && !(await walkStraightTo(bot, x, y, z, isActive))) {
             if (!isActive()) return;
             if (await tryFly(bot, x, y, z, isActive, '')) return;
@@ -109,7 +114,7 @@ async function planAndWalk(bot, goal, isActive) {
 
         // 路線存在才開始走（goto 會重新算一次）
         bot.pathfinder.thinkTimeout = TASK_CONFIG.gotoThinkTimeoutMs;
-        await withTimeout(bot.pathfinder.goto(goal), TASK_CONFIG.gotoTimeoutMs, 'GotoTimeout');
+        await withTimeout(watchProgress(bot, bot.pathfinder.goto(goal)), TASK_CONFIG.gotoTimeoutMs, 'GotoTimeout');
         return { ok: true };
     } catch (err) {
         haltBot(bot);
@@ -118,6 +123,29 @@ async function planAndWalk(bot, goal, isActive) {
         bot.pathfinder.thinkTimeout = previousThinkTimeout;
         bot.pathfinder.setMovements(new Movements(bot));
     }
+}
+
+/**
+ * pathfinder 走路時卡住（例如路線要跳 2 格，但實際跳不上去）不會報錯，只會站著每 3.5 秒重算一次，
+ * 一直到 gotoTimeoutMs 才放棄。這裡盯著位置：pathStuckMs 內移動不到 pathStuckDistance 格就停下丟錯，
+ * 讓後面的「走到旁邊再直走」「改用飛的」早點接手。
+ */
+function watchProgress(bot, walking) {
+    let timer = null;
+    const stuck = new Promise((resolve, reject) => {
+        let checkpoint = bot.entity.position.clone();
+        let movedAt = Date.now();
+        timer = setInterval(() => {
+            if (bot.entity.position.distanceTo(checkpoint) >= TASK_CONFIG.pathStuckDistance) {
+                checkpoint = bot.entity.position.clone();
+                movedAt = Date.now();
+            } else if (Date.now() - movedAt >= TASK_CONFIG.pathStuckMs) {
+                bot.pathfinder.stop();
+                reject(new Error(`照路線走卻卡在 ${positionText(bot)} 超過 ${TASK_CONFIG.pathStuckMs / 1000} 秒`));
+            }
+        }, 250);
+    });
+    return Promise.race([walking, stuck]).finally(() => clearInterval(timer));
 }
 
 /**
@@ -176,7 +204,7 @@ function horizontalDistance(bot, x, z) {
 async function walkStraightTo(bot, x, y, z, isActive, { quiet = false } = {}) {
     if (!quiet) console.log(`🚶 [任務步驟] 最後一段改為直接走向 (${x}, ${y}, ${z})`);
     const deadline = Date.now() + TASK_CONFIG.directWalkTimeoutMs;
-    let lastPosition = bot.entity.position.clone();
+    let lastDistance = horizontalDistance(bot, x, z);
     let stuckTicks = 0;
     // 一段時間內離目標沒有變近，就是被牆擋住了：直接放棄，不要一直撞
     let bestDistance = horizontalDistance(bot, x, z);
@@ -202,12 +230,13 @@ async function walkStraightTo(bot, x, y, z, isActive, { quiet = false } = {}) {
             await bot.look(Math.atan2(-dx, -dz), 0, true);
             bot.setControlState('forward', true);
 
-            // 水平方向每 tick 幾乎沒前進，就是被擋住了，按住跳躍直到水平有前進
-            //（只看水平：跳起來時往上動也算沒前進，不然跳到一半就放開，跳躍提升也跳不上 2 格）
-            const moved = Math.hypot(position.x - lastPosition.x, position.z - lastPosition.z);
-            stuckTicks = moved < 0.02 ? stuckTicks + 1 : 0;
+            // 每 tick 離目標幾乎沒有變近，就是被擋住了，按住跳躍直到真的變近
+            //（看「離目標的水平距離」：跳起來往上動、斜著頂牆往旁邊滑都不算前進，
+            //  不然會一直判定「有在動」而不跳，或跳到一半就放開，跳躍提升也跳不上 2 格）
+            const closer = lastDistance - distance;
+            stuckTicks = closer < 0.02 ? stuckTicks + 1 : 0;
             bot.setControlState('jump', stuckTicks >= 5);
-            lastPosition = position.clone();
+            lastDistance = distance;
             await bot.waitForTicks(1);
         }
         return false;
@@ -258,4 +287,4 @@ async function face(bot, [yawDeg, pitchDeg]) {
     console.log(`🧭 [任務步驟] 面向 ${yawDeg} / ${pitchDeg}`);
 }
 
-module.exports = { goToBlock, face, planAndWalk, stepOnto, isOnBlock, isCenteredOn, walkStraightTo };
+module.exports = { goToBlock, face, planAndWalk, watchProgress, stepOnto, isOnBlock, isCenteredOn, walkStraightTo };
