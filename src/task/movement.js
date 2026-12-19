@@ -119,15 +119,17 @@ function createMovements(bot) {
 /**
  * 先算出完整路線（不移動），算得出來才交給 pathfinder 走。
  * 計算分很多小段，每段之間讓出事件迴圈，避免卡住連線（保持連線的封包要能照常收送）。
- * @returns {Promise<{ok: boolean, reason?: string, closest?: string}>}
+ * @param {{thinkTimeoutMs?: number}} [options] thinkTimeoutMs：最多算多久（預設 gotoThinkTimeoutMs）
+ * @returns {Promise<{ok: boolean, planned?: boolean, reason?: string, closest?: string}>}
+ *   planned：路線有算出來（false 代表連路線都沒有，還沒開始走）
  */
-async function planAndWalk(bot, goal, isActive) {
+async function planAndWalk(bot, goal, isActive, { thinkTimeoutMs = TASK_CONFIG.gotoThinkTimeoutMs } = {}) {
     const movements = createMovements(bot);
     bot.pathfinder.setMovements(movements);
     const previousThinkTimeout = bot.pathfinder.thinkTimeout;
     try {
         let result = null;
-        const planner = bot.pathfinder.getPathFromTo(movements, bot.entity.position, goal, { timeout: TASK_CONFIG.gotoThinkTimeoutMs });
+        const planner = bot.pathfinder.getPathFromTo(movements, bot.entity.position, goal, { timeout: thinkTimeoutMs });
         for (const step of planner) {
             result = step.result;
             if (!isActive()) return { ok: false, reason: '已停止' };
@@ -135,17 +137,17 @@ async function planAndWalk(bot, goal, isActive) {
         }
         if (!result || result.status !== 'success') {
             const last = result && result.path.length > 0 ? result.path[result.path.length - 1] : null;
-            const reason = result && result.status === 'timeout' ? `${TASK_CONFIG.gotoThinkTimeoutMs / 1000} 秒內算不完` : '沒有可以走的路';
-            return { ok: false, reason, closest: last ? `(${Math.floor(last.x)}, ${Math.floor(last.y)}, ${Math.floor(last.z)})` : null };
+            const reason = result && result.status === 'timeout' ? `${thinkTimeoutMs / 1000} 秒內算不完` : '沒有可以走的路';
+            return { ok: false, planned: false, reason, closest: last ? `(${Math.floor(last.x)}, ${Math.floor(last.y)}, ${Math.floor(last.z)})` : null };
         }
 
         // 路線存在才開始走（goto 會重新算一次）
         bot.pathfinder.thinkTimeout = TASK_CONFIG.gotoThinkTimeoutMs;
         await withTimeout(watchProgress(bot, bot.pathfinder.goto(goal)), TASK_CONFIG.gotoTimeoutMs, 'GotoTimeout');
-        return { ok: true };
+        return { ok: true, planned: true };
     } catch (err) {
         haltBot(bot);
-        return { ok: false, reason: errorMessage(err) };
+        return { ok: false, planned: true, reason: errorMessage(err) };
     } finally {
         bot.pathfinder.thinkTimeout = previousThinkTimeout;
         bot.pathfinder.setMovements(new Movements(bot));

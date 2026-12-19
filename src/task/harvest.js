@@ -15,7 +15,8 @@ const { TaskMovements } = require('./pathMoves');
 
 const HARVEST_CONFIG = {
     reach: 4.5,             // 不用移動就能採的距離（從眼睛算）
-    walkRange: 3,           // 走過去時走到目標幾格內就停（再伸手採）
+    walkReach: 4,           // 走過去時走到「眼睛離目標這麼近」就停（比 reach 小一點，站不到格子正中央也夠得到）
+    planTimeoutMs: 3000,    // 先算完整路線最多算這麼久；算不出來就改成邊算邊走（舊做法），不在原地乾等
     maxReachHeight: 4,      // 比腳高出這麼多的方塊，走過去也採不到，不列入要走過去的目標
     gotoTimeoutMs: 15000,
     digTimeoutMs: 5000,     // 預估挖掘時間之外再多給這麼久（終界石這種硬方塊用手挖要十幾秒）
@@ -419,16 +420,58 @@ async function craftWithTable(bot, recipe, openTable, tableCraft, logLabel) {
 }
 
 /**
- * 走到目標旁邊：先把整條路線算完再走（跟 goto 同一套）。
- * pathfinder 預設邊算邊走，還沒算出路線時會先往直線最近的點走，目標在牆後就一直貼著牆。
- * 算不出路線直接丟錯，這一格會被略過一陣子，先採別格。
+ * 終點條件：站在這格時，眼睛離方塊中心不超過 reach（伸手就採得到），不用真的貼到旁邊。
+ * 歌萊株長得高、彼此擋住，「走到 3 格內」常常根本沒有位置可站，改成「夠得到就好」選擇多很多。
+ */
+class GoalReach {
+    constructor(position, reach) {
+        this.center = position.offset(0.5, 0.5, 0.5);
+        this.reach = reach;
+    }
+
+    distance(node) {
+        const dx = node.x + 0.5 - this.center.x;
+        const dy = node.y + 1.62 - this.center.y;
+        const dz = node.z + 0.5 - this.center.z;
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    heuristic(node) {
+        return Math.max(0, this.distance(node) - this.reach);
+    }
+
+    isEnd(node) {
+        return this.distance(node) <= this.reach;
+    }
+
+    hasChanged() {
+        return false;
+    }
+
+    isValid() {
+        return true;
+    }
+}
+
+/**
+ * 走到夠得到目標的位置：先試著把整條路線算完再走（不會貼著牆撞），只算 planTimeoutMs；
+ * 算不出完整路線（目標被別的植株圍住、長得太高…）就改成 pathfinder 邊算邊走，
+ * 往目標靠近，走到夠得到就停；兩種都走不到才丟錯，這一格略過一陣子，先採別格。
  */
 async function walkAround(bot, block, isActive) {
     const { x, y, z } = block.position;
-    const result = await planAndWalk(bot, new GoalNear(x, y, z, HARVEST_CONFIG.walkRange), isActive);
-    if (!result.ok && isActive()) throw new Error(`走不到 (${x}, ${y}, ${z})：${result.reason}`);
+    const goal = new GoalReach(block.position, HARVEST_CONFIG.walkReach);
+    const result = await planAndWalk(bot, goal, isActive, { thinkTimeoutMs: HARVEST_CONFIG.planTimeoutMs });
+    if (result.ok || !isActive()) return;
+    if (result.planned) throw new Error(`走不到 (${x}, ${y}, ${z})：${result.reason}`);
+    try {
+        await walkNear(bot, goal);
+    } catch (err) {
+        if (isActive() && !canReach(bot, block)) throw new Error(`走不到 (${x}, ${y}, ${z})：${errorMessage(err)}`);
+    }
 }
 
+/** pathfinder 邊算邊走到目標附近；block 可以是方塊、座標，或直接給一個 goal。 */
 async function walkNear(bot, block, range = 3, timeoutMs = HARVEST_CONFIG.gotoTimeoutMs) {
     const movements = new TaskMovements(bot);
     movements.canDig = false; // 不能挖：別把農場結構挖壞
@@ -436,11 +479,15 @@ async function walkNear(bot, block, range = 3, timeoutMs = HARVEST_CONFIG.gotoTi
     movements.scafoldingBlocks = [];
     bot.pathfinder.setMovements(movements);
     try {
-        const { x, y, z } = block instanceof Vec3 ? block : block.position;
-        await withTimeout(bot.pathfinder.goto(new GoalNear(x, y, z, range)), timeoutMs, 'GotoTimeout');
+        let goal = block;
+        if (!(block instanceof GoalReach)) {
+            const { x, y, z } = block instanceof Vec3 ? block : block.position;
+            goal = new GoalNear(x, y, z, range);
+        }
+        await withTimeout(bot.pathfinder.goto(goal), timeoutMs, 'GotoTimeout');
     } finally {
         bot.pathfinder.setMovements(new Movements(bot));
     }
 }
 
-module.exports = { NEED_TOOL_EVENT, hasHarvestTool, startHarvestLoop, stopHarvestLoop, isMature, hasFruit, findTarget, isUnderFeet, craftAll, randomTeleport, HARVEST_CONFIG };
+module.exports = { GoalReach, NEED_TOOL_EVENT, hasHarvestTool, startHarvestLoop, stopHarvestLoop, isMature, hasFruit, findTarget, isUnderFeet, craftAll, randomTeleport, HARVEST_CONFIG };

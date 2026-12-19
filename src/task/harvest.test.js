@@ -206,3 +206,14 @@ test('hasHarvestTool：地獄石要稿子才採得到，沒限定工具的方塊
     assert.strictEqual(hasHarvestTool(botWith('wooden_pickaxe'), netherrack), true);
     assert.strictEqual(hasHarvestTool(botWith(), potatoes), true);
 });
+
+test('GoalReach：站的位置伸手夠得到就算到了，不用貼到旁邊', () => {
+    const { GoalReach } = require('./harvest');
+    const { Vec3 } = require('vec3');
+    const goal = new GoalReach(new Vec3(0, 68, 0), 4);  // 高處的歌萊株
+    assert.ok(goal.isEnd({ x: 2, y: 64, z: 0 }));       // 地面、隔兩格：眼睛到得了
+    assert.ok(!goal.isEnd({ x: 6, y: 64, z: 0 }));      // 太遠
+    assert.ok(!goal.isEnd({ x: 0, y: 60, z: 0 }));      // 正下方但太低
+    assert.strictEqual(goal.heuristic({ x: 2, y: 64, z: 0 }), 0);
+    assert.ok(goal.heuristic({ x: 10, y: 64, z: 0 }) > 0);
+});

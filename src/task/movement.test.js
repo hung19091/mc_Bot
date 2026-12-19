@@ -43,7 +43,7 @@ test('planAndWalk：算不出路線時不移動，回報最接近的點', async 
 
 test('planAndWalk：算出完整路線才開始走', async () => {
     const { bot, calls } = createBot(['partial', 'success']);
-    assert.deepStrictEqual(await planAndWalk(bot, {}, () => true), { ok: true });
+    assert.deepStrictEqual(await planAndWalk(bot, {}, () => true), { ok: true, planned: true });
     assert.strictEqual(calls.goto, 1);
 });
 
