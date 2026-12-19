@@ -52,3 +52,13 @@ test('短時間內死太多次：私訊主人並關掉任務模式', () => {
     assert.ok(bot.chats.some((text) => text.includes('已關閉任務模式')));
     remove();
 });
+
+test('dig 回報工具壞了：要求補給並從第一步重來', () => {
+    const bot = createBot();
+    const { NEED_TOOL_EVENT } = require('./harvest');
+    const remove = taskManager.installToolWatcher(bot, () => true);
+    bot.emit(NEED_TOOL_EVENT, { block: 'netherrack' });
+    assert.ok(taskManager.isRestartRequested());
+    assert.ok(taskManager.isResupplyRequested());
+    remove();
+});

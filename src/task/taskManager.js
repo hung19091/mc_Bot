@@ -13,6 +13,8 @@ const { runSteps, stopWorkers } = require('./steps');
 const { returnToChests } = require('./borrow');
 const { waitForTaskEnd, waitForPayout, reportResult } = require('./payout');
 const { storeAtBase } = require('./store');
+const { NEED_TOOL_EVENT } = require('./harvest');
+const { checkAndSupply } = require('../mining/supplies');
 
 const state = {
     running: false,
@@ -22,10 +24,16 @@ const state = {
     skipBlockedUntil: 0,
     unknownTask: null, // { key, since }：目前遇到的沒設定任務，從什麼時候開始
     restartRequested: false, // 任務中死亡：這次嘗試作廢，重生後從第一步重來
+    resupplyRequested: false, // dig 時工具壞了：這次嘗試作廢，回基地補給後從第一步重來
+    lastResupplyAt: 0,
+    removeToolWatcher: null,
     notices: null,
     removeDeathRecovery: null,
     removeSkipWatcher: null
 };
+
+// 補給後還是很快又缺工具（箱子裡的稿子挖不動、一直壞），就停下來讓主人處理
+const RESUPPLY_MIN_INTERVAL_MS = 5 * 60 * 1000;
 
 // 伺服器回「[任務] 您沒有任務跳過次數了！」時的關鍵字
 const SKIP_EXHAUSTED_TEXT = '沒有任務跳過次數';
@@ -59,6 +67,7 @@ function startTaskLoop(bot) {
     state.notices = createNotices(bot);
     state.removeDeathRecovery = installDeathRecovery(bot, isActive);
     state.removeSkipWatcher = installSkipWatcher(bot, isActive);
+    state.removeToolWatcher = installToolWatcher(bot, isActive);
     runLoop(bot, isActive, state.notices).catch((err) => console.error('❌ [任務] 循環意外結束：', err));
     return true;
 }
@@ -73,6 +82,8 @@ function stopTaskLoop() {
     state.removeDeathRecovery = null;
     if (state.removeSkipWatcher) state.removeSkipWatcher();
     state.removeSkipWatcher = null;
+    if (state.removeToolWatcher) state.removeToolWatcher();
+    state.removeToolWatcher = null;
     state.bot = null;
     state.notices = null;
     console.log('🛑 [任務] 任務模式已停止。');
@@ -107,6 +118,22 @@ function installDeathRecovery(bot, isActive) {
 
     bot.on('death', onDeath);
     return () => bot.removeListener('death', onDeath);
+}
+
+/**
+ * 監聽 dig 發出的「沒有挖得動的工具」：這次嘗試作廢，由 restartAfterDeath 回基地補給後從第一步重來。
+ * 回傳移除監聽的函式。
+ */
+function installToolWatcher(bot, isActive) {
+    const onNeedTool = ({ block }) => {
+        if (!isActive()) return;
+        console.log(`🪓 [任務] 沒有挖得動 ${block} 的工具，回基地補給後從第一步重新開始`);
+        state.resupplyRequested = true;
+        state.restartRequested = true;
+        stopWorkers();
+    };
+    bot.on(NEED_TOOL_EVENT, onNeedTool);
+    return () => bot.removeListener(NEED_TOOL_EVENT, onNeedTool);
 }
 
 /**
@@ -296,8 +323,40 @@ async function restartAfterDeath(bot, borrowed, isActive, notices) {
     await sleep(DEATH_RECOVERY.restartDelayMs);
     if (!isActive()) return;
     await giveBack(bot, borrowed, isActive, notices);
+    if (!isActive()) return;
+    if (state.resupplyRequested) {
+        state.resupplyRequested = false;
+        if (!(await resupplyTools(bot, isActive))) return;
+    }
     state.restartRequested = false;
-    console.log('🔁 [任務] 已重生，從第一步重新開始');
+    console.log('🔁 [任務] 從第一步重新開始');
+}
+
+/**
+ * 工具壞了：回基地從裝備區補稿子（和挖土模式同一套補給）。補不到、或補完很快又缺，就關掉任務模式並私訊主人。
+ * @returns {Promise<boolean>} 補好了可以重來
+ */
+async function resupplyTools(bot, isActive) {
+    const tooSoon = Date.now() - state.lastResupplyAt < RESUPPLY_MIN_INTERVAL_MS;
+    state.lastResupplyAt = Date.now();
+    if (tooSoon) {
+        const text = `🪓 剛補給完工具，${RESUPPLY_MIN_INTERVAL_MS / 60000} 分鐘內又挖不動了（裝備區的稿子可能挖不動這種方塊），已關閉任務模式，請檢查。`;
+        console.log(`📨 [任務] ${text}`);
+        notifyMaster(bot, text);
+        stopTaskLoop();
+        return false;
+    }
+    const supplied = await checkAndSupply(bot, { isCancelled: () => !isActive() });
+    if (!isActive()) return false;
+    if (!supplied) {
+        const text = '🪓 挖掘工具壞了，但回裝備區補不到稿子，已關閉任務模式，請補貨後再私訊 task。';
+        console.log(`📨 [任務] ${text}`);
+        notifyMaster(bot, text);
+        stopTaskLoop();
+        return false;
+    }
+    console.log('✅ [任務] 工具補好了');
+    return true;
 }
 
 /** 把 take 步驟借來的東西放回箱子；放不回去的私訊主人（同一件事只提醒一次）。 */
@@ -309,7 +368,8 @@ async function giveBack(bot, borrowed, isActive, notices) {
 
 module.exports = {
     startTaskLoop, stopTaskLoop, isTaskLoopRunning, resetTaskNotices,
-    installDeathRecovery, installSkipWatcher, DEATH_RECOVERY, TASK_CONFIG,
+    installDeathRecovery, installSkipWatcher, installToolWatcher,
+    isResupplyRequested: () => state.resupplyRequested, DEATH_RECOVERY, TASK_CONFIG,
     getSkipBlockedUntil: () => state.skipBlockedUntil,
     isRestartRequested: () => state.restartRequested
 };

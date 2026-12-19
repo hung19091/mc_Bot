@@ -149,6 +149,18 @@ at: async function craftAll
 note: recipesFor 的第四個參數傳 null 代表不用工作台；材料不夠時回傳空陣列，就停手。
 ```
 
+稿子挖壞了怎麼辦？地獄石、終界石徒手挖得掉，但**慢很多而且不會掉東西**。所以 dig 每挖一格前都檢查身上還有沒有「採得到」這個方塊的工具；沒有就停下、對 bot 發出 `taskNeedsTool` 事件。任務模式收到後把這次嘗試作廢，回基地從裝備區補稿子（和挖土模式同一套補給），再從規則第一步重來。補不到、或補完 5 分鐘內又缺，就關掉任務模式私訊你。
+
+```code
+file: src/task/harvest.js
+at: function hasHarvestTool
+```
+
+```code
+file: src/task/taskManager.js
+at: async function resupplyTools
+```
+
 dig 再加上 `rtp: true`：附近 30 秒找不到可挖的，或連續 5 次走不到／挖失敗／被擋下，就自動 `/rtp` 換地方。兩次 rtp 至少隔 1 分鐘；傳送後位置沒動（rtp 冷卻中）就留在原地，下次間隔到了再試。
 
 ```code

@@ -30,25 +30,30 @@ const HARVEST_CONFIG = {
     rtpMovedDistance: 8     // 位置移動超過這麼遠才算傳送成功
 };
 
+// dig 遇到身上沒有挖得動的工具（例如稿子挖壞了）時對 bot 發出這個事件並停下；
+// 任務模式收到會回基地補給、從第一步重來，試跑收到會回報失敗。
+const NEED_TOOL_EVENT = 'taskNeedsTool';
+
 let generation = 0;
 let running = false;
 let label = '範圍採收'; // 小黑窗的標籤：harvest 是「範圍採收」，dig 是「破壞方塊」
 
 /**
  * @param {import('mineflayer').Bot} bot
- * @param {{blocks: string[], radius?: number, mature?: boolean, notOn?: string[], fixed?: boolean, maxDepth?: number, craft?: string, rtp?: boolean|string, mode?: string, rightClick?: boolean}} options
+ * @param {{blocks: string[], radius?: number, mature?: boolean, notOn?: string[], fixed?: boolean, maxDepth?: number, craft?: string, rtp?: boolean|string, mode?: string, rightClick?: boolean, requireTool?: boolean}} options
  *   blocks：要採的方塊名稱；radius：以起點為中心的搜尋半徑；mature：只採 age 已到最大值的方塊（沒有 age 的方塊不受影響）；
  *   notOn：長在這些方塊上的不採（例如歌萊的根部長在終界石上，公共農田不准採）；
  *   fixed：定點採集，只採站著就夠得到的，不走動；被伺服器擋下也不等 5 分鐘，很快就再試；
  *   maxDepth：最多挖到腳下幾格深（1 = 只挖腳底那一層），避免越挖越深把自己困在坑裡；
  *   craft：每挖完一格就撿掉落物，材料夠就用背包 2×2 合成這個物品（例如 end_stone_bricks）；
  *   rtp：附近挖完或一直失敗時自動隨機傳送換地方（true = '/rtp'，也可以寫別的指令）
+ *   requireTool：沒有挖得動的工具（徒手挖不會掉東西）就發出 NEED_TOOL_EVENT 並停下，不徒手硬挖（dig 用）；
  *   rightClick：右鍵採果實不破壞方塊（甜莓叢、螢光莓藤），只挑有果實的，採完植物還在會再長；
  *   maxDepth、craft、rtp 只有 dig 步驟會傳進來；mode 是小黑窗標籤
  *   不論設定，都不會挖自己腳下踩著的方塊（終界外島腳下就是虛空）
  * @returns {boolean} 設定正確並啟動時回傳 true
  */
-function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = [], fixed = false, maxDepth, craft, rtp, mode = '範圍採收', rightClick = false }) {
+function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = [], fixed = false, maxDepth, craft, rtp, mode = '範圍採收', rightClick = false, requireTool = false }) {
     stopHarvestLoop();
     label = mode;
     const blockTypes = (blocks || []).map((name) => bot.registry.blocksByName[name]).filter(Boolean);
@@ -73,7 +78,7 @@ function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = []
         ? `🌱 [定點採集] 站在 (${origin.x}, ${origin.y}, ${origin.z}) 採收夠得到的 ${blocks.join('、')}，不走動`
         : `${label === '破壞方塊' ? '⛏️' : '🌱'} [${label}] 開始${label === '破壞方塊' ? '破壞' : '採收'} ${blocks.join('、')}，以 (${origin.x}, ${origin.y}, ${origin.z}) 為中心半徑 ${radius} 格`);
 
-    harvestLoop(bot, { blockTypes, radius, mature, notOn: new Set(notOn), origin, fixed, maxDepth, craft, rightClick, rtpCommand: rtp === true ? '/rtp' : (rtp || null) }, isActive)
+    harvestLoop(bot, { blockTypes, radius, mature, notOn: new Set(notOn), origin, fixed, maxDepth, craft, rightClick, requireTool, rtpCommand: rtp === true ? '/rtp' : (rtp || null) }, isActive)
         .catch((err) => console.error(`❌ [${label}] 意外結束：`, errorMessage(err)))
         .finally(() => {
             if (generation === myGeneration) running = false;
@@ -117,7 +122,7 @@ function isMature(block, registry) {
     return !ageState || age >= ageState.num_values - 1;
 }
 
-async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: startOrigin, fixed, maxDepth, craft, rightClick, rtpCommand }, isActive) {
+async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: startOrigin, fixed, maxDepth, craft, rightClick, requireTool, rtpCommand }, isActive) {
     const ids = blockTypes.map((type) => type.id);
     const skipped = new Map(); // "x,y,z" → 略過到什麼時候
     let origin = startOrigin;
@@ -172,6 +177,13 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: sta
             }
             const current = bot.blockAt(target.position);
             if (!current || !ids.includes(current.type)) continue; // 已經被別人採走或連帶掉落
+            if (requireTool && !hasHarvestTool(bot, current)) {
+                haltBot(bot);
+                console.log(`🪓 [${label}] 身上沒有挖得動 ${current.name} 的工具（稿子壞了？），停止挖掘`);
+                bot.emit(NEED_TOOL_EVENT, { block: current.name });
+                stopHarvestLoop();
+                return;
+            }
             if (rightClick) {
                 await pickFruit(bot, current);
             } else {
@@ -284,6 +296,16 @@ function isUnderFeet(bot, block) {
         && z < feet.z + 0.3 && z + 1 > feet.z - 0.3;
 }
 
+/**
+ * 身上有沒有能「採到」這個方塊的工具：方塊沒限定工具（harvestTools 為空）就算有。
+ * 例如地獄石、終界石要稿子，徒手挖得掉但不會掉東西，也慢很多。
+ */
+function hasHarvestTool(bot, block) {
+    const tools = block.harvestTools;
+    if (!tools || Object.keys(tools).length === 0) return true;
+    return bot.inventory.items().some((item) => tools[item.type]);
+}
+
 /** 換上挖這個方塊最快的工具（十字鎬、斧頭…）；作物這類用手最快的就不換。 */
 async function equipBestTool(bot, block) {
     const tool = bot.pathfinder && bot.pathfinder.bestHarvestTool(block);
@@ -341,4 +363,4 @@ async function walkNear(bot, block, range = 3, timeoutMs = HARVEST_CONFIG.gotoTi
     }
 }
 
-module.exports = { startHarvestLoop, stopHarvestLoop, isMature, hasFruit, findTarget, isUnderFeet, craftAll, randomTeleport, HARVEST_CONFIG };
+module.exports = { NEED_TOOL_EVENT, hasHarvestTool, startHarvestLoop, stopHarvestLoop, isMature, hasFruit, findTarget, isUnderFeet, craftAll, randomTeleport, HARVEST_CONFIG };

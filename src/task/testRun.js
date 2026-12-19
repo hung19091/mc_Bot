@@ -6,6 +6,7 @@ const { haltBot, errorMessage } = require('../core/utils');
 const { TASK_CONFIG, pause } = require('./shared');
 const { runSteps, stopWorkers } = require('./steps');
 const { returnToChests } = require('./borrow');
+const { NEED_TOOL_EVENT } = require('./harvest');
 
 const TEST_CONFIG = {
     defaultSeconds: 60,
@@ -64,7 +65,10 @@ async function runTaskTest(bot, rule, seconds, reply) {
     running = true;
     const alive = () => running && generation === myGeneration; // 沒被喊停
     const deadline = Date.now() + seconds * 1000;
-    const isActive = () => alive() && Date.now() < deadline;    // 試跑時間內
+    let needTool = null; // dig 回報工具壞了：試跑提早結束，回報失敗（不自動補給）
+    const isActive = () => alive() && Date.now() < deadline && !needTool; // 試跑時間內
+    const onNeedTool = ({ block }) => { needTool = block; };
+    bot.on(NEED_TOOL_EVENT, onNeedTool);
     const label = [].concat(rule.match).join(' + ');
     const borrowed = [];
     let failure = null;
@@ -78,7 +82,10 @@ async function runTaskTest(bot, rule, seconds, reply) {
     } catch (err) {
         failure = errorMessage(err);
         console.log(`❌ [試跑] 步驟失敗：${failure}`);
+    } finally {
+        bot.removeListener(NEED_TOOL_EVENT, onNeedTool);
     }
+    if (!failure && needTool) failure = `身上沒有挖得動 ${needTool} 的工具（任務模式會回基地補稿子再重來）`;
 
     stopWorkers();
     haltBot(bot);

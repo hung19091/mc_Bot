@@ -160,3 +160,13 @@ test('hasFruit：甜莓叢 age 2 以上、螢光莓藤 berries=true 才有果實
     assert.ok(states.some((b) => !hasFruit(b, registry)));
     for (const b of states) assert.strictEqual(hasFruit(b, registry), String(b.getProperties().berries) === 'true');
 });
+
+test('hasHarvestTool：地獄石要稿子才採得到，沒限定工具的方塊一律算有', () => {
+    const { hasHarvestTool } = require('./harvest');
+    const netherrack = Block.fromStateId(registry.blocksByName.netherrack.minStateId, 0);
+    const potatoes = blockAtAge('potatoes', 7);
+    const botWith = (...names) => ({ inventory: { items: () => names.map((name) => ({ name, type: registry.itemsByName[name].id })) } });
+    assert.strictEqual(hasHarvestTool(botWith('cooked_beef', 'diamond_shovel'), netherrack), false);
+    assert.strictEqual(hasHarvestTool(botWith('wooden_pickaxe'), netherrack), true);
+    assert.strictEqual(hasHarvestTool(botWith(), potatoes), true);
+});
