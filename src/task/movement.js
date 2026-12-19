@@ -7,6 +7,8 @@ const { TaskMovements, jumpBoostLevel } = require('./pathMoves');
 const { canFly, flyTo, FLIGHT_CONFIG } = require('./flight');
 
 async function goToBlock(bot, [x, y, z], isActive) {
+    lastStraightWalk = null;
+    lastFlightFailure = null;
     const hereText = positionText(bot);
     const distance = Math.round(bot.entity.position.distanceTo(new Vec3(x + 0.5, y, z + 0.5)));
     const level = jumpBoostLevel(bot);
@@ -75,6 +77,7 @@ async function tryFly(bot, x, y, z, isActive, fallbackText) {
 }
 
 let lastFlightFailure = null; // 上一次 tryFly 飛不成的原因，放進錯誤訊息
+let lastStraightWalk = null;  // 上一次直走的紀錄（跳幾次、最高多高、被拉回幾次），放進錯誤訊息
 
 /**
  * 走不到時附上的狀態：要往上多高、身上有沒有跳躍提升、伺服器准不准飛、飛不成的原因，
@@ -92,7 +95,9 @@ function movementInfo(bot, x, y, z) {
         }
         return names.join(' ');
     };
-    return `（目標比 BOT 高 ${rise.toFixed(1)} 格；跳躍提升：${level > 0 ? `${level} 級` : '沒有'}；`
+    const walk = lastStraightWalk;
+    const walkText = walk ? `直走時按了 ${walk.jumps} 次跳、最高跳起 ${(walk.maxY - walk.startY).toFixed(2)} 格、被伺服器拉回 ${walk.pulledBack} 次；` : '';
+    return `（目標比 BOT 高 ${rise.toFixed(1)} 格；跳躍提升：${level > 0 ? `${level} 級` : '沒有'}；${walkText}`
         + `${canFly(bot) ? `伺服器准飛${lastFlightFailure ? `，但飛不成：${lastFlightFailure}` : ''}` : '伺服器沒開放飛行'}）`
         + ` BOT 這排 (${feet.x}, ${feet.z})：${column(feet.x, feet.z)}`
         + `；目標這排 (${x}, ${z})：${column(x, z)}`;
@@ -227,6 +232,11 @@ async function walkStraightTo(bot, x, y, z, isActive, { quiet = false } = {}) {
     // 一段時間內離目標沒有變近，就是被牆擋住了：直接放棄，不要一直撞
     let bestDistance = horizontalDistance(bot, x, z);
     let lastImprovedAt = Date.now();
+    // 記下跳了幾次、最高跳到哪、有沒有被伺服器拉回，失敗時放進錯誤訊息
+    const report = { startY: bot.entity.position.y, maxY: bot.entity.position.y, jumps: 0, pulledBack: 0 };
+    lastStraightWalk = report;
+    const onForcedMove = () => { report.pulledBack += 1; };
+    bot.on('forcedMove', onForcedMove);
 
     try {
         while (isActive() && Date.now() < deadline) {
@@ -253,12 +263,16 @@ async function walkStraightTo(bot, x, y, z, isActive, { quiet = false } = {}) {
             //  不然會一直判定「有在動」而不跳，或跳到一半就放開，跳躍提升也跳不上 2 格）
             const closer = lastDistance - distance;
             stuckTicks = closer < 0.02 ? stuckTicks + 1 : 0;
-            bot.setControlState('jump', stuckTicks >= 5);
+            const jump = stuckTicks >= 5;
+            if (jump && !bot.controlState.jump) report.jumps += 1;
+            bot.setControlState('jump', jump);
             lastDistance = distance;
+            report.maxY = Math.max(report.maxY, position.y);
             await bot.waitForTicks(1);
         }
         return false;
     } finally {
+        bot.removeListener('forcedMove', onForcedMove);
         bot.setControlState('forward', false);
         bot.setControlState('jump', false);
     }
