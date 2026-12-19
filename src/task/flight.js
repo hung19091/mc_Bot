@@ -18,6 +18,7 @@ const FLIGHT_CONFIG = {
 const FLAG_FLYING = 0x02;
 const FLAG_ALLOW_FLYING = 0x04;
 const PLAYER_HALF_WIDTH = 0.3;
+const EDGE_MARGIN = 0.01; // 身體框內縮一點：貼著牆時邊緣剛好在牆面上，浮點誤差會把牆那一格也算進來
 const PLAYER_HEIGHT = 1.8;
 
 const flightState = new WeakMap(); // bot → { allowFlying }
@@ -40,12 +41,13 @@ function canFly(bot) {
 
 /** 玩家站在 pos（腳的位置）時，身體佔到的方塊都是空的（沒載入的區塊算不能飛）。 */
 function isSpaceClear(bot, pos) {
-    const minX = Math.floor(pos.x - PLAYER_HALF_WIDTH);
-    const maxX = Math.floor(pos.x + PLAYER_HALF_WIDTH);
-    const minZ = Math.floor(pos.z - PLAYER_HALF_WIDTH);
-    const maxZ = Math.floor(pos.z + PLAYER_HALF_WIDTH);
-    const minY = Math.floor(pos.y);
-    const maxY = Math.floor(pos.y + PLAYER_HEIGHT);
+    const half = PLAYER_HALF_WIDTH - EDGE_MARGIN;
+    const minX = Math.floor(pos.x - half);
+    const maxX = Math.floor(pos.x + half);
+    const minZ = Math.floor(pos.z - half);
+    const maxZ = Math.floor(pos.z + half);
+    const minY = Math.floor(pos.y + EDGE_MARGIN);
+    const maxY = Math.floor(pos.y + PLAYER_HEIGHT - EDGE_MARGIN);
     for (let x = minX; x <= maxX; x++) {
         for (let y = minY; y <= maxY; y++) {
             for (let z = minZ; z <= maxZ; z++) {

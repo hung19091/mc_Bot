@@ -41,7 +41,7 @@ async function goToBlock(bot, [x, y, z], isActive) {
             if (await tryFly(bot, x, y, z, isActive, '')) return;
             if (!isActive()) return;
             throw new Error(`從 ${hereText} 算不出到 (${x}, ${y}, ${z}) 的路線（${near.reason}），BOT 沒有移動。`
-                + `${near.closest ? `最接近只能到 ${near.closest}，` : ''}請在中間加一個 goto 中繼點（站上去私訊 here）。${movementInfo(bot, y)}`);
+                + `${near.closest ? `最接近只能到 ${near.closest}，` : ''}請在中間加一個 goto 中繼點（站上去私訊 here）。${movementInfo(bot, x, y, z)}`);
         }
         // ③ 已經在旁邊了：物理引擎會自動踏上樓梯、半磚
         if (closeEnough) console.log(`🚶 [任務步驟] 照路線走卡住了（${near.reason}），離目標很近，改用直走`);
@@ -49,7 +49,7 @@ async function goToBlock(bot, [x, y, z], isActive) {
             if (!isActive()) return;
             if (await tryFly(bot, x, y, z, isActive, '')) return;
             if (!isActive()) return;
-            throw new Error(`走到 (${x}, ${y}, ${z}) 旁邊了，但最後一段被擋住，停在 ${positionText(bot)}。${movementInfo(bot, y)}`);
+            throw new Error(`走到 (${x}, ${y}, ${z}) 旁邊了，但最後一段被擋住，停在 ${positionText(bot)}。${movementInfo(bot, x, y, z)}`);
         }
     }
     await centerOnBlock(bot, x, z, isActive);
@@ -60,6 +60,7 @@ async function goToBlock(bot, [x, y, z], isActive) {
  * @param {string} fallbackText 飛不成之後要做什麼（印在原因後面）
  */
 async function tryFly(bot, x, y, z, isActive, fallbackText) {
+    lastFlightFailure = null;
     if (!canFly(bot)) return false;
     const flight = await flyTo(bot, new Vec3(x + 0.5, y, z + 0.5), isActive);
     if (!isActive()) return false;
@@ -68,16 +69,33 @@ async function tryFly(bot, x, y, z, isActive, fallbackText) {
         await centerOnBlock(bot, x, z, isActive);
         return true;
     }
-    console.log(`🕊️ [任務步驟] 飛不過去（${flight.ok ? '落地位置不對' : flight.reason}）${fallbackText ? `，${fallbackText}` : ''}`);
+    lastFlightFailure = flight.ok ? `落地位置不對，停在 ${positionText(bot)}` : flight.reason;
+    console.log(`🕊️ [任務步驟] 飛不過去（${lastFlightFailure}）${fallbackText ? `，${fallbackText}` : ''}`);
     return false;
 }
 
-/** 走不到時附上的狀態：要往上多高、身上有沒有跳躍提升、伺服器准不准飛，方便判斷原因。 */
-function movementInfo(bot, targetY) {
-    const rise = targetY - bot.entity.position.y;
+let lastFlightFailure = null; // 上一次 tryFly 飛不成的原因，放進錯誤訊息
+
+/**
+ * 走不到時附上的狀態：要往上多高、身上有沒有跳躍提升、伺服器准不准飛、飛不成的原因，
+ * 還有 BOT 和目標那兩直排的方塊（從 BOT 腳下到頭頂上 4 格），方便判斷是什麼擋住。
+ */
+function movementInfo(bot, x, y, z) {
+    const rise = y - bot.entity.position.y;
     const level = jumpBoostLevel(bot);
+    const feet = bot.entity.position.floored();
+    const column = (cx, cz) => {
+        const names = [];
+        for (let dy = -1; dy <= 4; dy++) {
+            const block = bot.blockAt(new Vec3(cx, feet.y + dy, cz));
+            names.push(`${feet.y + dy}:${block ? (block.name === 'air' ? '空' : block.name) : '?'}`);
+        }
+        return names.join(' ');
+    };
     return `（目標比 BOT 高 ${rise.toFixed(1)} 格；跳躍提升：${level > 0 ? `${level} 級` : '沒有'}；`
-        + `${canFly(bot) ? '伺服器准飛' : '伺服器沒開放飛行'}）`;
+        + `${canFly(bot) ? `伺服器准飛${lastFlightFailure ? `，但飛不成：${lastFlightFailure}` : ''}` : '伺服器沒開放飛行'}）`
+        + ` BOT 這排 (${feet.x}, ${feet.z})：${column(feet.x, feet.z)}`
+        + `；目標這排 (${x}, ${z})：${column(x, z)}`;
 }
 
 function createMovements(bot) {

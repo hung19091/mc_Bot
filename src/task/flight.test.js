@@ -50,3 +50,12 @@ test('stepToward：水平、垂直分開限速，快到了就直接到位', () =
     assert.strictEqual(step.y, FLIGHT_CONFIG.verticalSpeed);
     assert.deepStrictEqual(stepToward(new Vec3(0, 0, 0), new Vec3(0.3, -0.1, 0)).toArray(), [0.3, -0.1, 0]);
 });
+
+test('isSpaceClear：貼著牆時浮點誤差不會把牆那一格算進來', () => {
+    const { isSpaceClear } = require('./flight');
+    const wall = [];
+    for (let y = 0; y < 3; y++) wall.push([-1, y, 0]);
+    // 牆在 x = -1 那排，東面是 x = 0；BOT 貼牆時 x 約 0.3，算出來可能是 0.29999999
+    assert.strictEqual(isSpaceClear(fakeWorld(wall), new Vec3(0.3 - 1e-9, 0, 0.5)), true);
+    assert.strictEqual(isSpaceClear(fakeWorld(wall), new Vec3(0.2, 0, 0.5)), false);
+});
