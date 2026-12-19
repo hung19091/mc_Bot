@@ -24,6 +24,10 @@
 //                                                 notOn: ['end_stone'] 長在這些方塊上的不採（例如作物根部）
 //                                                 fixed: true 定點採集：只採站著夠得到的、不走動，被伺服器擋下也不等 5 分鐘
 //                                                 （通常搭配 stay 站好位置；方塊名稱注意是 potatoes、carrots 這種複數）
+//                                                 maxDepth: 1 最多挖到腳下 1 格深（只挖地表），避免越挖越深困在坑裡
+//                                                 craft: 'end_stone_bricks' 每挖一格就撿掉落物，材料夠就用背包合成這個物品
+//                                                 （挖之前會自動換上最適合的工具；不會挖自己腳下踩的方塊）
+//   { store: true }                               回基地把身上雜物存進倉儲箱（工具、牛排、釣竿留在身上）
 //   { bonemeal: true }                            站在原地拿骨粉右鍵夠得到的樹苗，直到任務結束（站立點用上一個 goto，
 //                                                 被擠開會走回去；身上沒骨粉就等）。只催熟特定方塊：bonemeal: ['oak_sapling']
 //   { attack: ['pillager'] }                      站在原地攻擊打得到的這些怪物（自動換上最好的劍或斧頭），直到任務結束；
@@ -95,11 +99,45 @@ module.exports = [
             { cmd: '/warp HIRO_QQX_3', wait: 5 }
         ]
     },
-    { match: '擊殺 凋零骷髏', skip: true },
+    {
+        match: '破壞 終界石',
+        steps: [
+            { store: true },                       // 先回基地存掉雜物
+            { cmd: '/warp DragonTaki_2', wait: 5 },
+            { cmd: '/rtp', wait: 10 },             // 隨機傳送到外島
+            { harvest: ['end_stone'], radius: 16, maxDepth: 1 }  // 只挖地表那層，不挖腳下
+        ]
+    },
+    {
+        match: '合成物品時消耗 終界石',
+        steps: [
+            { store: true },
+            { cmd: '/warp DragonTaki_2', wait: 5 },
+            { cmd: '/rtp', wait: 10 },
+            { harvest: ['end_stone'], radius: 16, maxDepth: 1, craft: 'end_stone_bricks' }  // 每湊滿 4 個就合成終界石磚
+        ]
+    },
+    {
+        match: '擊殺 凋零骷髏',
+        steps: [
+            ...TAKE_SWORD,
+            { cmd: '/warp MungBeanCake_2', wait: 5 },
+            { goto: [-960, 17, 322] },
+            { attack: ['wither_skeleton'] }
+        ]
+    },
     {
         match: '凋零骷髏',
         steps: [
-            { cmd: '/warp _CZK_4', wait: 5 }
+            { cmd: '/warp MungBeanCake_2', wait: 5 }
+        ]
+    },
+    { match: '擊殺 殭屍化豬布林', skip: true },
+    {
+        match: '殭屍化豬布林',
+        steps: [
+            { cmd: '/warp MungBeanCake_3', wait: 5 },
+            { goto: [-3421, 3, 1340], face: [47.8, 68.9] }
         ]
     },
     {
@@ -133,7 +171,7 @@ module.exports = [
         ]
     },
     {
-        match: '擊殺 骷髏弓箭手',
+        match: '擊殺 骷髏',
         steps: [
             ...TAKE_SWORD,
             { cmd: '/warp MungBeanCake_42', wait: 5 },
@@ -142,7 +180,7 @@ module.exports = [
         ]
     },
     {
-        match: '骷髏弓箭手',
+        match: '骷髏',
         steps: [
             { cmd: '/warp jerry_lu_7', wait: 5 }
         ]
@@ -225,16 +263,30 @@ module.exports = [
             { harvest: ['potatoes'], fixed: true }  // 定點採集：不走動、不管成熟，被擋下也很快再試
         ]
     },
-    /*
     {
         match: '成熟收穫 蒼白垂絲',
         steps: [
-            { cmd: '/warp MikeDaGiGi_4', wait: 5 },
-            { goto: [-1994, 46, 4003] },
-            { farm: 'hanging_roots', at: [-1996, 48, 4003] }
+            { cmd: '/warp yuan_1217', wait: 5 },
+            { goto: [7745, 95, -2547], face: [178.6, -2.8] },
+            { harvest: ['hanging_roots'], fixed: true }  // 定點採集：不走動、不管成熟，被擋下也很快再試
         ]
     },
-    */
+    {
+        match: '成熟收穫 垂泣藤',
+        steps: [
+            { cmd: '/warp yuan_1217', wait: 5 },
+            { goto: [7729, 95, -2548], face: [178.6, -2.8] },
+            { harvest: ['weeping_vines_plant'], fixed: true }  // 定點採集：不走動、不管成熟，被擋下也很快再試
+        ]
+    },
+    {
+        match: '成熟收穫 扭曲藤',
+        steps: [
+            { cmd: '/warp yuan_1217', wait: 5 },
+            { goto: [7733, 96, -2548], face: [178.6, -2.8] },
+            { harvest: ['twisting_vines_plant'], fixed: true }  // 定點採集：不走動、不管成熟，被擋下也很快再試
+        ]
+    },
     {
         match: '成熟收穫 西瓜',
         steps: [
@@ -354,6 +406,20 @@ module.exports = [
         ]
     },
     {
+        match: '成熟收穫 南瓜',
+        steps: [
+            { cmd: '/warp charliehk122', wait: 5 },
+            { stay: [3775, 55, -1341], face: [1.4, 16.9] }  // 站在這格不動，直到任務完成
+        ]
+    },
+    {
+        match: '成熟收穫 竹子',
+        steps: [
+            { cmd: '/warp charliehk122', wait: 5 },
+            { stay: [3774, 55, -1316], face: [0, 16.9] }  // 站在這格不動，直到任務完成
+        ]
+    },
+    {
         match: '成熟收穫 任何農作物',
         steps: [
             { cmd: '/warp yuan_1217', wait: 5 },
@@ -398,22 +464,29 @@ module.exports = [
     { match: '地獄石', skip: true },
     { match: '靈魂土', skip: true },
     { match: '靈魂砂', skip: true },
+    { match: '泥土', skip: true },
     { match: '挖取 青金石', skip: true },
     { match: '蕈光體', skip: true },
     { match: '終界石', skip: true },
     { match: '流浪商人', skip: true },
+    { match: '烈焰使者', skip: true },
 
     // 沒設定的新任務等 20 分鐘沒加規則，BOT 會自動在下一行插入 skip 規則（標註「自動加入」與時間）；
     // 想改成真正去做，就把那條改成 steps 並移到上面。下面這行標記不要改，BOT 靠它找位置
     // ===== 待新增 =====
+    { match: '收集掉落物 史萊姆', skip: true }, // 自動加入：2026/12/19 06:43:58
+    { match: '破壞 深板岩', skip: true }, // 自動加入：2026/12/19 06:16:48
+    { match: '破壞 黏土', skip: true }, // 自動加入：2026/12/19 04:35:33
+    { match: '成熟收穫 海鞘', skip: true }, // 自動加入：2026/12/19 04:08:22
+    { match: '成熟收穫 扭曲疙瘩塊', skip: true }, // 自動加入：2026/12/18 03:42:59
+    { match: '成熟收穫 棕色蘑菇方塊', skip: true }, // 自動加入：2026/12/18 01:45:43
     { match: '合成物品時消耗 鵝卵石', skip: true }, // 自動加入：2026/12/15 20:54:02
     { match: '破壞 任何木頭', skip: true }, // 自動加入：2026/12/15 05:43:40
-    //{ match: '垂泣藤', skip: true }, // /warp Renwei123_4
-    //{ match: '蒼白垂絲', skip: true },
-
+    
     { match: '紅石', skip: true },
     { match: '樹脂團', skip: true },
     { match: '界伏蚌', skip: true },
     { match: '染料', skip: true },
+    { match: '紅色蘑菇方塊', skip: true },
     { match: '岩漿立方怪', skip: true }
 ];

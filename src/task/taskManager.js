@@ -12,7 +12,7 @@ const { acceptTask } = require('./accept');
 const { runSteps, stopWorkers } = require('./steps');
 const { returnToChests } = require('./borrow');
 const { waitForTaskEnd, waitForPayout, reportResult } = require('./payout');
-const { storeAllItemsToSignChest } = require('../mining/storage');
+const { storeAtBase } = require('./store');
 
 const state = {
     running: false,
@@ -257,7 +257,7 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
     if (!isActive()) return;
 
     if (rule.storeAfter) {
-        await storeAtBase(bot, isActive);
+        await storeAtBase(bot, isActive); // 存完留在基地待命（不會開始挖土）
         return;
     }
 
@@ -305,21 +305,6 @@ async function giveBack(bot, borrowed, isActive, notices) {
     if (borrowed.length === 0) return;
     const problems = await returnToChests(bot, borrowed, isActive);
     if (problems.length > 0) notices.once(`return:${problems.join('|')}`, `借來的東西沒放回去：${problems.join('；')}`);
-}
-
-/**
- * 規則有 storeAfter：回基地把任務拿到的東西存進倉儲箱，存完留在基地待命（不會開始挖土）。
- * 存倉失敗時 storage 模組會自己私訊主人。
- */
-async function storeAtBase(bot, isActive) {
-    console.log(`🏠 [任務] 回基地存倉：${config.WARP_BASE_COMMAND}`);
-    bot.chat(config.WARP_BASE_COMMAND);
-    await pause(TASK_CONFIG.homeWaitMs, isActive);
-    if (!isActive()) return;
-
-    const stored = await storeAllItemsToSignChest(bot, config.STORAGE_SIGN_KEYWORD, () => !isActive());
-    if (!isActive()) return;
-    console.log(stored ? '✅ [任務] 存倉完成，在基地待命' : '⚠️ [任務] 存倉沒有完成，在基地待命');
 }
 
 module.exports = {

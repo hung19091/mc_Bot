@@ -1,4 +1,4 @@
-// 依 tasks.js 的 steps 逐步執行：cmd、wait、goto、face、click、farm、harvest、bonemeal、attack、fish、breed、take、stay。
+// 依 tasks.js 的 steps 逐步執行：cmd、wait、goto、face、click、farm、harvest、bonemeal、attack、fish、breed、take、stay、store。
 const farming = require('./farming');
 const harvest = require('./harvest');
 const bonemeal = require('./bonemeal');
@@ -11,6 +11,7 @@ const { windowTitle, listWindowItems, logWindow } = require('../core/windowText'
 const { TASK_CONFIG, pause, positionText } = require('./shared');
 const { goToBlock, face } = require('./movement');
 const { takeFromChest } = require('./borrow');
+const { storeAtBase } = require('./store');
 
 /** 停掉所有背景工作（定點採收、範圍採收、骨粉催熟、定點擊殺、釣魚、繁殖）。 */
 function stopWorkers() {
@@ -46,7 +47,10 @@ async function runStepList(bot, steps, isActive, borrowed) {
     for (const step of steps) {
         if (!isActive()) return;
 
-        if (step.cmd) {
+        if (step.store) {
+            // 先回基地把身上雜物存倉（工具會留著），騰出背包空間
+            await storeAtBase(bot, isActive);
+        } else if (step.cmd) {
             console.log(`💬 [任務步驟] 送出：${step.cmd}（目前在 ${positionText(bot)}）`);
             bot.chat(step.cmd);
             lastCmd = step.cmd;
@@ -72,7 +76,8 @@ async function runStepList(bot, steps, isActive, borrowed) {
                 throw new Error(`farm 步驟設定錯誤：${JSON.stringify(step)}`);
             }
         } else if (step.harvest) {
-            const options = { blocks: step.harvest, radius: step.radius, mature: step.mature, notOn: step.notOn, fixed: step.fixed };
+            const options = { blocks: step.harvest, radius: step.radius, mature: step.mature, notOn: step.notOn,
+                fixed: step.fixed, maxDepth: step.maxDepth, craft: step.craft };
             if (!harvest.startHarvestLoop(bot, options)) {
                 throw new Error(`harvest 步驟設定錯誤：${JSON.stringify(step)}`);
             }

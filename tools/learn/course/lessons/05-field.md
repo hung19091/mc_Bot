@@ -116,6 +116,23 @@ at: function findTarget
 note: fixed 時候選只留 reachable（夠得到的）；一格都夠不到就回傳 null，乾等，不會走過去。
 ```
 
+## 挖終界石、邊挖邊合成（maxDepth、craft）
+「破壞 終界石」要 /rtp 到終界外島挖地表。外島腳下就是虛空，所以 harvest **永遠不挖自己踩著的方塊**；再加上 `maxDepth: 1` 只挖到腳下一層深，不會越挖越深把自己困在坑裡。挖之前會用 pathfinder 的 `bestHarvestTool` 自動換上十字鎬。
+
+```code
+file: src/task/harvest.js
+at: function isUnderFeet
+note: BOT 身體寬 0.6，站在格線上時同時踩著兩到四格，這些都不能挖。
+```
+
+「合成物品時消耗 終界石」多了 `craft: 'end_stone_bricks'`：每挖完一格就撿附近的掉落物，湊滿 4 個終界石就用背包的 2×2 合成格做成終界石磚。
+
+```code
+file: src/task/harvest.js
+at: async function craftAll
+note: recipesFor 的第四個參數傳 null 代表不用工作台；材料不夠時回傳空陣列，就停手。
+```
+
 ```quiz
 q: 為什麼歌萊要由高往低採？
 * 從低處採會連帶弄掉上面還沒成熟的部分，公共農田會擋下
@@ -141,10 +158,10 @@ at: function findBonemealTarget
 note: **只挑站著就點得到的**，斜對角的樹苗也直接從定點右鍵，不會為了找樹苗走開：踏板只在踩著時作用。只要離開 goto 的那一格（被推、被長出來的樹擠開…）就立刻直接踏回去，並在小黑窗印出離開時的位置和上一個動作。
 ```
 
-這個任務的規則多了 `storeAfter: true`：做完不回家，而是回基地把任務拿到的東西存進倉儲箱，存完在基地待命，**不會開始挖土**。
+這個任務的規則多了 `storeAfter: true`：做完不回家，而是回基地把任務拿到的東西存進倉儲箱，存完在基地待命，**不會開始挖土**。同一個存倉動作也能當步驟用：`{ store: true }`，放在最前面就是「先清背包再出發」。
 
 ```code
-file: src/task/taskManager.js
+file: src/task/store.js
 at: async function storeAtBase
 ```
 

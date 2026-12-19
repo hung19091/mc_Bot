@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { Vec3 } = require('vec3');
-const { isMature, findTarget } = require('./harvest');
+const { isMature, findTarget, isUnderFeet, craftAll } = require('./harvest');
 
 const registry = require('prismarine-registry')('1.20.4');
 const Block = require('prismarine-block')(registry);
@@ -77,4 +77,48 @@ test('findTarget：fixed 定點採集只挑夠得到的，不管成熟；夠不�
     options.skipped.set(new Vec3(0, 1, 0).toString(), Date.now() + 1000);
     assert.strictEqual(findTarget(bot, options), null); // 只剩遠的那格，定點採集不選
     assert.strictEqual(findTarget(bot, { ...options, fixed: false }).position.x, 9);
+});
+
+test('isUnderFeet：站在格線上時腳下好幾格都算，旁邊的不算', () => {
+    const bot = { entity: { position: new Vec3(10.2, 64, 5.5) } };
+    const at = (x, y, z) => ({ position: new Vec3(x, y, z) });
+    assert.strictEqual(isUnderFeet(bot, at(10, 63, 5)), true);
+    assert.strictEqual(isUnderFeet(bot, at(9, 63, 5)), true);   // 身體寬 0.6，跨到左邊那格
+    assert.strictEqual(isUnderFeet(bot, at(11, 63, 5)), false);
+    assert.strictEqual(isUnderFeet(bot, at(10, 64, 5)), false); // 腳邊同高的不算
+});
+
+test('findTarget：maxDepth 只挖到腳下幾格深，也不挖自己踩的那格', () => {
+    const stone = () => blockAtAge('end_stone', 0);
+    const world = new Map([
+        ['0,63,0', stone()],  // 腳下
+        ['1,63,0', stone()],  // 旁邊地表（腳下 1 格深）
+        ['1,62,0', stone()]   // 再深一層
+    ]);
+    const bot = {
+        registry,
+        entity: { position: new Vec3(0.5, 64, 0.5), eyeHeight: 1.62 },
+        blockAt(position) {
+            const block = world.get(`${position.x},${position.y},${position.z}`);
+            if (!block) return null;
+            block.position = position;
+            return block;
+        },
+        findBlocks: () => [...world.keys()].map((key) => new Vec3(...key.split(',').map(Number)))
+    };
+    const options = { ids: [], radius: 12, mature: false, notOn: new Set(), origin: new Vec3(0, 64, 0), skipped: new Map(), maxDepth: 1 };
+    assert.strictEqual(findTarget(bot, options).position.toString(), new Vec3(1, 63, 0).toString());
+    options.skipped.set(new Vec3(1, 63, 0).toString(), Date.now() + 1000);
+    assert.strictEqual(findTarget(bot, options), null);
+});
+
+test('craftAll：材料夠就一份一份合成，不夠就停', async () => {
+    let stones = 9;
+    const bot = {
+        registry,
+        recipesFor: () => (stones >= 4 ? [{ id: 'bricks' }] : []),
+        craft: async () => { stones -= 4; }
+    };
+    assert.strictEqual(await craftAll(bot, 'end_stone_bricks'), 2);
+    assert.strictEqual(stones, 1);
 });

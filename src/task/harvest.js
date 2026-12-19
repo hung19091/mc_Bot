@@ -1,19 +1,25 @@
 // 範圍採收：在起點附近找指定方塊，夠得到就採，夠不到就走過去再採，直到任務系統叫停。
 // 適合一大片、位置不固定的作物（例如歌萊株）；固定一格的骨粉流用 farmingModule。
 const { goals: { GoalNear }, Movements } = require('mineflayer-pathfinder');
+const { Vec3 } = require('vec3');
 const { sleep, withTimeout, haltBot, errorMessage } = require('../core/utils');
 
 const HARVEST_CONFIG = {
     reach: 4.5,             // 不用移動就能採的距離（從眼睛算）
     maxReachHeight: 4,      // 比腳高出這麼多的方塊，走過去也採不到，不列入要走過去的目標
     gotoTimeoutMs: 15000,
-    digTimeoutMs: 5000,
+    digTimeoutMs: 5000,     // 預估挖掘時間之外再多給這麼久（終界石這種硬方塊用手挖要十幾秒）
     idleWaitMs: 1000,       // 範圍內沒東西可採時，隔多久再找
     skipMs: 60000,          // 走不到的方塊先略過這麼久
     rejectCheckTicks: 10,   // 採完等這麼久再確認方塊是否真的不見
     rejectedSkipMs: 300000, // 被伺服器擋下（方塊又長回來）的格子略過這麼久
     fixedRetryMs: 1000,     // 定點採集（fixed）：擋下或失敗的格子只略過這麼久，先輪別格，很快再試
-    reportEveryMs: 30000
+    reportEveryMs: 30000,
+    collectRadius: 3,       // craft 時：挖完撿這個距離內的掉落物
+    collectWaitTicks: 5,    // 挖完等掉落物生成
+    collectTimeoutMs: 5000,
+    craftTimeoutMs: 5000,
+    craftMaxPerRound: 16    // 一輪最多合成幾次（每次 1 份）
 };
 
 let generation = 0;
@@ -21,13 +27,16 @@ let running = false;
 
 /**
  * @param {import('mineflayer').Bot} bot
- * @param {{blocks: string[], radius?: number, mature?: boolean, notOn?: string[], fixed?: boolean}} options
+ * @param {{blocks: string[], radius?: number, mature?: boolean, notOn?: string[], fixed?: boolean, maxDepth?: number, craft?: string}} options
  *   blocks：要採的方塊名稱；radius：以起點為中心的搜尋半徑；mature：只採 age 已到最大值的方塊（沒有 age 的方塊不受影響）；
  *   notOn：長在這些方塊上的不採（例如歌萊的根部長在終界石上，公共農田不准採）；
- *   fixed：定點採集，只採站著就夠得到的，不走動；被伺服器擋下也不等 5 分鐘，很快就再試
+ *   fixed：定點採集，只採站著就夠得到的，不走動；被伺服器擋下也不等 5 分鐘，很快就再試；
+ *   maxDepth：最多挖到腳下幾格深（1 = 只挖腳底那一層），避免越挖越深把自己困在坑裡；
+ *   craft：每挖完一格就撿掉落物，材料夠就用背包 2×2 合成這個物品（例如 end_stone_bricks）
+ *   不論設定，都不會挖自己腳下踩著的方塊（終界外島腳下就是虛空）
  * @returns {boolean} 設定正確並啟動時回傳 true
  */
-function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = [], fixed = false }) {
+function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = [], fixed = false, maxDepth, craft }) {
     stopHarvestLoop();
     const blockTypes = (blocks || []).map((name) => bot.registry.blocksByName[name]).filter(Boolean);
     if (blockTypes.length === 0 || blockTypes.length !== blocks.length) {
@@ -36,6 +45,10 @@ function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = []
     }
     if (!notOn.every((name) => bot.registry.blocksByName[name])) {
         console.log(`❌ [範圍採收] notOn 方塊名稱有誤：${JSON.stringify(notOn)}`);
+        return false;
+    }
+    if (craft && !bot.registry.itemsByName[craft]) {
+        console.log(`❌ [範圍採收] craft 物品名稱有誤：${craft}`);
         return false;
     }
 
@@ -47,7 +60,7 @@ function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = []
         ? `🌱 [定點採集] 站在 (${origin.x}, ${origin.y}, ${origin.z}) 採收夠得到的 ${blocks.join('、')}，不走動`
         : `🌱 [範圍採收] 開始採收 ${blocks.join('、')}，以 (${origin.x}, ${origin.y}, ${origin.z}) 為中心半徑 ${radius} 格`);
 
-    harvestLoop(bot, { blockTypes, radius, mature, notOn: new Set(notOn), origin, fixed }, isActive)
+    harvestLoop(bot, { blockTypes, radius, mature, notOn: new Set(notOn), origin, fixed, maxDepth, craft }, isActive)
         .catch((err) => console.error('❌ [範圍採收] 意外結束：', errorMessage(err)))
         .finally(() => {
             if (generation === myGeneration) running = false;
@@ -72,7 +85,7 @@ function isMature(block, registry) {
     return !ageState || age >= ageState.num_values - 1;
 }
 
-async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin, fixed }, isActive) {
+async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin, fixed, maxDepth, craft }, isActive) {
     const ids = blockTypes.map((type) => type.id);
     const skipped = new Map(); // "x,y,z" → 略過到什麼時候
     let harvested = 0;
@@ -84,7 +97,7 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin, fix
             lastReportAt = Date.now();
         }
 
-        const target = findTarget(bot, { ids, radius, mature, notOn, origin, skipped, fixed });
+        const target = findTarget(bot, { ids, radius, mature, notOn, origin, skipped, fixed, maxDepth });
         if (!target) {
             await sleep(HARVEST_CONFIG.idleWaitMs);
             continue;
@@ -100,7 +113,9 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin, fix
             }
             const current = bot.blockAt(target.position);
             if (!current || !ids.includes(current.type)) continue; // 已經被別人採走或連帶掉落
-            await withTimeout(bot.dig(current, true), HARVEST_CONFIG.digTimeoutMs, 'DigTimeout');
+            await equipBestTool(bot, current);
+            const digTimeoutMs = (bot.digTime ? bot.digTime(current) : 0) + HARVEST_CONFIG.digTimeoutMs;
+            await withTimeout(bot.dig(current, true), digTimeoutMs, 'DigTimeout');
 
             // 伺服器不准採時（例如公共農田的根部），方塊會被放回去；不確認的話會一直重採同一格
             await bot.waitForTicks(HARVEST_CONFIG.rejectCheckTicks);
@@ -116,6 +131,11 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin, fix
                 continue;
             }
             harvested += 1;
+            if (craft) {
+                await collectDrops(bot, target.position, isActive);
+                if (!isActive()) return;
+                await craftAll(bot, craft);
+            }
         } catch (err) {
             haltBot(bot);
             if (!isActive()) return;
@@ -141,15 +161,18 @@ function isOnExcludedBlock(bot, block, notOn) {
  * 先採夠得到的，再找走過去採得到的。同一批由高往低採：
  * 歌萊這類一整株的作物，先採低處會把上面還沒成熟的部分一起弄掉，公共農田會擋下。
  */
-function findTarget(bot, { ids, radius, mature, notOn, origin, skipped, fixed = false }) {
+function findTarget(bot, { ids, radius, mature, notOn, origin, skipped, fixed = false, maxDepth }) {
     const now = Date.now();
+    const minY = maxDepth === undefined ? -Infinity : Math.floor(bot.entity.position.y) - maxDepth;
     const positions = bot.findBlocks({ matching: ids, point: origin, maxDistance: radius, count: 256 });
     const candidates = positions
         .filter((position) => (skipped.get(position.toString()) ?? 0) <= now)
         .map((position) => bot.blockAt(position))
         .filter((block) => block
             && (!mature || isMature(block, bot.registry))
-            && !isOnExcludedBlock(bot, block, notOn));
+            && !isOnExcludedBlock(bot, block, notOn)
+            && block.position.y >= minY
+            && !isUnderFeet(bot, block));
 
     const reachable = candidates.filter((block) => canReach(bot, block));
     const pool = reachable.length > 0 || fixed
@@ -161,18 +184,70 @@ function findTarget(bot, { ids, radius, mature, notOn, origin, skipped, fixed = 
     return pool[0] || null;
 }
 
-async function walkNear(bot, block) {
+/** 是不是 BOT 正踩著的方塊（BOT 寬 0.6，站在格線上時可能同時踩著好幾格）。 */
+function isUnderFeet(bot, block) {
+    const feet = bot.entity.position;
+    const { x, y, z } = block.position;
+    return y === Math.floor(feet.y - 0.001)
+        && x < feet.x + 0.3 && x + 1 > feet.x - 0.3
+        && z < feet.z + 0.3 && z + 1 > feet.z - 0.3;
+}
+
+/** 換上挖這個方塊最快的工具（十字鎬、斧頭…）；作物這類用手最快的就不換。 */
+async function equipBestTool(bot, block) {
+    const tool = bot.pathfinder && bot.pathfinder.bestHarvestTool(block);
+    if (!tool || (bot.heldItem && bot.heldItem.type === tool.type)) return;
+    await withTimeout(bot.equip(tool, 'hand'), HARVEST_CONFIG.digTimeoutMs, '換工具逾時');
+}
+
+/** 撿起剛挖的那格附近的掉落物（夠不到的會走過去）。 */
+async function collectDrops(bot, position, isActive) {
+    await bot.waitForTicks(HARVEST_CONFIG.collectWaitTicks);
+    const center = position.offset(0.5, 0.5, 0.5);
+    const drops = Object.values(bot.entities)
+        .filter((entity) => entity.name === 'item' && entity.position.distanceTo(center) <= HARVEST_CONFIG.collectRadius);
+    for (const drop of drops) {
+        if (!isActive() || !bot.entities[drop.id]) continue;
+        if (drop.position.distanceTo(bot.entity.position) <= 1) continue; // 已經在撿取範圍內
+        try {
+            await walkNear(bot, drop.position.floored(), 0, HARVEST_CONFIG.collectTimeoutMs);
+        } catch (err) {
+            haltBot(bot);
+        }
+    }
+}
+
+/** 材料夠就一份一份合成，直到不夠為止。回傳合成了幾份。 */
+async function craftAll(bot, itemName) {
+    const item = bot.registry.itemsByName[itemName];
+    let crafted = 0;
+    for (let i = 0; i < HARVEST_CONFIG.craftMaxPerRound; i++) {
+        const [recipe] = bot.recipesFor(item.id, null, 1, null); // null：不用工作台，背包 2×2 就能合
+        if (!recipe) break;
+        try {
+            await withTimeout(bot.craft(recipe, 1, null), HARVEST_CONFIG.craftTimeoutMs, '合成逾時');
+            crafted += 1;
+        } catch (err) {
+            console.log(`⚠️ [範圍採收] 合成 ${itemName} 失敗：${errorMessage(err)}`);
+            break;
+        }
+    }
+    if (crafted > 0) console.log(`🔨 [範圍採收] 合成了 ${crafted} 份 ${itemName}`);
+    return crafted;
+}
+
+async function walkNear(bot, block, range = 3, timeoutMs = HARVEST_CONFIG.gotoTimeoutMs) {
     const movements = new Movements(bot);
     movements.canDig = false; // 不能挖：別把農場結構挖壞
     movements.allow1by1towers = false;
     movements.scafoldingBlocks = [];
     bot.pathfinder.setMovements(movements);
     try {
-        const { x, y, z } = block.position;
-        await withTimeout(bot.pathfinder.goto(new GoalNear(x, y, z, 3)), HARVEST_CONFIG.gotoTimeoutMs, 'GotoTimeout');
+        const { x, y, z } = block instanceof Vec3 ? block : block.position;
+        await withTimeout(bot.pathfinder.goto(new GoalNear(x, y, z, range)), timeoutMs, 'GotoTimeout');
     } finally {
         bot.pathfinder.setMovements(new Movements(bot));
     }
 }
 
-module.exports = { startHarvestLoop, stopHarvestLoop, isMature, findTarget };
+module.exports = { startHarvestLoop, stopHarvestLoop, isMature, findTarget, isUnderFeet, craftAll };

@@ -4,7 +4,7 @@ const path = require('path');
 const { resolveBreedingAnimals, BREEDING_FOODS } = require('./breeding');
 
 const TASKS_PATH = path.resolve(__dirname, '../../tasks.js');
-const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via', 'stay', 'fixed']);
+const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via', 'stay', 'fixed', 'maxDepth', 'craft', 'store']);
 const WATCH_DEBOUNCE_MS = 500; // 編輯器存檔常連發好幾個事件，等安靜下來再讀
 
 let currentRules = [];
@@ -74,6 +74,10 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
                     }
                 }
                 if (step.fixed !== undefined && typeof step.fixed !== 'boolean') errors.push(`${stepLabel} fixed 要寫 true 或 false`);
+                if (step.maxDepth !== undefined && !(Number.isInteger(step.maxDepth) && step.maxDepth >= 0)) {
+                    errors.push(`${stepLabel} maxDepth 要是 0 以上的整數`);
+                }
+                if (step.craft !== undefined && !blockRegistry.itemsByName[step.craft]) errors.push(`${stepLabel} 沒有這種物品：${step.craft}`);
             }
             if (step.attack !== undefined) {
                 if (!Array.isArray(step.attack) || step.attack.length === 0) {
@@ -115,6 +119,7 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
                     errors.push(`${stepLabel} count 要是正整數`);
                 }
             }
+            if (step.store !== undefined && step.store !== true) errors.push(`${stepLabel} store 要寫 true`);
             if (step.fish !== undefined && step.fish !== true) errors.push(`${stepLabel} fish 要寫 true`);
             if (step.breed !== undefined && !resolveBreedingAnimals(step.breed)) {
                 errors.push(`${stepLabel} breed 要寫 true（任何動物）或動物名稱陣列，可用：${Object.keys(BREEDING_FOODS).join('、')}`);
