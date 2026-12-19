@@ -3,6 +3,8 @@ const { Vec3 } = require('vec3');
 const { goals: { GoalBlock, GoalNear }, Movements } = require('mineflayer-pathfinder');
 const { withTimeout, haltBot, errorMessage, fromMinecraftAngles } = require('../core/utils');
 const { TASK_CONFIG, positionText } = require('./shared');
+const { TaskMovements } = require('./pathMoves');
+const { canFly, flyTo, FLIGHT_CONFIG } = require('./flight');
 
 async function goToBlock(bot, [x, y, z], isActive) {
     const hereText = positionText(bot);
@@ -15,6 +17,18 @@ async function goToBlock(bot, [x, y, z], isActive) {
     }
 
     checkStandable(bot, x, y, z);
+
+    // ⓪ 伺服器准飛、距離又夠遠：直接飛過去落地；飛不成就照常用走的
+    if (canFly(bot) && distance >= FLIGHT_CONFIG.minDistance) {
+        const flight = await flyTo(bot, new Vec3(x + 0.5, y, z + 0.5), isActive);
+        if (!isActive()) return;
+        if (flight.ok && isOnBlock(bot, x, y, z)) {
+            console.log(`🕊️ [任務步驟] 飛到 (${x}, ${y}, ${z}) 了`);
+            await centerOnBlock(bot, x, z, isActive);
+            return;
+        }
+        if (!flight.ok) console.log(`🕊️ [任務步驟] 沒有用飛的（${flight.reason}），改用走的`);
+    }
 
     // ① 先把整條路線算完再走。pathfinder 預設「邊算邊走」：還沒算出路線時會先往
     //    「直線距離最接近目標的點」走，目標其實到不了的話，那個點就是牆邊，於是一直撞牆。
@@ -40,7 +54,7 @@ async function goToBlock(bot, [x, y, z], isActive) {
 }
 
 function createMovements(bot) {
-    const movements = new Movements(bot);
+    const movements = new TaskMovements(bot); // 有跳躍提升 II 時會規劃往上跳 2 格
     movements.canDig = false;
     movements.allow1by1towers = false;
     movements.scafoldingBlocks = [];

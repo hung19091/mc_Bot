@@ -8,6 +8,7 @@ const { sleep, withTimeout, haltBot, errorMessage } = require('../core/utils');
 const { pause } = require('./shared');
 const { craftInInventory } = require('./inventoryCraft');
 const { planAndWalk } = require('./movement');
+const { TaskMovements } = require('./pathMoves');
 
 const HARVEST_CONFIG = {
     reach: 4.5,             // 不用移動就能採的距離（從眼睛算）
@@ -396,7 +397,7 @@ async function walkAround(bot, block, isActive) {
 }
 
 async function walkNear(bot, block, range = 3, timeoutMs = HARVEST_CONFIG.gotoTimeoutMs) {
-    const movements = new Movements(bot);
+    const movements = new TaskMovements(bot);
     movements.canDig = false; // 不能挖：別把農場結構挖壞
     movements.allow1by1towers = false;
     movements.scafoldingBlocks = [];
