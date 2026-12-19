@@ -137,8 +137,8 @@ function horizontalDistance(bot, x, z) {
  * 面向目標直接往前走：樓梯、半磚由物理引擎自動踏上，卡住時跳一下。
  * @returns {Promise<boolean>} 是否走到目標那一格
  */
-async function walkStraightTo(bot, x, y, z, isActive) {
-    console.log(`🚶 [任務步驟] 最後一段改為直接走向 (${x}, ${y}, ${z})`);
+async function walkStraightTo(bot, x, y, z, isActive, { quiet = false } = {}) {
+    if (!quiet) console.log(`🚶 [任務步驟] 最後一段改為直接走向 (${x}, ${y}, ${z})`);
     const deadline = Date.now() + TASK_CONFIG.directWalkTimeoutMs;
     let lastPosition = bot.entity.position.clone();
     let stuckTicks = 0;
@@ -220,4 +220,4 @@ async function face(bot, [yawDeg, pitchDeg]) {
     console.log(`🧭 [任務步驟] 面向 ${yawDeg} / ${pitchDeg}`);
 }
 
-module.exports = { goToBlock, face, planAndWalk, stepOnto, isOnBlock, isCenteredOn };
+module.exports = { goToBlock, face, planAndWalk, stepOnto, isOnBlock, isCenteredOn, walkStraightTo };

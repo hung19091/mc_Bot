@@ -240,6 +240,20 @@ at: function findBreedingPair
 note: 幼年的不餵（看實體資料的 baby 欄位）。數量最多的動物優先，比較容易一直湊到一對。附近有動物但身上沒有牠們的食物時，私訊主人缺什麼。
 ```
 
+## 繁殖巡邏（breed + path）
+動物排成長長的兩排時，站定點餵不到全部。加上 `path: [[起點], [終點]]`：BOT 先尋路到起點，之後沿著路線**直走**來回，每 3 格停一站，把左右夠得到的成年動物一對一對餵完再往下走，走到底就掉頭。直走被擋住才改用尋路，還是過不去就提早掉頭。
+
+```code
+file: src/task/breeding.js
+at: function patrolStops
+note: 把路線切成一站一站（每段每 3 格一站，含頭尾），座標四捨五入成整數格。
+```
+
+```code
+file: src/task/breeding.js
+at: async function patrolLoop
+```
+
 ## 向箱子借東西（take）
 釣竿、飼料不用一直放在 BOT 身上：任務點旁邊擺一個箱子，掛上寫著「HIRO_NAGA 釣竿飼料區」的告示牌，`take` 步驟就會找到它、開箱拿，任務結束後放回同一個箱子。找告示牌和挖土的存倉、補給共用同一套 `findSignChest`。
 

@@ -4,7 +4,7 @@ const path = require('path');
 const { resolveBreedingAnimals, BREEDING_FOODS } = require('./breeding');
 
 const TASKS_PATH = path.resolve(__dirname, '../../tasks.js');
-const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via', 'stay', 'fixed', 'maxDepth', 'craft', 'store', 'rtp', 'dig']);
+const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via', 'stay', 'fixed', 'maxDepth', 'craft', 'store', 'rtp', 'dig', 'path']);
 const WATCH_DEBOUNCE_MS = 500; // 編輯器存檔常連發好幾個事件，等安靜下來再讀
 
 let currentRules = [];
@@ -166,6 +166,12 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
             }
             if (step.store !== undefined && step.store !== true) errors.push(`${stepLabel} store 要寫 true`);
             if (step.fish !== undefined && step.fish !== true) errors.push(`${stepLabel} fish 要寫 true`);
+            if (step.path !== undefined) {
+                if (step.breed === undefined) errors.push(`${stepLabel} path 只能用在 breed（繁殖巡邏）`);
+                if (!(Array.isArray(step.path) && step.path.length >= 2 && step.path.every(isCoords))) {
+                    errors.push(`${stepLabel} path 要寫至少兩個座標，例如 [[x, y, z], [x, y, z]]`);
+                }
+            }
             if (step.breed !== undefined && !resolveBreedingAnimals(step.breed)) {
                 errors.push(`${stepLabel} breed 要寫 true（任何動物）或動物名稱陣列，可用：${Object.keys(BREEDING_FOODS).join('、')}`);
             }

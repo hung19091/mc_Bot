@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { Vec3 } = require('vec3');
-const { resolveBreedingAnimals, findBreedingPair, isBaby } = require('./breeding');
+const { resolveBreedingAnimals, findBreedingPair, isBaby, patrolStops } = require('./breeding');
 
 const registry = require('prismarine-registry')('1.20.4');
 const BABY_INDEX = registry.entitiesByName.cow.metadataKeys.indexOf('baby');
@@ -54,4 +54,10 @@ test('findBreedingPair：有動物但身上沒有牠們的食物時說缺什麼'
     const plan = findBreedingPair(bot, { names: ['pig'], radius: 4, fedAt: new Map() });
     assert.strictEqual(plan.reason, 'no-food');
     assert.ok(plan.detail.includes('carrot'));
+});
+
+test('patrolStops：路線每 3 格切一站，含頭尾', () => {
+    assert.deepStrictEqual(patrolStops([[0, 64, 0], [0, 64, 15]]),
+        [[0, 64, 0], [0, 64, 3], [0, 64, 6], [0, 64, 9], [0, 64, 12], [0, 64, 15]]);
+    assert.deepStrictEqual(patrolStops([[0, 64, 0], [1, 64, 0]]), [[0, 64, 0], [1, 64, 0]]);
 });

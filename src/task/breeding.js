@@ -1,17 +1,20 @@
 // 定點繁殖：站在動物圍欄旁，拿對應的食物餵夠得到的成年動物，一次餵同種的兩隻讓牠們生小孩，
 // 直到任務系統叫停。不走進圍欄：動物會擠來擠去，站在定點等牠們晃過來就好。
+// 動物排成長長的圍欄時用 path：沿著路線直走來回巡，每走幾格停下來把左右夠得到的都餵一輪。
 //
 // 伺服器不會告訴我們哪隻動物還在繁殖冷卻，所以自己記：餵過的動物 5 分鐘內不再餵。
 // 幼年動物不餵（餵了只會長大快一點，浪費食物）。
 const { sleep, errorMessage, haltBot, notifyMaster } = require('../core/utils');
-const { stepOnto, isOnBlock } = require('./movement');
+const { stepOnto, isOnBlock, goToBlock, walkStraightTo } = require('./movement');
 
 const BREEDING_CONFIG = {
     reach: 4,                   // 站著不動能餵到的距離（從眼睛到動物身體中心）
     breedCooldownMs: 5 * 60 * 1000 + 5000, // 原版生完小孩 5 分鐘內不能再繁殖
     feedPauseMs: 300,           // 餵完一隻等一下再餵下一隻
     waitMs: 2000,               // 沒得餵時，隔多久再看
-    reportEveryMs: 60000
+    reportEveryMs: 60000,
+    patrolStepBlocks: 3,        // path 巡邏：每走這麼多格停下來餵一輪
+    patrolMaxFeedsPerStop: 20   // 一站最多餵幾對，避免卡在同一站
 };
 
 // 動物 → 繁殖食物（前面的優先用）。只收「不用先馴服」的動物。
@@ -49,10 +52,11 @@ function resolveBreedingAnimals(animals) {
 
 /**
  * @param {import('mineflayer').Bot} bot
- * @param {{animals?: true|string[], radius?: number, standAt?: number[]|null}} options
+ * @param {{animals?: true|string[], radius?: number, standAt?: number[]|null, path?: number[][]|null}} options
+ *   path：巡邏路線（至少兩個 [x, y, z]），沿線直走來回、每幾格停下來餵；有 path 時不管 standAt
  * @returns {boolean}
  */
-function startBreedingLoop(bot, { animals = true, radius = BREEDING_CONFIG.reach, standAt = null } = {}) {
+function startBreedingLoop(bot, { animals = true, radius = BREEDING_CONFIG.reach, standAt = null, path = null } = {}) {
     stopBreedingLoop();
     const names = resolveBreedingAnimals(animals);
     if (!names) {
@@ -63,9 +67,11 @@ function startBreedingLoop(bot, { animals = true, radius = BREEDING_CONFIG.reach
     const myGeneration = ++generation;
     running = true;
     const isActive = () => running && generation === myGeneration;
-    console.log(`🐄 [繁殖] 開始餵 ${radius} 格內的成年動物（${animals === true ? '任何認得的動物' : names.join('、')}）`);
+    const stops = path ? patrolStops(path) : null;
+    console.log(`🐄 [繁殖] 開始餵 ${radius} 格內的成年動物（${animals === true ? '任何認得的動物' : names.join('、')}）`
+        + (stops ? `，沿路線來回巡邏（${stops.length} 站）` : ''));
 
-    breedingLoop(bot, { names, radius, standAt }, isActive)
+    breedingLoop(bot, { names, radius, standAt, stops }, isActive)
         .catch((err) => console.error('❌ [繁殖] 意外結束：', errorMessage(err)))
         .finally(() => {
             if (generation === myGeneration) running = false;
@@ -80,69 +86,148 @@ function stopBreedingLoop() {
     console.log('🛑 [繁殖] 已停止。');
 }
 
-async function breedingLoop(bot, { names, radius, standAt }, isActive) {
-    const fedAt = new Map(); // 實體 id → 上次餵的時間
-    let pairs = 0;
-    let lastReportAt = Date.now();
-    let waitingFor = '';
-    let noFoodNotified = false;
+/**
+ * 把巡邏路線切成一站一站：每段每 patrolStepBlocks 格一站（含頭尾），座標取整數。
+ * @param {number[][]} path
+ * @returns {number[][]}
+ */
+function patrolStops(path) {
+    const stops = [path[0].map(Math.round)];
+    for (let i = 1; i < path.length; i++) {
+        const [ax, ay, az] = path[i - 1];
+        const [bx, by, bz] = path[i];
+        const length = Math.hypot(bx - ax, bz - az);
+        const count = Math.max(1, Math.round(length / BREEDING_CONFIG.patrolStepBlocks));
+        for (let k = 1; k <= count; k++) {
+            const t = k / count;
+            stops.push([Math.round(ax + (bx - ax) * t), Math.round(ay + (by - ay) * t), Math.round(az + (bz - az) * t)]);
+        }
+    }
+    return stops;
+}
 
+async function breedingLoop(bot, { names, radius, standAt, stops }, isActive) {
+    const state = {
+        fedAt: new Map(), // 實體 id → 上次餵的時間
+        pairs: 0,
+        lastReportAt: Date.now(),
+        waitingFor: '',
+        noFoodNotified: false
+    };
     const wait = async (reason) => {
-        if (waitingFor !== reason) console.log(`⏳ [繁殖] ${reason}`);
-        waitingFor = reason;
+        if (state.waitingFor !== reason) console.log(`⏳ [繁殖] ${reason}`);
+        state.waitingFor = reason;
         await sleep(BREEDING_CONFIG.waitMs);
     };
+    const context = { names, radius, state, wait };
+
+    if (stops) {
+        await patrolLoop(bot, stops, context, isActive);
+        return;
+    }
 
     while (isActive()) {
-        if (Date.now() - lastReportAt >= BREEDING_CONFIG.reportEveryMs) {
-            console.log(`📊 [繁殖] 已餵 ${pairs} 對`);
-            lastReportAt = Date.now();
-        }
-
         if (standAt && !isOnBlock(bot, ...standAt)) {
             haltBot(bot);
             if (!(await stepOnto(bot, standAt, isActive))) await wait('離圍欄太遠或被擋住，等待回到附近...');
             continue;
         }
-
-        const now = Date.now();
-        for (const [id, time] of fedAt) {
-            if (now - time > BREEDING_CONFIG.breedCooldownMs || !bot.entities[id]) fedAt.delete(id);
-        }
-
-        const plan = findBreedingPair(bot, { names, radius, fedAt });
-        if (plan.reason === 'no-food') {
-            if (!noFoodNotified) {
-                notifyMaster(bot, `🐄 身上沒有附近動物吃的食物（${plan.detail}），繁殖任務暫停，請補給 BOT。`);
-                noFoodNotified = true;
-            }
-            await wait(`身上沒有食物（${plan.detail}），等待補給...`);
-            continue;
-        }
-        noFoodNotified = false;
-        if (!plan.pair) {
-            await wait('夠得到的地方沒有兩隻可以繁殖的同種成年動物，等牠們冷卻或晃過來...');
-            continue;
-        }
-
-        waitingFor = '';
-        bot.clearControlStates();
-        let fed = 0;
-        for (const animal of plan.pair) {
-            if (!isActive()) return;
-            try {
-                await feed(bot, animal, plan.food);
-                fedAt.set(animal.id, Date.now());
-                fed += 1;
-            } catch (err) {
-                if (!isActive()) return;
-                console.log(`⚠️ [繁殖] 餵 ${animal.name} 失敗：${errorMessage(err)}`);
-                fedAt.set(animal.id, Date.now()); // 先跳過這隻，避免一直卡在同一隻
-            }
-            await sleep(BREEDING_CONFIG.feedPauseMs);
-        }
-        if (fed === 2) pairs += 1;
+        const result = await feedOnePair(bot, context, isActive);
+        if (result === 'no-pair') await wait('夠得到的地方沒有兩隻可以繁殖的同種成年動物，等牠們冷卻或晃過來...');
     }
+}
+
+/**
+ * 沿路線來回：走到一站 → 把夠得到的都餵完 → 直走到下一站；走到底就掉頭。
+ * 直走被擋住時改用尋路，還是過不去就掉頭。
+ */
+async function patrolLoop(bot, stops, context, isActive) {
+    try {
+        await goToBlock(bot, stops[0], isActive); // 從傳送點走到路線起點
+    } catch (err) {
+        console.log(`❌ [繁殖] 走不到巡邏路線起點：${errorMessage(err)}`);
+        notifyMaster(bot, `🐄 繁殖巡邏走不到路線起點 (${stops[0].join(', ')})，請檢查 path 或在前面加 goto。`);
+        return;
+    }
+    let index = 0;
+    let direction = 1;
+    while (isActive()) {
+        // 在這一站把夠得到的都餵完（或身上沒食物時等補給）
+        for (let i = 0; i < BREEDING_CONFIG.patrolMaxFeedsPerStop && isActive(); i++) {
+            const result = await feedOnePair(bot, context, isActive);
+            if (result === 'no-pair') break;
+        }
+        if (!isActive()) return;
+
+        if (stops.length === 1) {
+            await context.wait('巡邏路線只有一站，原地等動物冷卻...');
+            continue;
+        }
+        let next = index + direction;
+        if (next < 0 || next >= stops.length) {
+            direction = -direction;
+            next = index + direction;
+        }
+        const [x, y, z] = stops[next];
+        let arrived = await walkStraightTo(bot, x, y, z, isActive, { quiet: true });
+        if (!arrived && isActive()) {
+            try {
+                await goToBlock(bot, stops[next], isActive);
+                arrived = true;
+            } catch (err) {
+                console.log(`⚠️ [繁殖] 走不到 (${x}, ${y}, ${z})，掉頭：${errorMessage(err)}`);
+            }
+        }
+        if (!isActive()) return;
+        if (arrived) index = next;
+        else direction = -direction;
+    }
+}
+
+/**
+ * 找一對夠得到的動物餵下去。
+ * @returns {Promise<'fed'|'no-pair'|'no-food'>}
+ */
+async function feedOnePair(bot, { names, radius, state, wait }, isActive) {
+    if (Date.now() - state.lastReportAt >= BREEDING_CONFIG.reportEveryMs) {
+        console.log(`📊 [繁殖] 已餵 ${state.pairs} 對`);
+        state.lastReportAt = Date.now();
+    }
+    const now = Date.now();
+    for (const [id, time] of state.fedAt) {
+        if (now - time > BREEDING_CONFIG.breedCooldownMs || !bot.entities[id]) state.fedAt.delete(id);
+    }
+
+    const plan = findBreedingPair(bot, { names, radius, fedAt: state.fedAt });
+    if (plan.reason === 'no-food') {
+        if (!state.noFoodNotified) {
+            notifyMaster(bot, `🐄 身上沒有附近動物吃的食物（${plan.detail}），繁殖任務暫停，請補給 BOT。`);
+            state.noFoodNotified = true;
+        }
+        await wait(`身上沒有食物（${plan.detail}），等待補給...`);
+        return 'no-food';
+    }
+    state.noFoodNotified = false;
+    if (!plan.pair) return 'no-pair';
+
+    state.waitingFor = '';
+    bot.clearControlStates();
+    let fed = 0;
+    for (const animal of plan.pair) {
+        if (!isActive()) return 'fed';
+        try {
+            await feed(bot, animal, plan.food);
+            state.fedAt.set(animal.id, Date.now());
+            fed += 1;
+        } catch (err) {
+            if (!isActive()) return 'fed';
+            console.log(`⚠️ [繁殖] 餵 ${animal.name} 失敗：${errorMessage(err)}`);
+            state.fedAt.set(animal.id, Date.now()); // 先跳過這隻，避免一直卡在同一隻
+        }
+        await sleep(BREEDING_CONFIG.feedPauseMs);
+    }
+    if (fed === 2) state.pairs += 1;
+    return 'fed';
 }
 
 async function feed(bot, animal, foodName) {
@@ -196,4 +281,4 @@ function findBreedingPair(bot, { names, radius, fedAt }) {
     return {};
 }
 
-module.exports = { startBreedingLoop, stopBreedingLoop, resolveBreedingAnimals, findBreedingPair, isBaby, BREEDING_FOODS };
+module.exports = { startBreedingLoop, stopBreedingLoop, resolveBreedingAnimals, findBreedingPair, isBaby, patrolStops, BREEDING_FOODS };

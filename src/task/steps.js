@@ -104,7 +104,7 @@ async function runStepList(bot, steps, isActive, borrowed) {
         } else if (step.fish) {
             fishing.startFishingLoop(bot, { standAt, autoAim: !faced });
         } else if (step.breed) {
-            if (!breeding.startBreedingLoop(bot, { animals: step.breed, radius: step.radius, standAt })) {
+            if (!breeding.startBreedingLoop(bot, { animals: step.breed, radius: step.radius, standAt, path: step.path })) {
                 throw new Error(`breed 步驟設定錯誤：${JSON.stringify(step)}`);
             }
         } else if (step.wait === undefined) {
