@@ -10,6 +10,7 @@ const { reloadTaskRules, watchTaskRules } = require('./src/task/taskRules');
 const { installSidebarTracker } = require('./src/core/scoreboard');
 const { chatToText } = require('./src/core/windowText');
 const { installFlightTracker } = require('./src/task/flight');
+const { installPlayerInputSync } = require('./src/core/playerInput');
 
 // 1.20.4 的「震動」粒子（幽匿感測器）封包格式和 minecraft-protocol 對不上，每個都會印一行
 // 「Chunk size is … partial packet … world_particles」。粒子只是視覺效果，對 BOT 沒影響，只擋這一種；
@@ -39,6 +40,7 @@ function createBotInstance() {
   bot.loadPlugin(pathfinder);
   installSidebarTracker(bot);
   installFlightTracker(bot);
+  installPlayerInputSync(bot);
   installBotEventHandlers(bot);
   return bot;
 }

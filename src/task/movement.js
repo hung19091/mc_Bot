@@ -95,9 +95,13 @@ function movementInfo(bot, x, y, z) {
         }
         return names.join(' ');
     };
+    // 伺服器設定的跳躍力量（1.20.5 以後才有這個屬性，原版 0.42；1.20.4 連線看不到）
+    const attributes = (bot.entity && bot.entity.attributes) || {};
+    const jumpKey = Object.keys(attributes).find((key) => /jump/i.test(key));
+    const jumpText = jumpKey ? `跳躍力量 ${attributes[jumpKey].value}；` : '';
     const walk = lastStraightWalk;
     const walkText = walk ? `直走時按了 ${walk.jumps} 次跳、最高跳起 ${(walk.maxY - walk.startY).toFixed(2)} 格、被伺服器拉回 ${walk.pulledBack} 次；` : '';
-    return `（目標比 BOT 高 ${rise.toFixed(1)} 格；跳躍提升：${level > 0 ? `${level} 級` : '沒有'}；${walkText}`
+    return `（連線版本 ${bot.version}；目標比 BOT 高 ${rise.toFixed(1)} 格；跳躍提升：${level > 0 ? `${level} 級` : '沒有'}；${jumpText}${walkText}`
         + `${canFly(bot) ? `伺服器准飛${lastFlightFailure ? `，但飛不成：${lastFlightFailure}` : ''}` : '伺服器沒開放飛行'}）`
         + ` BOT 這排 (${feet.x}, ${feet.z})：${column(feet.x, feet.z)}`
         + `；目標這排 (${x}, ${z})：${column(x, z)}`;
