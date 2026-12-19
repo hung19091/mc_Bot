@@ -6,7 +6,8 @@ const { goals: { GoalNear }, Movements } = require('mineflayer-pathfinder');
 const { Vec3 } = require('vec3');
 const { sleep, withTimeout, haltBot, errorMessage } = require('../core/utils');
 const { pause } = require('./shared');
-const { craftInInventory } = require('./inventoryCraft');
+const { craftInInventory, craftInTable } = require('./inventoryCraft');
+const { openPortableTable, PORTABLE_TABLE_CONFIG } = require('./portableTable');
 const { planAndWalk } = require('./movement');
 const { TaskMovements } = require('./pathMoves');
 
@@ -362,19 +363,26 @@ async function collectDrops(bot, position, isActive) {
  * @param {{logLabel?: string, craftOnce?: (bot: object, recipe: object) => Promise<number>}} [options]
  *   craftOnce：合成一批、回傳做了幾份（給測試替換）
  */
-async function craftAll(bot, itemName, { logLabel = label, craftOnce = craftInInventory } = {}) {
+async function craftAll(bot, itemName, { logLabel = label, craftOnce = craftInInventory, openTable = openPortableTable, tableCraft = craftInTable } = {}) {
     const item = bot.registry.itemsByName[itemName];
     let crafted = 0;
     for (let i = 0; i < HARVEST_CONFIG.craftMaxPerRound; i++) {
-        const [recipe] = bot.recipesFor(item.id, null, 1, null); // null：不用工作台，背包 2×2 就能合
+        let [recipe] = bot.recipesFor(item.id, null, 1, null); // null：不用工作台，背包 2×2 就能合
+        if (!recipe && hasItem(bot, PORTABLE_TABLE_CONFIG.item)) {
+            [recipe] = bot.recipesFor(item.id, null, 1, true); // 3×3 配方：身上有工作台就用隨身工作台
+        }
         if (!recipe) break;
         let made = 0;
         try {
-            made = await withTimeout(craftOnce(bot, recipe), HARVEST_CONFIG.craftTimeoutMs, '合成逾時');
+            made = recipe.requiresTable
+                ? await withTimeout(craftWithTable(bot, recipe, openTable, tableCraft, logLabel), HARVEST_CONFIG.craftTimeoutMs * 4, '合成逾時')
+                : await withTimeout(craftOnce(bot, recipe), HARVEST_CONFIG.craftTimeoutMs, '合成逾時');
         } catch (err) {
             console.log(`⚠️ [${logLabel}] 合成 ${itemName} 失敗：${errorMessage(err)}`);
+            if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
             break;
         }
+        if (made === null) break; // 工作台打不開，已經印過原因
         if (!made) {
             console.log(`⚠️ [${logLabel}] 合成 ${itemName} 沒成功（結果格沒出現，材料已收回背包）`);
             break;
@@ -383,6 +391,22 @@ async function craftAll(bot, itemName, { logLabel = label, craftOnce = craftInIn
     }
     if (crafted > 0) console.log(`🔨 [${logLabel}] 合成了 ${crafted} 份 ${itemName}`);
     return crafted;
+}
+
+const hasItem = (bot, name) => bot.inventory.items().some((it) => it.name === name);
+
+/** 打開隨身工作台，一批接一批合成到材料不夠，再關掉視窗（關的時候背包內容會抄回 bot.inventory）。打不開回傳 null。 */
+async function craftWithTable(bot, recipe, openTable, tableCraft, logLabel) {
+    const window = await openTable(bot);
+    if (!window) {
+        console.log(`⚠️ [${logLabel}] 拿著工作台 Shift + 左鍵沒有打開工作台視窗`);
+        return null;
+    }
+    try {
+        return await tableCraft(bot, recipe, window);
+    } finally {
+        if (bot.currentWindow === window) bot.closeWindow(window);
+    }
 }
 
 /**

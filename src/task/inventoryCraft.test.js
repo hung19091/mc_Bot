@@ -125,3 +125,85 @@ test('craftInInventory：材料不夠回傳 0，背包不變', async () => {
         restore();
     }
 });
+
+// ── 工作台 3×3（隨身工作台打開的視窗）──
+const { craftInTable } = require('./inventoryCraft');
+const COBBLE = registry.itemsByName.cobblestone.id;
+const FURNACE = registry.itemsByName.furnace.id;
+const C = { id: COBBLE };
+const E = { id: -1 };
+const FURNACE_RECIPE = { requiresTable: true, inShape: [[C, C, C], [C, E, C], [C, C, C]], result: { id: FURNACE, count: 1 } };
+const RING = [1, 2, 3, 4, 6, 7, 8, 9];
+
+/** 假工作台視窗：0 結果格、1–9 合成格、10–45 背包；擺成熔爐的圈就出熔爐。 */
+function createTableBot(...cobbleStacks) {
+    const item = (type, count) => ({ type, count, stackSize: 64 });
+    const slots = new Array(46).fill(null);
+    cobbleStacks.forEach((n, i) => { slots[10 + i] = item(COBBLE, n); });
+    const window = { slots, selectedItem: null, inventoryStart: 10, inventoryEnd: 46 };
+    const refresh = () => {
+        const ring = RING.every((s) => slots[s] && slots[s].type === COBBLE) && !slots[5];
+        slots[0] = ring ? item(FURNACE, 1) : null;
+    };
+    const store = (moving) => {
+        for (let s = 10; s < 46 && moving.count > 0; s++) {
+            if (slots[s] && slots[s].type === moving.type) {
+                const add = Math.min(64 - slots[s].count, moving.count);
+                slots[s].count += add; moving.count -= add;
+            }
+        }
+        for (let s = 10; s < 46 && moving.count > 0; s++) {
+            if (!slots[s]) { slots[s] = item(moving.type, moving.count); moving.count = 0; }
+        }
+    };
+    const bot = {
+        currentWindow: window,
+        clickWindow(slot, button, mode) {
+            const here = slots[slot];
+            if (mode === 1) {
+                if (slot === 0 && here) {
+                    const times = Math.min(...RING.map((s) => slots[s].count));
+                    for (const s of RING) { slots[s].count -= times; if (slots[s].count === 0) slots[s] = null; }
+                    store({ type: FURNACE, count: times });
+                } else if (here) { store({ ...here }); slots[slot] = null; }
+            } else if (button === 1 && window.selectedItem) {
+                if (!here) slots[slot] = item(window.selectedItem.type, 0);
+                slots[slot].count += 1;
+                window.selectedItem.count -= 1;
+                if (window.selectedItem.count === 0) window.selectedItem = null;
+            } else {
+                [slots[slot], window.selectedItem] = [window.selectedItem, here];
+            }
+            refresh();
+            return slot >= 0 && slot <= 9 && mode !== 1 ? new Promise(() => {}) : Promise.resolve();
+        }
+    };
+    return { bot, window };
+}
+
+const countIn = (window, type) => window.slots.slice(10).filter((it) => it && it.type === type).reduce((n, it) => n + it.count, 0);
+
+test('planGrid：熔爐在 3×3 擺一圈、中間空著；背包 2×2 放不下', () => {
+    assert.deepStrictEqual(planGrid(FURNACE_RECIPE, 3).map((p) => p.slot), RING);
+    assert.strictEqual(planGrid(FURNACE_RECIPE, 2), null);
+});
+
+test('craftInTable：鵝卵石 8 組一次做 64 個熔爐；剩下的再做一批', async () => {
+    const restore = fastClicks();
+    try {
+        const { bot, window } = createTableBot(64, 64, 64, 64, 64, 64, 64, 64, 20);
+        const made = await craftInTable(bot, FURNACE_RECIPE, window);
+        assert.strictEqual(made, 66); // 第一批 64，剩 20 個再做 2 個
+        assert.strictEqual(countIn(window, FURNACE), 66);
+        assert.strictEqual(countIn(window, COBBLE), 4);
+        assert.ok(RING.every((s) => !window.slots[s]));
+    } finally {
+        restore();
+    }
+});
+
+test('craftInTable：不到 8 個鵝卵石就不做', async () => {
+    const { bot, window } = createTableBot(7);
+    assert.strictEqual(await craftInTable(bot, FURNACE_RECIPE, window), 0);
+    assert.strictEqual(countIn(window, COBBLE), 7);
+});

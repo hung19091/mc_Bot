@@ -116,11 +116,47 @@ test('craftAll：材料夠就一份一份合成，不夠就停', async () => {
     let stones = 9;
     const bot = {
         registry,
+        inventory: { items: () => [] },
         recipesFor: () => (stones >= 4 ? [{ id: 'bricks' }] : [])
     };
     const craftOnce = async () => { stones -= 4; return 1; };
     assert.strictEqual(await craftAll(bot, 'end_stone_bricks', { craftOnce }), 2);
     assert.strictEqual(stones, 1);
+});
+
+test('craftAll：3×3 配方（熔爐）身上有工作台就打開隨身工作台合成，做完關掉', async () => {
+    let cobblestone = 20;
+    let closed = 0;
+    const table = { id: 'table-window' };
+    const bot = {
+        registry,
+        currentWindow: null,
+        inventory: { items: () => [{ name: 'crafting_table' }] },
+        // 不用工作台的配方沒有；要工作台的才有
+        recipesFor: (id, meta, count, withTable) => (withTable && cobblestone >= 8 ? [{ requiresTable: true }] : []),
+        closeWindow: (window) => { closed += 1; if (bot.currentWindow === window) bot.currentWindow = null; }
+    };
+    const openTable = async () => { bot.currentWindow = table; return table; };
+    const tableCraft = async (b, recipe, window) => {
+        assert.strictEqual(window, table);
+        const made = Math.floor(cobblestone / 8);
+        cobblestone -= made * 8;
+        return made;
+    };
+    assert.strictEqual(await craftAll(bot, 'furnace', { openTable, tableCraft }), 2);
+    assert.strictEqual(cobblestone, 4);
+    assert.strictEqual(closed, 1);
+    assert.strictEqual(bot.currentWindow, null);
+});
+
+test('craftAll：沒有工作台就不碰 3×3 配方', async () => {
+    const bot = {
+        registry,
+        inventory: { items: () => [] },
+        recipesFor: (id, meta, count, withTable) => (withTable ? [{ requiresTable: true }] : [])
+    };
+    const openTable = async () => assert.fail('不該打開工作台');
+    assert.strictEqual(await craftAll(bot, 'furnace', { openTable }), 0);
 });
 
 test('randomTeleport：位置有移動才回傳新中心，沒動回傳 null', async () => {

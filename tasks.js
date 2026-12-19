@@ -36,6 +36,7 @@
 //                                                 rtp: true 附近 30 秒找不到可挖的、或連續 5 次失敗，就自動 /rtp 換地方（至少隔 1 分鐘）
 //                                                 maxDepth／craft／rtp 只能用在 dig；mature／notOn／fixed 只能用在 harvest
 //   { craft: 'polished_basalt' }                  原地合成：站著不動，素材送到身邊自動撿起，夠了就用背包 2×2 合成，直到任務結束
+//                                                 3×3 配方（例如 furnace）要身上有工作台：拿著工作台 Shift + 左鍵開隨身工作台合成（前面用 take 借）
 //                                                 （前面用 stay 站好位置；不用工作台的配方才行）
 //   { store: true }                               回基地把身上雜物存進倉儲箱（工具、牛排、釣竿留在身上）
 //                                                 只適合放在最前面（出發前清背包）。任務完成後存倉請在規則寫 storeAfter: true，
@@ -118,6 +119,24 @@ module.exports = [
             { goto: [-8623, 100, 2218], face: [-90, 32.3] },
             { stay: [-8617, 100, 2218], face: [-87.2, 50.6] },  // 站在這格不動，被推開會踏回來
             { craft: 'polished_basalt' }  // 原地撿玄武岩，每湊滿 4 個就合成磨製玄武岩
+        ]
+    },
+    {
+        match: '破壞 鵝卵石',
+        steps: [
+            { cmd: '/warp HIRO_QQX_3', wait: 5 }
+        ]
+    },
+    {
+        match: '合成物品時消耗 鵝卵石',
+        storeAfter: true,  // 任務完成、抽獎發完才回基地存倉
+        steps: [
+            { store: true },
+            // 熔爐要 3×3 合成：先去裝備區借工作台（身上有就不拿），手拿工作台 Shift + 左鍵就能原地合成，抽獎發完自動還回去
+            { take: ['crafting_table'], sign: '裝備區', via: '/warp HIRO_QQX_2', first: true, skipIfHave: true },
+            { cmd: '/warp Renwei123_4', wait: 5 },
+            { stay: [-8638, 101, 2208], face: [91.4, 60.5] },  // 站在這格不動，被推開會踏回來
+            { craft: 'furnace' }  // 撿鵝卵石，滿 8 個就合成熔爐，直到任務結束
         ]
     },
     {
