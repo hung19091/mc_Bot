@@ -405,7 +405,7 @@ why: 一對生一隻，4 頭剛好兩對；生完 5 分鐘內不能再繁殖。�
 ```code
 file: src/task/steps.js
 at: function countForTask
-note: 讀不到側邊欄的進度就讓這一步失敗（1 分鐘後重來），不會亂拿整箱。
+note: 讀不到側邊欄的進度就讓這一步失敗（1 分鐘後重來），不會亂拿整箱。私訊 test 試跑時側邊欄沒有這個任務，所以不讀，一律拿 256 個（`TEST_TASK_COUNT`）。
 ```
 
 ## 把視窗印出來

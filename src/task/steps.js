@@ -32,19 +32,20 @@ function stopWorkers() {
  * @param {object[]} steps
  * @param {() => boolean} isActive
  * @param {{chest: number[], names: string[], warp: string|null}[]} [borrowed] take 步驟借來的東西記在這裡，任務結束後歸還
+ * @param {{test?: boolean}} [options] test：試跑（沒有真的接任務），take 的 count: 'task' 一律拿 TEST_TASK_COUNT 個
  */
-async function runSteps(bot, steps, isActive, borrowed = []) {
+async function runSteps(bot, steps, isActive, borrowed = [], options = {}) {
     // 指令可能跳出選單視窗，整個印出來，方便設定 click 步驟
     const onWindowOpen = (window) => logWindow(bot, window, '任務步驟');
     bot.on('windowOpen', onWindowOpen);
     try {
-        await runStepList(bot, steps, isActive, borrowed);
+        await runStepList(bot, steps, isActive, borrowed, options);
     } finally {
         bot.removeListener('windowOpen', onWindowOpen);
     }
 }
 
-async function runStepList(bot, steps, isActive, borrowed) {
+async function runStepList(bot, steps, isActive, borrowed, { test = false } = {}) {
     let standAt = null;
     let faced = false; // 有用 face 指定過方向，釣魚就不自動找水面
     let lastCmd = null; // 最近一次送出的指令（通常是 /warp），take 歸還時用來傳送回箱子
@@ -104,7 +105,12 @@ async function runStepList(bot, steps, isActive, borrowed) {
                 throw new Error(`attack 步驟設定錯誤：${JSON.stringify(step)}`);
             }
         } else if (step.take) {
-            const count = step.count === 'task' ? countForTask(bot, step.take) : step.count;
+            let count = step.count;
+            if (count === 'task') {
+                // 試跑時側邊欄沒有這個任務，直接拿固定數量
+                count = test ? TEST_TASK_COUNT : countForTask(bot, step.take);
+                if (test) console.log(`🧪 [試跑] take 的 count 寫 task，試跑直接拿 ${count} 個 ${step.take.join('、')}`);
+            }
             if (count === 0) continue; // 身上的已經夠任務用了
             const record = await takeFromChest(bot, {
                 names: step.take, chest: step.chest, sign: step.sign, count,
@@ -128,6 +134,7 @@ async function runStepList(bot, steps, isActive, borrowed) {
 }
 
 const STACK_SIZE = 64;
+const TEST_TASK_COUNT = 256; // 試跑時 count: 'task' 拿的數量
 
 /**
  * take 的 count: 'task'：照側邊欄任務還差多少來拿（例如「合成物品時消耗 鵝卵石 0 / 256」就是 256），

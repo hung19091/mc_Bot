@@ -75,7 +75,7 @@ async function runTaskTest(bot, rule, seconds, reply) {
 
     console.log(`🧪 [試跑] 開始：${label}，${seconds} 秒後結束`);
     try {
-        await runSteps(bot, rule.steps, isActive, borrowed);
+        await runSteps(bot, rule.steps, isActive, borrowed, { test: true });
         // 步驟都送出了，背景工作（採收、釣魚…）繼續跑到時間到
         if (isActive()) console.log('🧪 [試跑] 步驟都執行完了，背景工作繼續跑到時間結束');
         await pause(Math.max(0, deadline - Date.now()), isActive);
