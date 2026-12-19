@@ -132,6 +132,14 @@ at: async function depositStorableItems
 note: 一件都存不進去才判定「倉儲箱已滿」；存進一部分只會提醒，背包不再是滿的就繼續工作。
 ```
 
+左手（副手，背包視窗第 45 格）不算在 `bot.inventory.items()` 裡，開箱子時的視窗也看不到它，所以存倉前要先把左手的東西移回背包空格。背包滿了移不了，就先存一輪、空出位子再移再存。核心物資（工具、牛排、釣竿）拿在左手的話不動。
+
+```code
+file: src/mining/storage.js
+at: async function moveOffhandToInventory
+note: 自己點兩下（拿起左手 → 放到空格），每下最多等 0.15 秒，最後跟伺服器對一次；不用 bot.unequip，它等伺服器回應會卡住。
+```
+
 ```quiz
 q: 裝備箱沒有十字鎬了。BOT 補給時會怎樣？
 - 一直重試直到有貨

@@ -5,13 +5,49 @@ const { isProtectedItem, isInventoryFull } = require('../core/items');
 const { sleep, errorMessage, notifyMaster } = require('../core/utils');
 
 const STORAGE_CONFIG = {
-    depositPauseMs: 200
+    depositPauseMs: 200,
+    clickWaitMs: 150,   // 移副手時每點一下最多等伺服器回應這麼久（這台伺服器有時不回，不能一直等）
+    syncWaitMs: 2000
 };
+
+const OFFHAND_SLOT = 45;        // 背包視窗的左手（副手）格
+const INVENTORY_SLOTS = [9, 45]; // 主背包＋快捷欄：9–44（不含 45）
 
 const CHEST_FULL_REASON = '倉儲箱已滿';
 
 function getStorableItems(bot) {
     return bot.inventory.items().filter((item) => !isProtectedItem(item.name));
+}
+
+/** 左手拿著要存的東西（不是核心物資）就回傳它。bot.inventory.items() 不含左手，箱子視窗也看不到左手。 */
+function storableOffhand(bot) {
+    const item = bot.inventory.slots ? bot.inventory.slots[OFFHAND_SLOT] : null;
+    return item && !isProtectedItem(item.name) ? item : null;
+}
+
+async function quickClick(bot, slot) {
+    const clicking = bot.clickWindow(slot, 0, 0).catch(() => {});
+    await Promise.race([clicking, sleep(STORAGE_CONFIG.clickWaitMs)]);
+}
+
+/**
+ * 把左手的東西移到背包空格，存倉時才存得到。背包沒空格就不動，回傳 false。
+ * 不用 bot.unequip：它每點一下都等伺服器回應，這台伺服器有時不回會卡住。
+ */
+async function moveOffhandToInventory(bot) {
+    const item = storableOffhand(bot);
+    if (!item) return true;
+    if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
+    const [start, end] = INVENTORY_SLOTS;
+    const empty = bot.inventory.firstEmptySlotRange(start, end);
+    if (empty == null) return false;
+    console.log(`🤚 [儲存] 左手拿著 ${item.name} x${item.count}，先移到背包再存`);
+    await quickClick(bot, OFFHAND_SLOT); // 拿起左手的東西
+    await quickClick(bot, empty);        // 放到背包空格
+    if (typeof bot._syncWindow === 'function') {
+        await Promise.race([bot._syncWindow(bot.inventory).catch(() => {}), sleep(STORAGE_CONFIG.syncWaitMs)]);
+    }
+    return !storableOffhand(bot);
 }
 
 /**
@@ -51,9 +87,11 @@ async function depositStorableItems(chest, items, isCancelled) {
  * @param {() => boolean} [isCancelled]
  * @returns {Promise<boolean>} 存完後背包已不再是滿的才回傳 true
  */
-async function storeAllItemsToSignChest(bot, keyword = STORAGE_SIGN_KEYWORD, isCancelled = () => false) {
+async function storeAllItemsToSignChest(bot, keyword = STORAGE_SIGN_KEYWORD, isCancelled = () => false, offhandRetry = true) {
     try {
-        if (getStorableItems(bot).length === 0) {
+        // 左手的東西也要存：先移到背包。背包滿了移不了，就先存一輪、空出位子再移再存
+        const offhandMoved = await moveOffhandToInventory(bot);
+        if (getStorableItems(bot).length === 0 && offhandMoved) {
             console.log('ℹ️ [儲存] 身上沒有需要存放的物品。');
             return true;
         }
@@ -77,6 +115,9 @@ async function storeAllItemsToSignChest(bot, keyword = STORAGE_SIGN_KEYWORD, isC
             return false;
         }
         if (result.ok) {
+            if (!offhandMoved && offhandRetry && storableOffhand(bot)) {
+                return storeAllItemsToSignChest(bot, keyword, isCancelled, false); // 背包空出來了，再處理左手
+            }
             // 成功時不私訊主人，避免洗版
             console.log('🎉 [儲存] 身上物品已存入倉儲箱！');
             return true;
@@ -101,4 +142,4 @@ async function storeAllItemsToSignChest(bot, keyword = STORAGE_SIGN_KEYWORD, isC
     }
 }
 
-module.exports = { storeAllItemsToSignChest };
+module.exports = { storeAllItemsToSignChest, moveOffhandToInventory };
