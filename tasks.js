@@ -127,11 +127,22 @@ module.exports = [
     },
     {
         match: '破壞 泥土',
+        storeAfter: true,  // 任務完成、抽獎發完才回基地存倉
         steps: [
             { store: true },                       // 先回基地存掉雜物
             { cmd: '/warp HIRO_QQX_3', wait: 5 },
-            { cmd: '/rtp', wait: 10 },             // 隨機傳送到外島
-            { dig: ['dirt'], radius: 16, maxDepth: 1, rtp: true }  // 只挖地表那層，不挖腳下
+            { cmd: '/rtp', wait: 10 },             // 隨機傳送
+            { dig: ['dirt'], radius: 16, maxDepth: 3, rtp: true }
+        ]
+    },
+    {
+        match: '破壞 地獄石',
+        storeAfter: true,  // 任務完成、抽獎發完才回基地存倉
+        steps: [
+            { store: true },                       // 先回基地存掉雜物
+            { cmd: '/warp Alex_CHICHON', wait: 5 },
+            { cmd: '/rtp', wait: 10 },             // 隨機傳送
+            { dig: ['netherrack'], radius: 16, maxDepth: 1, rtp: true }
         ]
     },
     {
@@ -312,6 +323,14 @@ module.exports = [
         ]
     },
     {
+        match: '成熟收穫 海鞘',
+        steps: [
+            { cmd: '/warp yuan_1217', wait: 5 },
+            { goto: [7733, 96, -2548], face: [178.6, -2.8] },
+            { harvest: ['twisting_vines_plant'], fixed: true }  // 定點採集：不走動、不管成熟，被擋下也很快再試
+        ]
+    },
+    {
         match: '成熟收穫 西瓜',
         steps: [
             { cmd: '/warp jerry_lu_10', wait: 5 }
@@ -473,9 +492,9 @@ module.exports = [
         match: '繁殖',
         steps: [
             { cmd: '/warp HIRO_NAGA', wait: 5 },
-            // 雞吃各種種子，箱子裡有哪種拿哪種，任務結束後放回去
-            { take: ['wheat_seeds', 'melon_seeds', 'pumpkin_seeds', 'beetroot_seeds', 'torchflower_seeds'] },
-            { breed: ['chicken'] }
+            // 羊吃小麥，從箱子拿，任務結束後放回去
+            { take: ['wheat'] },
+            { breed: ['sheep'] }
         ]
     },
 
@@ -485,7 +504,6 @@ module.exports = [
 
     // ===== 不划算，直接跳過 =====
     { match: '黑石', skip: true },
-    { match: '地獄石', skip: true },
     { match: '靈魂土', skip: true },
     { match: '靈魂砂', skip: true },
     { match: '挖取 青金石', skip: true },
@@ -498,7 +516,6 @@ module.exports = [
     // ===== 待新增 =====
     { match: '破壞 深板岩', skip: true }, // 自動加入：2026/12/19 06:16:48
     { match: '破壞 黏土', skip: true }, // 自動加入：2026/12/19 04:35:33
-    { match: '成熟收穫 海鞘', skip: true }, // 自動加入：2026/12/19 04:08:22
     { match: '成熟收穫 扭曲疙瘩塊', skip: true }, // 自動加入：2026/12/18 03:42:59
     { match: '成熟收穫 棕色蘑菇方塊', skip: true }, // 自動加入：2026/12/18 01:45:43
     { match: '合成物品時消耗 鵝卵石', skip: true }, // 自動加入：2026/12/15 20:54:02
