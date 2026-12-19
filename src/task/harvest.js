@@ -413,7 +413,8 @@ async function craftWithTable(bot, recipe, openTable, tableCraft, logLabel) {
         }
         return made;
     } finally {
-        if (bot.currentWindow === window) bot.closeWindow(window);
+        // 伺服器可能重開過工作台視窗：關掉現在開著的那個（關的時候背包內容會抄回 bot.inventory）
+        if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
     }
 }
 

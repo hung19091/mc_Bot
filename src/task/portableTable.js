@@ -7,7 +7,8 @@ const PORTABLE_TABLE_CONFIG = {
     item: 'crafting_table',
     openTimeoutMs: 3000,   // 揮手後等視窗打開
     sneakWaitMs: 150,      // 蹲下後等伺服器知道再揮手
-    lookRange: 5           // 這個距離內看得到方塊，就換個方向
+    lookRange: 5,          // 這個距離內看得到方塊，就換個方向
+    settleMs: 500          // 視窗打開後再等一下：伺服器有時連開兩次，第二個才是現在開著的
 };
 
 /** 要試的方向（mineflayer 的 pitch 正值是往上看）：正上方、水平四個方向、斜上方。 */
@@ -58,8 +59,13 @@ async function openPortableTable(bot) {
     try {
         await sleep(PORTABLE_TABLE_CONFIG.sneakWaitMs);
         bot.swingArm('right');
-        const window = await opened;
-        if (window && !isCraftingWindow(window)) {
+        const first = await opened;
+        if (!first) return null;
+        // 伺服器有時一下開兩次視窗，mineflayer 每次都建一個新的；等一下，用「現在開著的」那個
+        await sleep(PORTABLE_TABLE_CONFIG.settleMs);
+        const window = bot.currentWindow;
+        if (!window) return null;
+        if (!isCraftingWindow(window)) {
             bot.closeWindow(window); // 打開的不是工作台（例如對到箱子），關掉
             return null;
         }

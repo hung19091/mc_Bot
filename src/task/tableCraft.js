@@ -72,6 +72,11 @@ function stacksOf(layout, id) {
         .sort((a, b) => b.item.count - a.item.count);
 }
 
+/** 背包裡這種物品一共幾個。 */
+function countInInventory(layout, id) {
+    return stacksOf(layout, id).reduce((n, { item }) => n + item.count, 0);
+}
+
 /** 背包第一個空格（沒有回傳 -1）。 */
 function emptyInventorySlot(layout) {
     return layout.window.slots.findIndex((item, slot) => slot >= layout.start && slot < layout.end && !item);
@@ -178,7 +183,12 @@ async function craftBatch(bot, recipe, layout) {
     await clearGrid(bot, layout);
 
     const size = batchSize(layout, placements);
-    if (size < 1) return 0;
+    if (size < 1) {
+        const have = placements.map(({ id }) => id).filter((id, i, all) => all.indexOf(id) === i)
+            .map((id) => `${id}×${stacksOf(layout, id).reduce((n, { item }) => n + item.count, 0)}`).join('、');
+        lastFailure = `視窗 ${window.type}（id ${window.id}）裡的背包材料不夠放一批：${have}`;
+        return 0;
+    }
     for (const [id, slots] of slotsById(placements)) await spreadIngredient(bot, layout, id, slots, size);
 
     // 伺服器擺好、算出結果格了沒（spreadIngredient 最後已經對過一次）
@@ -190,13 +200,15 @@ async function craftBatch(bot, recipe, layout) {
     }
     lastFailure = null;
 
-    // Shift 點結果格：合成格裡每格有幾個就連做幾份，做出來的直接進背包
-    const crafted = Math.min(...placements.map(({ slot }) => window.slots[slot]?.count ?? 0));
+    // Shift 點結果格：合成格裡每格有幾個就連做幾份，做出來的直接進背包。
+    // 做了幾份看背包裡成品多了多少（照伺服器的資料算）
+    const resultId = recipe.result.id;
+    const before = countInInventory(layout, resultId);
     sendClick(bot, window, 0, 0, MODE_SHIFT);
     await syncWindow(bot, window);
-    const left = Math.min(...placements.map(({ slot }) => window.slots[slot]?.count ?? 0));
+    const made = Math.max(0, countInInventory(layout, resultId) - before);
     await clearGrid(bot, layout);    // 背包滿了做不完，或材料多放的，收回背包
-    return crafted - left;
+    return Math.floor(made / (recipe.result.count || 1));
 }
 
 /**
@@ -204,10 +216,15 @@ async function craftBatch(bot, recipe, layout) {
  * 視窗開著時 bot.inventory 不會更新，所以材料數量看視窗裡的背包格；關視窗時 mineflayer 會抄回 bot.inventory。
  */
 async function craftInTable(bot, recipe, window, maxBatches = 16) {
-    const layout = tableLayout(window);
     let total = 0;
-    for (let i = 0; i < maxBatches && bot.currentWindow === window; i++) {
-        const made = await craftBatch(bot, recipe, layout);
+    for (let i = 0; i < maxBatches; i++) {
+        // 每批都用「現在開著的」工作台視窗：伺服器可能重開過，手上那個舊的已經不會更新
+        const current = bot.currentWindow;
+        if (!current || current.inventoryStart !== window.inventoryStart || !/crafting/.test(String(current.type))) {
+            lastFailure = `工作台視窗被關掉或換成別的了（現在是 ${current ? current.type : '沒有視窗'}）`;
+            break;
+        }
+        const made = await craftBatch(bot, recipe, tableLayout(current));
         if (!made) break;
         total += made;
     }

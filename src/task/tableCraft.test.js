@@ -113,3 +113,19 @@ test('craftInTable：不到 8 個鵝卵石就不做', async () => {
     assert.strictEqual(await craftInTable(bot, FURNACE_RECIPE, window), 0);
     assert.strictEqual(count(COBBLE), 7);
 });
+
+test('craftInTable：伺服器重開了工作台視窗，改用現在開著的那個繼續做', async () => {
+    const stale = tableServer(64);                       // 舊視窗：BOT 一開始拿到的
+    const live = tableServer(64, 64, 64, 64, 64, 64, 64, 64); // 伺服器現在開著的
+    live.bot.currentWindow = live.window;
+    assert.strictEqual(await craftInTable(live.bot, FURNACE_RECIPE, stale.window), 64);
+    assert.strictEqual(live.count(FURNACE), 64);
+});
+
+test('craftInTable：視窗被關掉就停，原因寫清楚', async () => {
+    const { getLastCraftFailure } = require('./tableCraft');
+    const { bot, window } = tableServer(64);
+    bot.currentWindow = null;
+    assert.strictEqual(await craftInTable(bot, FURNACE_RECIPE, window), 0);
+    assert.match(getLastCraftFailure(), /被關掉/);
+});
