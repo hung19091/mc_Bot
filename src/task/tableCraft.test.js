@@ -129,3 +129,17 @@ test('craftInTable：視窗被關掉就停，原因寫清楚', async () => {
     assert.strictEqual(await craftInTable(bot, FURNACE_RECIPE, window), 0);
     assert.match(getLastCraftFailure(), /被關掉/);
 });
+
+test('craftInTable：擺完結果格沒出現，失敗訊息寫出配方擺法和合成格實際放了什麼', async () => {
+    const { getLastCraftFailure } = require('./tableCraft');
+    const { bot, window } = tableServer(64);
+    bot.registry = registry;
+    // 伺服器不認這個配方：擺成 3×3 全滿（中間也放），結果格永遠不會出現
+    const wrong = { requiresTable: true, inShape: [[C, C, C], [C, C, C], [C, C, C]], result: { id: FURNACE, count: 1 } };
+    assert.strictEqual(await craftInTable(bot, wrong, window), 0);
+    const text = getLastCraftFailure();
+    assert.match(text, /擺完材料，結果格沒出現/);
+    assert.match(text, /配方擺法 1:cobblestone/);
+    assert.match(text, /合成格實際 1:/);
+    assert.match(text, /背包材料 cobblestone×/);
+});

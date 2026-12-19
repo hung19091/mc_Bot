@@ -159,13 +159,24 @@ let lastFailure = null; // 最近一次結果格沒出現時，伺服器那邊�
 
 const slotText = (item) => (item ? `${item.name}×${item.count}` : '空');
 
-/** 合成失敗時的狀態：視窗種類、手上拿什麼、合成格每格放了什麼、結果格是什麼。 */
-function describeGrid(bot, layout, placements) {
+/** 物品 id 轉名稱（看不懂就印 id）。 */
+const nameOf = (bot, id) => (bot.registry && bot.registry.items[id] ? bot.registry.items[id].name : `#${id}`);
+
+/**
+ * 合成失敗時的完整狀態（都是向伺服器對過之後的資料）：原因、配方要怎麼擺、合成格實際放了什麼、
+ * 結果格、游標、背包裡材料和成品各有幾個、視窗資訊。
+ */
+function describeGrid(bot, layout, placements, reason) {
     const { window } = layout;
-    const grid = layout.grid.map((slot) => `${slot}:${slotText(window.slots[slot])}`).join(' ');
-    const expected = placements.map(({ slot }) => slot).join(',');
-    return `視窗 ${window.type || '背包'}（id ${window.id}）；手上 ${slotText(bot.heldItem)}；`
-        + `合成格 ${grid}；應該放材料的格子 ${expected}；結果格 ${slotText(window.slots[0])}`;
+    const plan = layout.grid.map((slot) => {
+        const want = placements.find((p) => p.slot === slot);
+        return `${slot}:${want ? nameOf(bot, want.id) : '空'}`;
+    }).join(' ');
+    const actual = layout.grid.map((slot) => `${slot}:${slotText(window.slots[slot])}`).join(' ');
+    const ids = [...new Set(placements.map((p) => p.id))];
+    const stock = ids.map((id) => `${nameOf(bot, id)}×${countInInventory(layout, id)}`).join('、');
+    return `${reason}｜配方擺法 ${plan}｜合成格實際 ${actual}｜結果格 ${slotText(window.slots[0])}｜游標 ${slotText(window.selectedItem)}`
+        + `｜背包材料 ${stock}｜手上 ${slotText(bot.heldItem)}｜視窗 ${window.type || '背包'} id ${window.id} stateId ${window.stateId} 共 ${window.slots.length} 格`;
 }
 
 /** 最近一次合成失敗的狀態說明（沒有就是 null）。 */
@@ -176,7 +187,10 @@ const getLastCraftFailure = () => lastFailure;
  */
 async function craftBatch(bot, recipe, layout) {
     const placements = planGrid(recipe, layout.width);
-    if (!placements) return 0;
+    if (!placements) {
+        lastFailure = `配方放不進 3×3：${JSON.stringify(recipe.inShape || recipe.ingredients)}`;
+        return 0;
+    }
     const { window } = layout;
 
     await syncWindow(bot, window);   // 從伺服器的狀態開始
@@ -184,9 +198,7 @@ async function craftBatch(bot, recipe, layout) {
 
     const size = batchSize(layout, placements);
     if (size < 1) {
-        const have = placements.map(({ id }) => id).filter((id, i, all) => all.indexOf(id) === i)
-            .map((id) => `${id}×${stacksOf(layout, id).reduce((n, { item }) => n + item.count, 0)}`).join('、');
-        lastFailure = `視窗 ${window.type}（id ${window.id}）裡的背包材料不夠放一批：${have}`;
+        lastFailure = describeGrid(bot, layout, placements, '視窗裡的背包材料不夠放一批');
         return 0;
     }
     for (const [id, slots] of slotsById(placements)) await spreadIngredient(bot, layout, id, slots, size);
@@ -194,11 +206,10 @@ async function craftBatch(bot, recipe, layout) {
     // 伺服器擺好、算出結果格了沒（spreadIngredient 最後已經對過一次）
     if (window.slots[0]?.type !== recipe.result.id) await syncWindow(bot, window);
     if (window.slots[0]?.type !== recipe.result.id) {
-        lastFailure = describeGrid(bot, layout, placements);
+        lastFailure = describeGrid(bot, layout, placements, '擺完材料，結果格沒出現');
         await clearGrid(bot, layout);
         return 0;
     }
-    lastFailure = null;
 
     // Shift 點結果格：合成格裡每格有幾個就連做幾份，做出來的直接進背包。
     // 做了幾份看背包裡成品多了多少（照伺服器的資料算）
@@ -207,6 +218,7 @@ async function craftBatch(bot, recipe, layout) {
     sendClick(bot, window, 0, 0, MODE_SHIFT);
     await syncWindow(bot, window);
     const made = Math.max(0, countInInventory(layout, resultId) - before);
+    lastFailure = made > 0 ? null : describeGrid(bot, layout, placements, `結果格有 ${nameOf(bot, resultId)}，但 Shift 點之後背包沒有多出來`);
     await clearGrid(bot, layout);    // 背包滿了做不完，或材料多放的，收回背包
     return Math.floor(made / (recipe.result.count || 1));
 }

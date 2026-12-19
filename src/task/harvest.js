@@ -409,7 +409,7 @@ async function craftWithTable(bot, recipe, openTable, tableCraft, logLabel) {
         const made = await tableCraft(bot, recipe, window);
         if (!made && Date.now() - lastTableReportAt >= HARVEST_CONFIG.reportEveryMs) {
             lastTableReportAt = Date.now();
-            console.log(`🔍 [${logLabel}] 工作台合成失敗時的狀態：${getLastCraftFailure() || `視窗 ${window.type}；手上 ${bot.heldItem ? bot.heldItem.name : '空手'}；材料不夠放一批`}`);
+            console.log(`🔍 [${logLabel}] 工作台合成失敗：${getLastCraftFailure() || `（沒有記下原因）視窗 ${window.type}；手上 ${bot.heldItem ? bot.heldItem.name : '空手'}`}`);
         }
         return made;
     } finally {
