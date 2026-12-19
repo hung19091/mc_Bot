@@ -25,6 +25,7 @@
 //                                                 fixed: true 定點採集：只採站著夠得到的、不走動，被伺服器擋下也不等 5 分鐘
 //                                                 （通常搭配 stay 站好位置；方塊名稱注意是 potatoes、carrots 這種複數）
 //                                                 rightClick: true 右鍵採果實、不破壞方塊（甜莓叢、螢光莓藤），只挑有果實的，植物留著再長
+//                                                 tool: 'shears' 固定拿這個工具採（藤蔓要剪刀才會掉落）；身上沒有就停下不採
 //   { dig: ['end_stone'], radius: 16, maxDepth: 1 }
 //                                                 破壞方塊（不是收穫作物）：以目前位置為中心挖這些方塊，夠不到就走過去，直到任務結束；
 //                                                 挖之前自動換上最適合的工具，不會挖自己腳下踩的方塊。稿子壞了不徒手挖：
@@ -469,10 +470,12 @@ module.exports = [
     {
         match: '成熟收穫 藤蔓',
         steps: [
+            // 藤蔓要剪刀剪才會掉落：先去裝備區拿剪刀（身上有就不拿），抽獎發完自動還回去
+            { take: ['shears'], sign: '裝備區', via: '/warp HIRO_QQX_2', first: true, skipIfHave: true },
             { cmd: '/warp Brianch_3', wait: 5 },
             { goto: [7061, 63, -847] },
-            // 傳送點為中心、半徑 20 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
-            { harvest: ['vine'], radius: 20, mature: true }
+            // 傳送點為中心、半徑 20 格內採藤蔓，夠不到就走過去；固定拿剪刀剪
+            { harvest: ['vine'], radius: 20, tool: 'shears' }
         ]
     },
     {

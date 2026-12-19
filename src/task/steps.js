@@ -81,7 +81,7 @@ async function runStepList(bot, steps, isActive, borrowed) {
             }
         } else if (step.harvest) {
             const options = { blocks: step.harvest, radius: step.radius, mature: step.mature, notOn: step.notOn, fixed: step.fixed,
-                rightClick: step.rightClick };
+                rightClick: step.rightClick, tool: step.tool };
             if (!harvest.startHarvestLoop(bot, options)) {
                 throw new Error(`harvest 步驟設定錯誤：${JSON.stringify(step)}`);
             }

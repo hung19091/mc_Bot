@@ -41,7 +41,7 @@ let label = '範圍採收'; // 小黑窗的標籤：harvest 是「範圍採收�
 
 /**
  * @param {import('mineflayer').Bot} bot
- * @param {{blocks: string[], radius?: number, mature?: boolean, notOn?: string[], fixed?: boolean, maxDepth?: number, craft?: string, rtp?: boolean|string, mode?: string, rightClick?: boolean, requireTool?: boolean}} options
+ * @param {{blocks: string[], radius?: number, mature?: boolean, notOn?: string[], fixed?: boolean, maxDepth?: number, craft?: string, rtp?: boolean|string, mode?: string, rightClick?: boolean, requireTool?: boolean, tool?: string}} options
  *   blocks：要採的方塊名稱；radius：以起點為中心的搜尋半徑；mature：只採 age 已到最大值的方塊（沒有 age 的方塊不受影響）；
  *   notOn：長在這些方塊上的不採（例如歌萊的根部長在終界石上，公共農田不准採）；
  *   fixed：定點採集，只採站著就夠得到的，不走動；被伺服器擋下也不等 5 分鐘，很快就再試；
@@ -50,11 +50,12 @@ let label = '範圍採收'; // 小黑窗的標籤：harvest 是「範圍採收�
  *   rtp：附近挖完或一直失敗時自動隨機傳送換地方（true = '/rtp'，也可以寫別的指令）
  *   requireTool：沒有挖得動的工具（徒手挖不會掉東西）就發出 NEED_TOOL_EVENT 並停下，不徒手硬挖（dig 用）；
  *   rightClick：右鍵採果實不破壞方塊（甜莓叢、螢光莓藤），只挑有果實的，採完植物還在會再長；
+ *   tool：固定拿這個工具採（例如藤蔓要 'shears' 剪刀才會掉落，自動挑工具會挑到斧頭）；身上沒有就停下不採；
  *   maxDepth、craft、rtp 只有 dig 步驟會傳進來；mode 是小黑窗標籤
  *   不論設定，都不會挖自己腳下踩著的方塊（終界外島腳下就是虛空）
  * @returns {boolean} 設定正確並啟動時回傳 true
  */
-function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = [], fixed = false, maxDepth, craft, rtp, mode = '範圍採收', rightClick = false, requireTool = false }) {
+function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = [], fixed = false, maxDepth, craft, rtp, mode = '範圍採收', rightClick = false, requireTool = false, tool }) {
     stopHarvestLoop();
     label = mode;
     const blockTypes = (blocks || []).map((name) => bot.registry.blocksByName[name]).filter(Boolean);
@@ -64,6 +65,10 @@ function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = []
     }
     if (!notOn.every((name) => bot.registry.blocksByName[name])) {
         console.log(`❌ [${label}] notOn 方塊名稱有誤：${JSON.stringify(notOn)}`);
+        return false;
+    }
+    if (tool && !bot.registry.itemsByName[tool]) {
+        console.log(`❌ [${label}] tool 物品名稱有誤：${tool}`);
         return false;
     }
     if (craft && !bot.registry.itemsByName[craft]) {
@@ -79,7 +84,7 @@ function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = []
         ? `🌱 [定點採集] 站在 (${origin.x}, ${origin.y}, ${origin.z}) 採收夠得到的 ${blocks.join('、')}，不走動`
         : `${label === '破壞方塊' ? '⛏️' : '🌱'} [${label}] 開始${label === '破壞方塊' ? '破壞' : '採收'} ${blocks.join('、')}，以 (${origin.x}, ${origin.y}, ${origin.z}) 為中心半徑 ${radius} 格`);
 
-    harvestLoop(bot, { blockTypes, radius, mature, notOn: new Set(notOn), origin, fixed, maxDepth, craft, rightClick, requireTool, rtpCommand: rtp === true ? '/rtp' : (rtp || null) }, isActive)
+    harvestLoop(bot, { blockTypes, radius, mature, notOn: new Set(notOn), origin, fixed, maxDepth, craft, rightClick, requireTool, tool, rtpCommand: rtp === true ? '/rtp' : (rtp || null) }, isActive)
         .catch((err) => console.error(`❌ [${label}] 意外結束：`, errorMessage(err)))
         .finally(() => {
             if (generation === myGeneration) running = false;
@@ -123,7 +128,7 @@ function isMature(block, registry) {
     return !ageState || age >= ageState.num_values - 1;
 }
 
-async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: startOrigin, fixed, maxDepth, craft, rightClick, requireTool, rtpCommand }, isActive) {
+async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: startOrigin, fixed, maxDepth, craft, rightClick, requireTool, tool, rtpCommand }, isActive) {
     const ids = blockTypes.map((type) => type.id);
     const skipped = new Map(); // "x,y,z" → 略過到什麼時候
     let origin = startOrigin;
@@ -185,10 +190,16 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: sta
                 stopHarvestLoop();
                 return;
             }
+            if (tool && !(await equipNamedTool(bot, tool))) {
+                haltBot(bot);
+                console.log(`✂️ [${label}] 身上沒有 ${tool}（壞了？），採了也不會掉落，停止採收`);
+                stopHarvestLoop();
+                return;
+            }
             if (rightClick) {
                 await pickFruit(bot, current);
             } else {
-                await equipBestTool(bot, current);
+                if (!tool) await equipBestTool(bot, current);
                 const digTimeoutMs = (bot.digTime ? bot.digTime(current) : 0) + HARVEST_CONFIG.digTimeoutMs;
                 await withTimeout(bot.dig(current, true), digTimeoutMs, 'DigTimeout');
             }
@@ -312,6 +323,15 @@ async function equipBestTool(bot, block) {
     const tool = bot.pathfinder && bot.pathfinder.bestHarvestTool(block);
     if (!tool || (bot.heldItem && bot.heldItem.type === tool.type)) return;
     await withTimeout(bot.equip(tool, 'hand'), HARVEST_CONFIG.digTimeoutMs, '換工具逾時');
+}
+
+/** 拿起指定名稱的工具（已經拿在手上就不動）；身上沒有就回傳 false。 */
+async function equipNamedTool(bot, name) {
+    if (bot.heldItem && bot.heldItem.name === name) return true;
+    const item = bot.inventory.items().find((it) => it.name === name);
+    if (!item) return false;
+    await withTimeout(bot.equip(item, 'hand'), HARVEST_CONFIG.digTimeoutMs, '換工具逾時');
+    return true;
 }
 
 /** 撿起剛挖的那格附近的掉落物（夠不到的會走過去）。 */

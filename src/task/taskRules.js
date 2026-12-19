@@ -4,7 +4,7 @@ const path = require('path');
 const { resolveBreedingAnimals, BREEDING_FOODS } = require('./breeding');
 
 const TASKS_PATH = path.resolve(__dirname, '../../tasks.js');
-const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via', 'stay', 'fixed', 'maxDepth', 'craft', 'store', 'rtp', 'dig', 'path', 'rightClick']);
+const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via', 'stay', 'fixed', 'maxDepth', 'craft', 'store', 'rtp', 'dig', 'path', 'rightClick', 'tool']);
 const WATCH_DEBOUNCE_MS = 500; // 編輯器存檔常連發好幾個事件，等安靜下來再讀
 
 let currentRules = [];
@@ -101,6 +101,8 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
                 }
                 if (step.fixed !== undefined && typeof step.fixed !== 'boolean') errors.push(`${stepLabel} fixed 要寫 true 或 false`);
                 if (step.rightClick !== undefined && typeof step.rightClick !== 'boolean') errors.push(`${stepLabel} rightClick 要寫 true 或 false`);
+                if (step.tool !== undefined && !blockRegistry.itemsByName[step.tool]) errors.push(`${stepLabel} 沒有這種工具：${step.tool}`);
+                if (step.tool !== undefined && step.rightClick) errors.push(`${stepLabel} tool 不能跟 rightClick 一起寫（右鍵採果實不用工具）`);
             }
             if (step.dig !== undefined) {
                 if (!Array.isArray(step.dig) || step.dig.length === 0) {
@@ -124,7 +126,7 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
             for (const key of ['maxDepth', 'rtp']) {
                 if (step[key] !== undefined && step.dig === undefined) errors.push(`${stepLabel} ${key} 只能用在 dig（破壞方塊）`);
             }
-            for (const key of ['mature', 'notOn', 'fixed', 'rightClick']) {
+            for (const key of ['mature', 'notOn', 'fixed', 'rightClick', 'tool']) {
                 if (step[key] !== undefined && step.harvest === undefined) errors.push(`${stepLabel} ${key} 只能用在 harvest（收穫作物）`);
             }
             if (step.attack !== undefined) {

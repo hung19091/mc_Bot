@@ -135,6 +135,9 @@ note: 開始前先把合成格裡上次失敗留下的東西收回背包；結�
 ## 右鍵採果實（rightClick）
 甜莓叢、螢光莓藤不用挖：右鍵就會掉果實，植物留著繼續長。harvest 加上 `rightClick: true` 就改成右鍵，而且只挑「現在有果實」的那幾格；採完果實還在，就當成被擋下，先換別格。
 
+## 指定工具（tool）
+挖之前 BOT 會自動換「挖最快」的工具，但藤蔓（`vine`）要剪刀剪才會掉落，自動挑會挑到斧頭。harvest 加上 `tool: 'shears'` 就固定拿剪刀；身上沒有就停下不採（採了也沒東西）。任務開頭用 take 從裝備區借剪刀，抽獎發完會自動還回去。
+
 ```code
 file: src/task/harvest.js
 at: function hasFruit

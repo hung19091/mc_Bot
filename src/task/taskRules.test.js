@@ -112,3 +112,15 @@ test('findRuleWarnings：store 放在背景工作後面會警告，放最前面�
     assert.ok(describeReload({ ok: true, count: 2, errors: [], warnings }).startsWith('⚠️ 任務規則已更新'));
     assert.deepStrictEqual(findRuleWarnings(TASKS), []); // 目前的 tasks.js 沒有這種寫法
 });
+
+test('validateTaskRules：harvest 的 tool 要是物品、不能配 rightClick、只能用在 harvest', () => {
+    assert.deepStrictEqual(validateTaskRules([{ match: 'A', steps: [{ harvest: ['vine'], tool: 'shears' }] }]), []);
+    const text = validateTaskRules([{ match: 'B', steps: [
+        { harvest: ['vine'], tool: 'sheers' },
+        { harvest: ['sweet_berry_bush'], rightClick: true, tool: 'shears' },
+        { dig: ['vine'], tool: 'shears' }
+    ] }]).join('\n');
+    assert.match(text, /沒有這種工具：sheers/);
+    assert.match(text, /tool 不能跟 rightClick 一起寫/);
+    assert.match(text, /tool 只能用在 harvest/);
+});
