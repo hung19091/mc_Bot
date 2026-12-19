@@ -124,6 +124,14 @@ file: src/task/craft.js
 at: async function craftLoop
 ```
 
+實際跑的時候，mineflayer 內建的 `bot.craft` 一直「合成逾時」：它每點一下合成格都要等伺服器回傳結果格，但配方還沒擺完時結果格沒變（空→空），這台伺服器就不回傳，於是卡住。所以改成自己點：每一下最多等 0.15 秒就繼續，擺完才等結果格出現，再 Shift 點收進背包。
+
+```code
+file: src/task/inventoryCraft.js
+at: async function craftInInventory
+note: 開始前先把合成格裡上次失敗留下的東西收回背包；結果格一直沒出現也會收回，不會讓材料卡在合成格裡。
+```
+
 ## 右鍵採果實（rightClick）
 甜莓叢、螢光莓藤不用挖：右鍵就會掉果實，植物留著繼續長。harvest 加上 `rightClick: true` 就改成右鍵，而且只挑「現在有果實」的那幾格；採完果實還在，就當成被擋下，先換別格。
 

@@ -6,6 +6,7 @@ const { goals: { GoalNear }, Movements } = require('mineflayer-pathfinder');
 const { Vec3 } = require('vec3');
 const { sleep, withTimeout, haltBot, errorMessage } = require('../core/utils');
 const { pause } = require('./shared');
+const { craftInInventory } = require('./inventoryCraft');
 
 const HARVEST_CONFIG = {
     reach: 4.5,             // 不用移動就能採的距離（從眼睛算）
@@ -21,7 +22,7 @@ const HARVEST_CONFIG = {
     collectRadius: 3,       // craft 時：挖完撿這個距離內的掉落物
     collectWaitTicks: 5,    // 挖完等掉落物生成
     collectTimeoutMs: 5000,
-    craftTimeoutMs: 5000,
+    craftTimeoutMs: 15000,  // 自己點的背包合成，一份約 1～3 秒
     craftMaxPerRound: 16,   // 一輪最多合成幾次（每次 1 份）
     rtpIdleMs: 30000,       // rtp：連續這麼久找不到可採的方塊就換地方
     rtpFailLimit: 5,        // rtp：連續這麼多次走不到、挖失敗或被擋下就換地方
@@ -331,21 +332,31 @@ async function collectDrops(bot, position, isActive) {
 }
 
 /** 材料夠就一份一份合成，直到不夠為止。回傳合成了幾份。 */
-async function craftAll(bot, itemName) {
+/**
+ * 材料夠就一份一份合成，直到不夠為止。回傳合成了幾份。
+ * 用自己點的背包合成（inventoryCraft.js），不用 bot.craft：這台伺服器上 bot.craft 會卡到逾時。
+ * @param {{logLabel?: string, craftOnce?: (bot: object, recipe: object) => Promise<boolean>}} [options] craftOnce 給測試替換
+ */
+async function craftAll(bot, itemName, { logLabel = label, craftOnce = craftInInventory } = {}) {
     const item = bot.registry.itemsByName[itemName];
     let crafted = 0;
     for (let i = 0; i < HARVEST_CONFIG.craftMaxPerRound; i++) {
         const [recipe] = bot.recipesFor(item.id, null, 1, null); // null：不用工作台，背包 2×2 就能合
         if (!recipe) break;
+        let ok = false;
         try {
-            await withTimeout(bot.craft(recipe, 1, null), HARVEST_CONFIG.craftTimeoutMs, '合成逾時');
-            crafted += 1;
+            ok = await withTimeout(craftOnce(bot, recipe), HARVEST_CONFIG.craftTimeoutMs, '合成逾時');
         } catch (err) {
-            console.log(`⚠️ [${label}] 合成 ${itemName} 失敗：${errorMessage(err)}`);
+            console.log(`⚠️ [${logLabel}] 合成 ${itemName} 失敗：${errorMessage(err)}`);
             break;
         }
+        if (!ok) {
+            console.log(`⚠️ [${logLabel}] 合成 ${itemName} 沒成功（結果格沒出現，材料已收回背包）`);
+            break;
+        }
+        crafted += 1;
     }
-    if (crafted > 0) console.log(`🔨 [${label}] 合成了 ${crafted} 份 ${itemName}`);
+    if (crafted > 0) console.log(`🔨 [${logLabel}] 合成了 ${crafted} 份 ${itemName}`);
     return crafted;
 }
 

@@ -116,10 +116,10 @@ test('craftAll：材料夠就一份一份合成，不夠就停', async () => {
     let stones = 9;
     const bot = {
         registry,
-        recipesFor: () => (stones >= 4 ? [{ id: 'bricks' }] : []),
-        craft: async () => { stones -= 4; }
+        recipesFor: () => (stones >= 4 ? [{ id: 'bricks' }] : [])
     };
-    assert.strictEqual(await craftAll(bot, 'end_stone_bricks'), 2);
+    const craftOnce = async () => { stones -= 4; return true; };
+    assert.strictEqual(await craftAll(bot, 'end_stone_bricks', { craftOnce }), 2);
     assert.strictEqual(stones, 1);
 });
 

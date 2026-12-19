@@ -48,7 +48,7 @@ async function craftLoop(bot, item, isActive) {
     let waiting = false;
     let lastReportAt = Date.now();
     while (isActive()) {
-        const crafted = await craftAll(bot, item);
+        const crafted = await craftAll(bot, item, { logLabel: '原地合成' });
         total += crafted;
         if (crafted > 0) {
             waiting = false;
