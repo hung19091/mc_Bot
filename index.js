@@ -1,3 +1,6 @@
+// 最先裝：之後所有小黑窗訊息（包含載入套件時印的）都會同時存到 logs/日期.txt
+require('./src/core/logFile').installLogFile();
+
 const mineflayer = require('mineflayer');
 const { pathfinder, Movements } = require('mineflayer-pathfinder');
 
