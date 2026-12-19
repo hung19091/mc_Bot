@@ -124,3 +124,16 @@ test('validateTaskRules：harvest 的 tool 要是物品、不能配 rightClick�
     assert.match(text, /tool 不能跟 rightClick 一起寫/);
     assert.match(text, /tool 只能用在 harvest/);
 });
+
+test('validateTaskRules：原地合成的 whenFull、away', () => {
+    assert.deepStrictEqual(validateTaskRules([{ match: 'A', steps: [{ craft: 'furnace', whenFull: true, away: '/back' }] }]), []);
+    const text = validateTaskRules([{ match: 'B', steps: [
+        { craft: 'furnace', whenFull: 'yes', away: 'back' },
+        { dig: ['stone'], craft: 'furnace', whenFull: true },
+        { harvest: ['wheat'], away: '/back' }
+    ] }]).join('\n');
+    assert.match(text, /whenFull 要寫 true 或 false/);
+    assert.match(text, /away 要寫傳送指令/);
+    assert.match(text, /第 2 步 whenFull 只能用在單獨的 craft/);
+    assert.match(text, /第 3 步 away 只能用在單獨的 craft/);
+});

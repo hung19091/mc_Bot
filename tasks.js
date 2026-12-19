@@ -37,6 +37,7 @@
 //                                                 maxDepth／craft／rtp 只能用在 dig；mature／notOn／fixed 只能用在 harvest
 //   { craft: 'polished_basalt' }                  原地合成：站著不動，素材送到身邊自動撿起，夠了就用背包 2×2 合成，直到任務結束
 //                                                 3×3 配方（例如 furnace）要身上有工作台：拿著工作台 Shift + 左鍵開隨身工作台合成（前面用 take 借）
+//                                                 whenFull: true 背包撿滿才合成；away: '/back' 合成前送這個指令離開出料口、合成完再送一次回來
 //                                                 （前面用 stay 站好位置；不用工作台的配方才行）
 //   { store: true }                               回基地把身上雜物存進倉儲箱（工具、牛排、釣竿留在身上）
 //                                                 只適合放在最前面（出發前清背包）。任務完成後存倉請在規則寫 storeAfter: true，
@@ -135,8 +136,9 @@ module.exports = [
             // 熔爐要 3×3 合成：先去裝備區借工作台（身上有就不拿），手拿工作台 Shift + 左鍵就能原地合成，抽獎發完自動還回去
             { take: ['crafting_table'], sign: '裝備區', via: '/warp HIRO_QQX_2', first: true, skipIfHave: true },
             { cmd: '/warp Renwei123_4', wait: 5 },
-            { stay: [-8638, 101, 2208], face: [91.4, 60.5] },  // 站在這格不動，被推開會踏回來
-            { craft: 'furnace' }  // 撿鵝卵石，滿 8 個就合成熔爐，直到任務結束
+            { cmd: '/homes stone', wait: 5 },
+            // 撿鵝卵石撿到背包全滿，再 /back 離開出料口（回到上一個位置）合成熔爐，合成完 /back 回來繼續撿，直到任務結束
+            { craft: 'furnace', whenFull: true, away: '/back' }
         ]
     },
     {

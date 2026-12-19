@@ -11,6 +11,12 @@ const STAND_CONFIG = {
 
 let generation = 0;
 let running = false;
+let paused = false; // 暫時離開定點（例如原地合成 /back 去別處合成）時不要踏回去
+
+/** 暫停／恢復「被推開就踏回去」。離開定點前暫停，回來後恢復。 */
+function setStandPaused(value) {
+    paused = value;
+}
 
 /**
  * @param {import('mineflayer').Bot} bot
@@ -50,7 +56,9 @@ async function standLoop(bot, { standAt, faceTo }, isActive) {
             lastReportAt = Date.now();
         }
 
-        if (!isOnBlock(bot, ...standAt)) {
+        if (paused) {
+            offReported = false;
+        } else if (!isOnBlock(bot, ...standAt)) {
             if (!offReported) {
                 const { x, y, z } = bot.entity.position;
                 console.log(`⚠️ [定點站立] 離開定點，目前在 (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})，踏回去`);
@@ -65,4 +73,4 @@ async function standLoop(bot, { standAt, faceTo }, isActive) {
     }
 }
 
-module.exports = { startStandLoop, stopStandLoop, STAND_CONFIG };
+module.exports = { startStandLoop, stopStandLoop, setStandPaused, STAND_CONFIG };
