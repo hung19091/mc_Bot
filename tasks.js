@@ -59,6 +59,7 @@
 //                                                 任務結束後自動放回同一個箱子（用掉的就算了）。
 //                                                 換告示牌：sign: '飼料區'；直接指定箱子：chest: [x, y, z]；
 //                                                 只拿幾個：count: 3（每種物品各拿這麼多）
+//                                                 count: 'task' 照側邊欄任務還差多少拿（例如 0 / 256 就拿 256，扣掉身上已有的、補成整組）
 //                                                 first: true 照清單順序只拿箱子裡有的第一種（沒寫 count 就拿 1 個）；
 //                                                 optional: true 箱子裡沒有就不拿，任務照常進行。
 //                                                 skipIfHave: true 身上已經有就不開箱，但結束後一樣把身上這些物品還進那個箱子。
@@ -133,14 +134,28 @@ module.exports = [
         storeAfter: true,  // 任務完成、抽獎發完才回基地存倉
         steps: [
             { store: true },
+            { take: ['crafting_table'], sign: '裝備區', via: '/warp HIRO_QQX_2', first: true, skipIfHave: true },
+            { cmd: '/warp HIRO_NAGA', wait: 5 },
+            // 從告示牌寫「HIRO_NAGA／鵝卵石」的箱子，照任務還差多少拿鵝卵石（補成整組，多的結束後還回去）
+            { take: ['cobblestone'], sign: '鵝卵石', count: 'task' },
+            { craft: 'furnace' }  // 原地合成熔爐，直到任務結束
+        ]
+    },
+    /*
+    {
+        match: '合成物品時消耗 鵝卵石',
+        storeAfter: true,  // 任務完成、抽獎發完才回基地存倉
+        steps: [
+            { store: true },
             // 熔爐要 3×3 合成：先去裝備區借工作台（身上有就不拿），手拿工作台 Shift + 左鍵就能原地合成，抽獎發完自動還回去
             { take: ['crafting_table'], sign: '裝備區', via: '/warp HIRO_QQX_2', first: true, skipIfHave: true },
             { cmd: '/warp Renwei123_4', wait: 5 },
             { cmd: '/homes stone', wait: 5 },
             // 撿鵝卵石撿到背包全滿，再 /back 離開出料口（回到上一個位置）合成熔爐，合成完 /back 回來繼續撿，直到任務結束
-            { craft: 'furnace', whenFull: true, away: '/back' }
+            { craft: 'furnace', whenFull: true, away: '/warp HIRO_QQX_2' }
         ]
     },
+    */
     {
         match: '破壞 任何方塊',
         steps: [

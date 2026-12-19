@@ -170,8 +170,8 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
                 if (step.sign !== undefined && !(typeof step.sign === 'string' && step.sign.trim())) {
                     errors.push(`${stepLabel} sign 要寫告示牌上的關鍵字，例如 '釣竿飼料區'`);
                 }
-                if (step.count !== undefined && !(Number.isInteger(step.count) && step.count > 0)) {
-                    errors.push(`${stepLabel} count 要是正整數`);
+                if (step.count !== undefined && step.count !== 'task' && !(Number.isInteger(step.count) && step.count > 0)) {
+                    errors.push(`${stepLabel} count 要是正整數，或寫 'task'（照任務還差多少來拿）`);
                 }
             }
             if (step.store !== undefined && step.store !== true) errors.push(`${stepLabel} store 要寫 true`);

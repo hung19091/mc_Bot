@@ -10,7 +10,7 @@ const breeding = require('./breeding');
 const stand = require('./stand');
 const { waitForCondition } = require('../core/utils');
 const { windowTitle, listWindowItems, logWindow } = require('../core/windowText');
-const { TASK_CONFIG, pause, positionText } = require('./shared');
+const { TASK_CONFIG, pause, positionText, readTask } = require('./shared');
 const { goToBlock, face } = require('./movement');
 const { takeFromChest } = require('./borrow');
 const { storeAtBase } = require('./store');
@@ -104,8 +104,10 @@ async function runStepList(bot, steps, isActive, borrowed) {
                 throw new Error(`attack 步驟設定錯誤：${JSON.stringify(step)}`);
             }
         } else if (step.take) {
+            const count = step.count === 'task' ? countForTask(bot, step.take) : step.count;
+            if (count === 0) continue; // 身上的已經夠任務用了
             const record = await takeFromChest(bot, {
-                names: step.take, chest: step.chest, sign: step.sign, count: step.count,
+                names: step.take, chest: step.chest, sign: step.sign, count,
                 first: step.first, optional: step.optional, skipIfHave: step.skipIfHave, via: step.via, warp: lastCmd
             }, isActive);
             if (record) borrowed.push(record);
@@ -123,6 +125,28 @@ async function runStepList(bot, steps, isActive, borrowed) {
         if (!isActive()) return;
         if (step.cmd) console.log(`📍 [任務步驟] 指令後位置：${positionText(bot)}`);
     }
+}
+
+const STACK_SIZE = 64;
+
+/**
+ * take 的 count: 'task'：照側邊欄任務還差多少來拿（例如「合成物品時消耗 鵝卵石 0 / 256」就是 256），
+ * 扣掉身上已經有的，再補成整組（多拿的任務結束會還回箱子）。身上已經夠了回傳 0。
+ * @returns {number}
+ */
+function countForTask(bot, names, info = readTask(bot)) {
+    if (!info || info.progress == null || info.total == null) {
+        throw new Error('take 的 count 寫 task，但讀不到側邊欄的任務進度（例如 0 / 256）');
+    }
+    const owned = bot.inventory.items().filter((item) => names.includes(item.name)).reduce((sum, item) => sum + item.count, 0);
+    const need = info.total - info.progress - owned;
+    if (need <= 0) {
+        console.log(`🎒 [拿取] 任務還差 ${info.total - info.progress}，身上已經有 ${owned} 個 ${names.join('、')}，不用拿`);
+        return 0;
+    }
+    const count = Math.ceil(need / STACK_SIZE) * STACK_SIZE;
+    console.log(`🎒 [拿取] 任務還差 ${info.total - info.progress}，身上有 ${owned}，拿 ${count} 個 ${names.join('、')}（補成整組，多的結束後還回去）`);
+    return count;
 }
 
 /**
@@ -144,4 +168,4 @@ async function clickWindowItem(bot, target, isActive) {
     await bot.clickWindow(found.slot, 0, 0);
 }
 
-module.exports = { runSteps, stopWorkers };
+module.exports = { runSteps, stopWorkers, countForTask };
