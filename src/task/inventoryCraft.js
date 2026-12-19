@@ -196,4 +196,4 @@ async function craftInTable(bot, recipe, window, maxBatches = 16) {
     return total;
 }
 
-module.exports = { craftInInventory, craftInTable, craftBatch, planGrid, inventoryLayout, tableLayout, INVENTORY_CRAFT_CONFIG };
+module.exports = { click, syncWindow, craftInInventory, craftInTable, craftBatch, planGrid, inventoryLayout, tableLayout, INVENTORY_CRAFT_CONFIG };

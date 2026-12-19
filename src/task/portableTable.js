@@ -1,6 +1,7 @@
 // 隨身工作台：廢土手上拿著工作台、蹲下（Shift）再按左鍵，就會打開工作台視窗，不用放出來。
 // 左鍵對著空氣才算（對著方塊會變成開始挖那格），所以先找一個 5 格內看不到方塊的方向再揮手。
-const { sleep, withTimeout } = require('../core/utils');
+const { sleep } = require('../core/utils');
+const { equipToHand } = require('./equipItem');
 
 const PORTABLE_TABLE_CONFIG = {
     item: 'crafting_table',
@@ -40,7 +41,10 @@ async function openPortableTable(bot) {
     if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
 
     const { yaw, pitch } = bot.entity;
-    await withTimeout(bot.equip(table, 'hand'), PORTABLE_TABLE_CONFIG.openTimeoutMs, '拿工作台逾時');
+    if (!(await equipToHand(bot, table))) {
+        console.log(`⚠️ [隨身工作台] 沒辦法把工作台拿到手上（手上是 ${bot.heldItem ? bot.heldItem.name : '空手'}）`);
+        return null;
+    }
     await lookAtAir(bot);
     const opened = new Promise((resolve) => {
         const onOpen = (window) => resolve(window);

@@ -174,6 +174,14 @@ at: async function openPortableTable
 note: 視窗開著時 mineflayer 不更新 bot.inventory，材料要看視窗裡的背包格（10–45）；關視窗時才會抄回 bot.inventory。
 ```
 
+拿工作台也不能用 mineflayer 的 `bot.equip`：工作台不在快捷欄時，它會先切快捷欄、再點背包把工作台搬過去，每點一下都等伺服器回應。這台伺服器有時不回，就卡到逾時，結果快捷欄切過去了、工作台卻沒搬過來，手上拿的是別的東西，揮手也打不開工作台。所以改成自己點，最後確認手上真的是工作台；剪刀這類指定工具也用同一個。
+
+```code
+file: src/task/equipItem.js
+at: async function equipToHand
+note: 快捷欄有空格就放空格，滿了就換掉目前那格，換下來的放回原位；本地對不上時跟伺服器重新對一次再確認。
+```
+
 ## 右鍵採果實（rightClick）
 甜莓叢、螢光莓藤不用挖：右鍵就會掉果實，植物留著繼續長。harvest 加上 `rightClick: true` 就改成右鍵，而且只挑「現在有果實」的那幾格；採完果實還在，就當成被擋下，先換別格。
 

@@ -8,6 +8,7 @@ const { sleep, withTimeout, haltBot, errorMessage } = require('../core/utils');
 const { pause } = require('./shared');
 const { craftInInventory, craftInTable } = require('./inventoryCraft');
 const { openPortableTable, PORTABLE_TABLE_CONFIG } = require('./portableTable');
+const { equipToHand } = require('./equipItem');
 const { planAndWalk } = require('./movement');
 const { TaskMovements } = require('./pathMoves');
 
@@ -327,7 +328,7 @@ function hasHarvestTool(bot, block) {
 async function equipBestTool(bot, block) {
     const tool = bot.pathfinder && bot.pathfinder.bestHarvestTool(block);
     if (!tool || (bot.heldItem && bot.heldItem.type === tool.type)) return;
-    await withTimeout(bot.equip(tool, 'hand'), HARVEST_CONFIG.digTimeoutMs, '換工具逾時');
+    await withTimeout(equipToHand(bot, tool), HARVEST_CONFIG.digTimeoutMs, '換工具逾時');
 }
 
 /** 拿起指定名稱的工具（已經拿在手上就不動）；身上沒有就回傳 false。 */
@@ -335,8 +336,7 @@ async function equipNamedTool(bot, name) {
     if (bot.heldItem && bot.heldItem.name === name) return true;
     const item = bot.inventory.items().find((it) => it.name === name);
     if (!item) return false;
-    await withTimeout(bot.equip(item, 'hand'), HARVEST_CONFIG.digTimeoutMs, '換工具逾時');
-    return true;
+    return withTimeout(equipToHand(bot, item), HARVEST_CONFIG.digTimeoutMs, '換工具逾時');
 }
 
 /** 撿起剛挖的那格附近的掉落物（夠不到的會走過去）。 */
