@@ -7,9 +7,11 @@ const { Vec3 } = require('vec3');
 const { sleep, withTimeout, haltBot, errorMessage } = require('../core/utils');
 const { pause } = require('./shared');
 const { craftInInventory } = require('./inventoryCraft');
+const { planAndWalk } = require('./movement');
 
 const HARVEST_CONFIG = {
     reach: 4.5,             // 不用移動就能採的距離（從眼睛算）
+    walkRange: 3,           // 走過去時走到目標幾格內就停（再伸手採）
     maxReachHeight: 4,      // 比腳高出這麼多的方塊，走過去也採不到，不列入要走過去的目標
     gotoTimeoutMs: 15000,
     digTimeoutMs: 5000,     // 預估挖掘時間之外再多給這麼久（終界石這種硬方塊用手挖要十幾秒）
@@ -177,7 +179,7 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: sta
         try {
             if (!canReach(bot, target)) {
                 if (fixed) continue; // 定點採集不走動（findTarget 已只挑夠得到的，這裡是保險）
-                await walkNear(bot, target);
+                await walkAround(bot, target, isActive);
                 if (!isActive()) return;
                 if (!canReach(bot, target)) throw new Error('走到旁邊還是夠不到');
             }
@@ -193,6 +195,7 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: sta
             if (tool && !(await equipNamedTool(bot, tool))) {
                 haltBot(bot);
                 console.log(`✂️ [${label}] 身上沒有 ${tool}（壞了？），採了也不會掉落，停止採收`);
+                bot.emit(NEED_TOOL_EVENT, { block: current.name, tool });
                 stopHarvestLoop();
                 return;
             }
@@ -379,6 +382,17 @@ async function craftAll(bot, itemName, { logLabel = label, craftOnce = craftInIn
     }
     if (crafted > 0) console.log(`🔨 [${logLabel}] 合成了 ${crafted} 份 ${itemName}`);
     return crafted;
+}
+
+/**
+ * 走到目標旁邊：先把整條路線算完再走（跟 goto 同一套）。
+ * pathfinder 預設邊算邊走，還沒算出路線時會先往直線最近的點走，目標在牆後就一直貼著牆。
+ * 算不出路線直接丟錯，這一格會被略過一陣子，先採別格。
+ */
+async function walkAround(bot, block, isActive) {
+    const { x, y, z } = block.position;
+    const result = await planAndWalk(bot, new GoalNear(x, y, z, HARVEST_CONFIG.walkRange), isActive);
+    if (!result.ok && isActive()) throw new Error(`走不到 (${x}, ${y}, ${z})：${result.reason}`);
 }
 
 async function walkNear(bot, block, range = 3, timeoutMs = HARVEST_CONFIG.gotoTimeoutMs) {

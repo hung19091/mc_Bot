@@ -62,3 +62,13 @@ test('dig 回報工具壞了：要求補給並從第一步重來', () => {
     assert.ok(taskManager.isResupplyRequested());
     remove();
 });
+
+test('harvest 指定的工具（剪刀）壞了：從第一步重來，交給 take 步驟重借', () => {
+    const bot = createBot();
+    const { NEED_TOOL_EVENT } = require('./harvest');
+    const remove = taskManager.installToolWatcher(bot, () => true);
+    bot.emit(NEED_TOOL_EVENT, { block: 'vine', tool: 'shears' });
+    assert.ok(taskManager.isRestartRequested());
+    assert.deepStrictEqual(taskManager.isResupplyRequested(), { tool: 'shears' });
+    remove();
+});

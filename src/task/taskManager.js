@@ -125,10 +125,16 @@ function installDeathRecovery(bot, isActive) {
  * 回傳移除監聽的函式。
  */
 function installToolWatcher(bot, isActive) {
-    const onNeedTool = ({ block }) => {
+    const onNeedTool = ({ block, tool }) => {
         if (!isActive()) return;
-        console.log(`🪓 [任務] 沒有挖得動 ${block} 的工具，回基地補給後從第一步重新開始`);
-        state.resupplyRequested = true;
+        if (tool) {
+            // harvest 指定的工具（例如剪刀）壞了：不用補稿子，從第一步重來，開頭的 take 步驟會再去借一把
+            console.log(`✂️ [任務] ${tool} 壞了（採 ${block} 要用），從第一步重新開始（take 步驟會再去借）`);
+            state.resupplyRequested = { tool };
+        } else {
+            console.log(`🪓 [任務] 沒有挖得動 ${block} 的工具，回基地補給後從第一步重新開始`);
+            state.resupplyRequested = true;
+        }
         state.restartRequested = true;
         stopWorkers();
     };
@@ -325,8 +331,9 @@ async function restartAfterDeath(bot, borrowed, isActive, notices) {
     await giveBack(bot, borrowed, isActive, notices);
     if (!isActive()) return;
     if (state.resupplyRequested) {
+        const request = state.resupplyRequested;
         state.resupplyRequested = false;
-        if (!(await resupplyTools(bot, isActive))) return;
+        if (!(await resupplyTools(bot, isActive, request))) return;
     }
     state.restartRequested = false;
     console.log('🔁 [任務] 從第一步重新開始');
@@ -336,9 +343,17 @@ async function restartAfterDeath(bot, borrowed, isActive, notices) {
  * 工具壞了：回基地從裝備區補稿子（和挖土模式同一套補給）。補不到、或補完很快又缺，就關掉任務模式並私訊主人。
  * @returns {Promise<boolean>} 補好了可以重來
  */
-async function resupplyTools(bot, isActive) {
+async function resupplyTools(bot, isActive, request = true) {
     const tooSoon = Date.now() - state.lastResupplyAt < RESUPPLY_MIN_INTERVAL_MS;
     state.lastResupplyAt = Date.now();
+    if (tooSoon && request.tool) {
+        const text = `✂️ ${request.tool} 重拿之後 ${RESUPPLY_MIN_INTERVAL_MS / 60000} 分鐘內又沒了（任務開頭有沒有 take ['${request.tool}']？裝備區還有嗎？），已關閉任務模式，請檢查。`;
+        console.log(`📨 [任務] ${text}`);
+        notifyMaster(bot, text);
+        stopTaskLoop();
+        return false;
+    }
+    if (request.tool) return true; // 從第一步重來時 take 步驟會去借
     if (tooSoon) {
         const text = `🪓 剛補給完工具，${RESUPPLY_MIN_INTERVAL_MS / 60000} 分鐘內又挖不動了（裝備區的稿子可能挖不動這種方塊），已關閉任務模式，請檢查。`;
         console.log(`📨 [任務] ${text}`);
