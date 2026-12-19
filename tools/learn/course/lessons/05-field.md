@@ -133,6 +133,14 @@ at: async function craftAll
 note: recipesFor 的第四個參數傳 null 代表不用工作台；材料不夠時回傳空陣列，就停手。
 ```
 
+再加上 `rtp: true`：附近 30 秒找不到可挖的，或連續 5 次走不到／挖失敗／被擋下，就自動 `/rtp` 換地方。兩次 rtp 至少隔 1 分鐘；傳送後位置沒動（rtp 冷卻中）就留在原地，下次間隔到了再試。
+
+```code
+file: src/task/harvest.js
+at: async function randomTeleport
+note: 用「位置有沒有移動超過 8 格」判斷傳送成功，成功才把搜尋中心換成新位置並清空略過名單。
+```
+
 ```quiz
 q: 為什麼歌萊要由高往低採？
 * 從低處採會連帶弄掉上面還沒成熟的部分，公共農田會擋下

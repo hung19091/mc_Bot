@@ -122,3 +122,28 @@ test('craftAll：材料夠就一份一份合成，不夠就停', async () => {
     assert.strictEqual(await craftAll(bot, 'end_stone_bricks'), 2);
     assert.strictEqual(stones, 1);
 });
+
+test('randomTeleport：位置有移動才回傳新中心，沒動回傳 null', async () => {
+    const { randomTeleport, HARVEST_CONFIG } = require('./harvest');
+    const saved = HARVEST_CONFIG.rtpWaitMs;
+    HARVEST_CONFIG.rtpWaitMs = 0;
+    try {
+        const makeBot = (jump) => {
+            const bot = {
+                entity: { position: new Vec3(0.5, 64, 0.5) },
+                chatted: [],
+                chat(text) { this.chatted.push(text); this.entity.position = this.entity.position.offset(jump, 0, 0); },
+                clearControlStates() {}, pathfinder: { stop() {} }
+            };
+            return bot;
+        };
+        const moved = makeBot(500);
+        const origin = await randomTeleport(moved, '/rtp', '測試', () => true);
+        assert.deepStrictEqual(moved.chatted, ['/rtp']);
+        assert.strictEqual(origin.toString(), new Vec3(500, 64, 0).toString());
+
+        assert.strictEqual(await randomTeleport(makeBot(0), '/rtp', '測試', () => true), null);
+    } finally {
+        HARVEST_CONFIG.rtpWaitMs = saved;
+    }
+});

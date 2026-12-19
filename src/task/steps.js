@@ -77,7 +77,7 @@ async function runStepList(bot, steps, isActive, borrowed) {
             }
         } else if (step.harvest) {
             const options = { blocks: step.harvest, radius: step.radius, mature: step.mature, notOn: step.notOn,
-                fixed: step.fixed, maxDepth: step.maxDepth, craft: step.craft };
+                fixed: step.fixed, maxDepth: step.maxDepth, craft: step.craft, rtp: step.rtp };
             if (!harvest.startHarvestLoop(bot, options)) {
                 throw new Error(`harvest 步驟設定錯誤：${JSON.stringify(step)}`);
             }

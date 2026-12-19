@@ -26,6 +26,7 @@
 //                                                 （通常搭配 stay 站好位置；方塊名稱注意是 potatoes、carrots 這種複數）
 //                                                 maxDepth: 1 最多挖到腳下 1 格深（只挖地表），避免越挖越深困在坑裡
 //                                                 craft: 'end_stone_bricks' 每挖一格就撿掉落物，材料夠就用背包合成這個物品
+//                                                 rtp: true 附近 30 秒找不到可挖的、或連續 5 次失敗，就自動 /rtp 換地方（至少隔 1 分鐘）
 //                                                 （挖之前會自動換上最適合的工具；不會挖自己腳下踩的方塊）
 //   { store: true }                               回基地把身上雜物存進倉儲箱（工具、牛排、釣竿留在身上）
 //   { bonemeal: true }                            站在原地拿骨粉右鍵夠得到的樹苗，直到任務結束（站立點用上一個 goto，
@@ -105,7 +106,7 @@ module.exports = [
             { store: true },                       // 先回基地存掉雜物
             { cmd: '/warp DragonTaki_2', wait: 5 },
             { cmd: '/rtp', wait: 10 },             // 隨機傳送到外島
-            { harvest: ['end_stone'], radius: 16, maxDepth: 1 }  // 只挖地表那層，不挖腳下
+            { harvest: ['end_stone'], radius: 16, maxDepth: 1, rtp: true }  // 只挖地表那層，不挖腳下
         ]
     },
     {
@@ -114,7 +115,7 @@ module.exports = [
             { store: true },
             { cmd: '/warp DragonTaki_2', wait: 5 },
             { cmd: '/rtp', wait: 10 },
-            { harvest: ['end_stone'], radius: 16, maxDepth: 1, craft: 'end_stone_bricks' }  // 每湊滿 4 個就合成終界石磚
+            { harvest: ['end_stone'], radius: 16, maxDepth: 1, craft: 'end_stone_bricks', rtp: true }  // 每湊滿 4 個就合成終界石磚
         ]
     },
     {
@@ -127,14 +128,14 @@ module.exports = [
         ]
     },
     {
-        match: '凋零骷髏',
+        match: '收集掉落物 凋零骷髏',
         steps: [
             { cmd: '/warp MungBeanCake_2', wait: 5 }
         ]
     },
     { match: '擊殺 殭屍化豬布林', skip: true },
     {
-        match: '殭屍化豬布林',
+        match: '收集掉落物 殭屍化豬布林',
         steps: [
             { cmd: '/warp MungBeanCake_3', wait: 5 },
             { goto: [-3421, 3, 1340], face: [47.8, 68.9] }
@@ -150,7 +151,7 @@ module.exports = [
         ]
     },
     {
-        match: '殭屍',
+        match: '收集掉落物 殭屍',
         steps: [
             { cmd: '/warp timcheung', wait: 5 }
         ]
@@ -165,7 +166,7 @@ module.exports = [
         ]
     },
     {
-        match: '苦力怕',
+        match: '收集掉落物 苦力怕',
         steps: [
             { cmd: '/warp jerry_lu_7', wait: 5 }
         ]
@@ -180,7 +181,7 @@ module.exports = [
         ]
     },
     {
-        match: '骷髏',
+        match: '收集掉落物 骷髏',
         steps: [
             { cmd: '/warp jerry_lu_7', wait: 5 }
         ]
@@ -195,7 +196,7 @@ module.exports = [
         ]
     },
     {
-        match: '蜘蛛',
+        match: '收集掉落物蜘蛛',
         steps: [
             { cmd: '/warp jerry_lu_7', wait: 5 }
         ]
@@ -220,16 +221,23 @@ module.exports = [
     },
     { match: '擊殺 終界使者', skip: true },
     {
-        match: '終界使者',
+        match: '收集掉落物 終界使者',
         steps: [
             { cmd: '/warp DragonTaki_7', wait: 5 }
         ]
     },
     { match: '擊殺 豬布獸', skip: true },
     {
-        match: '豬布獸',
+        match: '收集掉落物 豬布獸',
         steps: [
             { cmd: '/warp 4itz16kk_28', wait: 5 }
+        ]
+    },
+    { match: '擊殺 史萊姆', skip: true },
+    {
+        match: '收集掉落物 史萊姆',
+        steps: [
+            { cmd: '/warp JKLoveJK_24', wait: 5 }
         ]
     },
     {
@@ -467,14 +475,12 @@ module.exports = [
     { match: '泥土', skip: true },
     { match: '挖取 青金石', skip: true },
     { match: '蕈光體', skip: true },
-    { match: '終界石', skip: true },
     { match: '流浪商人', skip: true },
     { match: '烈焰使者', skip: true },
 
     // 沒設定的新任務等 20 分鐘沒加規則，BOT 會自動在下一行插入 skip 規則（標註「自動加入」與時間）；
     // 想改成真正去做，就把那條改成 steps 並移到上面。下面這行標記不要改，BOT 靠它找位置
     // ===== 待新增 =====
-    { match: '收集掉落物 史萊姆', skip: true }, // 自動加入：2026/12/19 06:43:58
     { match: '破壞 深板岩', skip: true }, // 自動加入：2026/12/19 06:16:48
     { match: '破壞 黏土', skip: true }, // 自動加入：2026/12/19 04:35:33
     { match: '成熟收穫 海鞘', skip: true }, // 自動加入：2026/12/19 04:08:22
