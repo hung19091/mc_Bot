@@ -188,3 +188,33 @@ test('take via：身上沒劍才傳送去裝備區拿', async () => {
     assert.deepStrictEqual(record.names, ['diamond_sword']);
     assert.strictEqual(inventory.length, 1);
 });
+
+test('公共箱子先跳出規章畫面：點綠色旗幟同意後重新開箱，照常拿東西', async () => {
+    Object.assign(signChest.SIGN_CHEST_CONFIG, { afterOpenWaitMs: 0, rulesAcceptWaitMs: 5, rulesClickTimeoutMs: 5 });
+    const { bot, inventory } = createBot({ chestItems: [{ name: 'bone_meal', type: 8, count: 64 }] });
+    const openChest = bot.openChest.bind(bot);
+    let agreed = false;
+    const clicked = [];
+    bot.once = () => { };
+    bot.removeListener = () => { };
+    bot.closeWindow = () => { };
+    bot.clickWindow = async (slot) => {
+        clicked.push(slot);
+        agreed = true;
+    };
+    bot.openChest = async (...args) => {
+        if (agreed) return openChest(...args);
+        const rules = { name: 'paper', slot: 11 };
+        const agree = { name: 'green_banner', slot: 15 };
+        const slots = new Array(27 + 36).fill(null);
+        slots[11] = rules;
+        slots[15] = agree;
+        return { title: '"規章"', slots, inventoryStart: 27, containerItems: () => [rules, agree], close() { } };
+    };
+
+    const record = await takeFromChest(bot, { names: ['bone_meal'], chest: [3, 64, 0], count: 64 }, () => true);
+    assert.deepStrictEqual(clicked, [15]);
+    assert.ok(record);
+    assert.ok(inventory.some((item) => item.name === 'bone_meal'));
+    assert.strictEqual(signChest.findAgreeButton({ slots: [null, { name: 'green_banner', slot: 1 }], inventoryStart: 1 }), null); // 背包裡的旗幟不算
+});

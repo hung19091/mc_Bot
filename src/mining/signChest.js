@@ -2,14 +2,22 @@
 const { goals } = require('mineflayer-pathfinder');
 const { SIGN_OWNER } = require('../../config');
 const { sleep, withTimeout, waitForCondition, haltBot, errorMessage } = require('../core/utils');
+const { logWindow } = require('../core/windowText');
 
 const SIGN_CHEST_CONFIG = {
     signSearchDistance: 16,
     signSearchCount: 20,
     navigationTimeoutMs: 15000,
     // 開箱後先等一下再點擊；太快點擊可能被伺服器忽略，物品不會真的移動
-    afterOpenWaitMs: 500
+    afterOpenWaitMs: 500,
+    // 公共箱子有時會先跳出「是否同意規章」的畫面：點同意後等這麼久看伺服器有沒有自己打開箱子
+    rulesAcceptWaitMs: 2000,
+    rulesClickTimeoutMs: 1500,
+    rulesMaxRounds: 2
 };
+
+// 規章畫面上「同意」按鈕的樣子：綠色旗幟
+const AGREE_BUTTON_ITEMS = new Set(['green_banner', 'lime_banner']);
 
 // 箱子操作的驗證重試：伺服器可能忽略點擊而不回報錯誤，所以操作後要確認背包真的變了
 const CHEST_RETRY_CONFIG = {
@@ -133,12 +141,63 @@ async function openChestNearby(bot, chestBlock, isCancelled = () => false) {
     }
 
     try {
-        const chest = await bot.openChest(chestBlock);
+        let chest = await bot.openChest(chestBlock);
         await sleep(SIGN_CHEST_CONFIG.afterOpenWaitMs);
+        for (let round = 1; findAgreeButton(chest) && round <= SIGN_CHEST_CONFIG.rulesMaxRounds; round++) {
+            if (isCancelled()) {
+                chest.close();
+                return null;
+            }
+            await acceptRules(bot, chest);
+            // 同意後重新開一次箱子（伺服器自己打開的視窗沒有 withdraw/deposit，乾脆關掉重開）
+            chest = await bot.openChest(chestBlock);
+            await sleep(SIGN_CHEST_CONFIG.afterOpenWaitMs);
+        }
+        if (findAgreeButton(chest)) {
+            chest.close();
+            console.log('❌ [告示牌] 點了同意規章，但打開箱子還是一直跳出規章畫面');
+            return null;
+        }
         return chest;
     } catch (err) {
         console.log(`❌ [告示牌] 無法開啟箱子：${errorMessage(err)}`);
         return null;
+    }
+}
+
+/**
+ * 視窗是「是否同意規章」的畫面就回傳同意按鈕（綠色旗幟）那一格，不是就回傳 null。
+ * 只看視窗上半部，玩家背包裡的旗幟不算。
+ * @returns {any|null}
+ */
+function findAgreeButton(window) {
+    if (!window || !Array.isArray(window.slots) || typeof window.inventoryStart !== 'number') {
+        return null;
+    }
+    return window.slots.slice(0, window.inventoryStart).find((item) => item && AGREE_BUTTON_ITEMS.has(item.name)) || null;
+}
+
+/** 在規章畫面點同意（綠色旗幟），再把畫面關掉。 */
+async function acceptRules(bot, window) {
+    const button = findAgreeButton(window);
+    logWindow(bot, window, '告示牌');
+    console.log(`📜 [告示牌] 開箱跳出規章畫面，點同意（槽 ${button.slot} 的 ${button.name}）`);
+    const reopened = new Promise((resolve) => {
+        const onOpen = (next) => resolve(next);
+        bot.once('windowOpen', onOpen);
+        setTimeout(() => {
+            bot.removeListener('windowOpen', onOpen);
+            resolve(null);
+        }, SIGN_CHEST_CONFIG.rulesAcceptWaitMs);
+    });
+    try {
+        await Promise.race([bot.clickWindow(button.slot, 0, 0), sleep(SIGN_CHEST_CONFIG.rulesClickTimeoutMs)]);
+    } catch (err) {
+        console.log(`⚠️ [告示牌] 點同意時發生錯誤：${errorMessage(err)}`);
+    }
+    await reopened;
+    if (bot.currentWindow) {
+        bot.closeWindow(bot.currentWindow);
     }
 }
 
@@ -201,4 +260,4 @@ async function runChestTransaction(bot, chestBlock, options) {
     return { ok: false, reason };
 }
 
-module.exports = { CHEST_RETRY_CONFIG, getSignText, findSignChest, openChestNearby, runChestTransaction };
+module.exports = { SIGN_CHEST_CONFIG, CHEST_RETRY_CONFIG, getSignText, findSignChest, findAgreeButton, openChestNearby, runChestTransaction };

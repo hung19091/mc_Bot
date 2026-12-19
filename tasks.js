@@ -341,17 +341,17 @@ module.exports = [
             { harvest: ['chorus_plant', 'chorus_flower'], radius: 20, mature: true, notOn: ['end_stone'] }
         ]
     },
-    { match: '骨粉催熟 任何方塊', skip: true },
+    //{ match: '骨粉催熟 任何方塊', skip: true },
     {
-        // 定點有裝置，站上去會自動噴骨粉給 BOT；拿骨粉催熟附近的樹苗
+        // 傳送到定點，從旁邊的公共箱子一次拿任務需要的骨粉（開箱跳出規章畫面會自動點同意），
+        // 站在定點催熟甜莓叢直到任務結束；長滿的甜莓叢右鍵會採收，採完又能繼續催熟。剩下的骨粉結束後還回箱子
         match: '骨粉催熟 任何方塊',
         storeAfter: true,
         steps: [
-            { cmd: '/warp MikeDaGiGi_4', wait: 5 },
-            { goto: [-2022, 46, 4041] },
-            { goto: [-2021, 46, 4047] },
-            { goto: [-1984, 47, 4046] },
-            { bonemeal: true }
+            { cmd: '/warp MungBeanCake_40', wait: 5 },
+            { goto: [-3607, 76, 2334] },
+            { take: ['bone_meal'], chest: [-3606, 76, 2332], count: 'task' },
+            { bonemeal: ['sweet_berry_bush'] }
         ]
     },
     {
@@ -501,7 +501,7 @@ module.exports = [
             { cmd: '/warp MungBeanCake_40', wait: 5 },
             { goto: [-3609, 76, 2342], face: [92.8, -1.4] },
             // 傳送點為中心、半徑 20 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
-            { harvest: ['kelp_plant'], radius: 20, mature: true }
+            { harvest: ['kelp_plant'], fixed: true }
         ]
     },
     {

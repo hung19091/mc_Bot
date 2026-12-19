@@ -1,4 +1,4 @@
-// 骨粉催熟：站在定點（裝置會自動把骨粉噴給 BOT），拿骨粉右鍵夠得到的樹苗，直到任務系統叫停。
+// 骨粉催熟：站在定點（骨粉由裝置噴給 BOT，或事先用 take 從箱子拿），拿骨粉右鍵夠得到的樹苗或指定方塊（例如甜莓叢），直到任務系統叫停。
 // 不會為了找樹苗而離開定點：離開踏板就拿不到骨粉，樹苗在斜對角也直接從定點右鍵。
 // 只要離開定點那一格（被推、被長出來的樹擠開…）就立刻踏回去；死亡後由任務模式從第一步（/warp）重新來過。
 const { sleep, errorMessage, haltBot, withTimeout } = require('../core/utils');
@@ -106,7 +106,7 @@ async function bonemealLoop(bot, { ids, standAt }, isActive) {
 
         const boneMeal = bot.inventory.items().find((item) => item.name === BONE_MEAL);
         if (!boneMeal) {
-            await wait('身上沒有骨粉，等裝置補給...');
+            await wait('身上沒有骨粉，等待補給...');
             continue;
         }
 
@@ -140,13 +140,22 @@ function canReach(bot, block) {
     return eye.distanceTo(block.position.offset(0.5, 0.5, 0.5)) <= BONEMEAL_CONFIG.reach;
 }
 
-/** 站著不動夠得到的最近一棵樹苗。 */
+// 長到最大的甜莓叢不能再催熟，拿骨粉右鍵會變成採收莓果（採完退回小叢，又能繼續催熟）
+const SWEET_BERRY_MAX_AGE = 3;
+
+/** 已經長到最大、骨粉催不動的方塊（目前只有甜莓叢需要分辨）。 */
+function isFullyGrown(block) {
+    if (block.name !== 'sweet_berry_bush' || typeof block.getProperties !== 'function') return false;
+    return Number(block.getProperties().age) >= SWEET_BERRY_MAX_AGE;
+}
+
+/** 站著不動夠得到的最近一棵樹苗；還能長的優先，長滿的甜莓叢排最後（右鍵採收，讓它重新長）。 */
 function findBonemealTarget(bot, ids) {
     const feet = bot.entity.position;
     return bot.findBlocks({ matching: ids, maxDistance: Math.ceil(BONEMEAL_CONFIG.reach) + 2, count: 64 })
         .map((position) => bot.blockAt(position))
         .filter((block) => block && canReach(bot, block))
-        .sort((a, b) => a.position.distanceTo(feet) - b.position.distanceTo(feet))[0] || null;
+        .sort((a, b) => (isFullyGrown(a) - isFullyGrown(b)) || (a.position.distanceTo(feet) - b.position.distanceTo(feet)))[0] || null;
 }
 
 module.exports = { startBonemealLoop, stopBonemealLoop, resolveBonemealBlocks, findBonemealTarget };
