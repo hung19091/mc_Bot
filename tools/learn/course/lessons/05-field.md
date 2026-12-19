@@ -116,6 +116,14 @@ at: function findTarget
 note: fixed 時候選只留 reachable（夠得到的）；一格都夠不到就回傳 null，乾等，不會走過去。
 ```
 
+## 原地合成（craft 單獨一步）
+有些「合成物品時消耗 ○○」不用自己挖：站在機器出口，素材會自己送到身上（靠近就自動撿起）。`{ craft: 'polished_basalt' }` 單獨寫一步，就是每秒看一次背包，材料夠了就用 2×2 合成。前面用 `stay` 站好，被推開會踏回來。和 `dig` 寫在一起時則是邊挖邊合成。
+
+```code
+file: src/task/craft.js
+at: async function craftLoop
+```
+
 ## 右鍵採果實（rightClick）
 甜莓叢、螢光莓藤不用挖：右鍵就會掉果實，植物留著繼續長。harvest 加上 `rightClick: true` 就改成右鍵，而且只挑「現在有果實」的那幾格；採完果實還在，就當成被擋下，先換別格。
 

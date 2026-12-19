@@ -19,7 +19,7 @@ function getRegistry() {
 }
 
 // 這些步驟只是「在背景開始做」，一開始就算完成，馬上接著跑下一步
-const BACKGROUND_STEPS = ['farm', 'harvest', 'dig', 'bonemeal', 'attack', 'fish', 'breed', 'stay'];
+const BACKGROUND_STEPS = ['farm', 'harvest', 'dig', 'craft', 'bonemeal', 'attack', 'fish', 'breed', 'stay'];
 
 /**
  * 格式正確但邏輯可能不對的寫法，只提醒、照樣套用。
@@ -116,10 +116,12 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
                 if (step.rtp !== undefined && step.rtp !== true && !(typeof step.rtp === 'string' && step.rtp.startsWith('/'))) {
                     errors.push(`${stepLabel} rtp 要寫 true 或傳送指令，例如 '/rtp'`);
                 }
-                if (step.craft !== undefined && !blockRegistry.itemsByName[step.craft]) errors.push(`${stepLabel} 沒有這種物品：${step.craft}`);
             }
             // 收穫（harvest）和破壞方塊（dig）的設定分開：農田不會到處都有，收穫時不能 rtp
-            for (const key of ['maxDepth', 'craft', 'rtp']) {
+            // craft 可以單獨一步（原地等素材合成），也可以跟 dig 一起寫（邊挖邊合成）
+            if (step.craft !== undefined && !blockRegistry.itemsByName[step.craft]) errors.push(`${stepLabel} 沒有這種物品：${step.craft}`);
+            if (step.craft !== undefined && step.harvest !== undefined) errors.push(`${stepLabel} craft 不能跟 harvest 一起寫（要邊挖邊合成請用 dig）`);
+            for (const key of ['maxDepth', 'rtp']) {
                 if (step[key] !== undefined && step.dig === undefined) errors.push(`${stepLabel} ${key} 只能用在 dig（破壞方塊）`);
             }
             for (const key of ['mature', 'notOn', 'fixed', 'rightClick']) {
