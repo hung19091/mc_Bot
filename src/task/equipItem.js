@@ -2,7 +2,7 @@
 // 每點一下都等伺服器回應；這台伺服器有時不回，就卡到逾時，結果快捷欄切過去了、東西卻沒搬過來（手上拿錯東西或空手）。
 // 這裡自己點：每一下最多等一小段就繼續（本地狀態點下去就已經改好），最後確認手上真的是那樣東西。
 const { sleep } = require('../core/utils');
-const { click, syncWindow, INVENTORY_CRAFT_CONFIG } = require('./inventoryCraft');
+const { click, syncInventory, INVENTORY_CRAFT_CONFIG } = require('./inventoryCraft');
 
 const HOTBAR_START = 36;
 const HOTBAR_COUNT = 9;
@@ -35,7 +35,7 @@ async function equipToHand(bot, item) {
     if (bot.inventory.selectedItem) await click(bot, source, 0, 0);
     bot.setQuickBarSlot(target - HOTBAR_START);
     // 一定跟伺服器對一次：點擊可能沒生效，本地以為搬好了、伺服器那邊其實沒有
-    await syncWindow(bot, bot.inventory);
+    await syncInventory(bot);
     return isHeld();
 }
 
