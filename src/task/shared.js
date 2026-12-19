@@ -20,6 +20,7 @@ const TASK_CONFIG = {
     gotoThinkTimeoutMs: 15000,     // pathfinder 預設 5 秒算不出路線就放棄，地獄地形複雜，放寬一點
     pathStuckMs: 6000,             // 照路線走時這麼久移動不到 pathStuckDistance 格，就算卡住，改用別的辦法
     pathStuckDistance: 0.5,
+    pathStuckClimb: 1.5,           // 垂直移動要超過這麼多才算有進展（爬梯子）；水裡上下浮動不算
     straightWalkMaxDistance: 4,    // 照路線走卡住時，離目標這麼近就改用直走（被擋會跳）
     directWalkTimeoutMs: 15000,
     directWalkStuckMs: 2000,       // 直走時這麼久沒有更接近目標，就判定被牆擋住

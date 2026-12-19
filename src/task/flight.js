@@ -48,7 +48,10 @@ function canFly(bot) {
     return FLIGHT_CONFIG.enabled && Boolean(state && state.allowFlying);
 }
 
-/** 玩家站在 pos（腳的位置）時，身體佔到的方塊都是空的（沒載入的區塊算不能飛）。 */
+/**
+ * 玩家站在 pos（腳的位置）時，身體佔到的方塊都是空的或水（沒載入的區塊算不能飛）。
+ * 水可以穿過：有些站位本身就在水裡（例如撿物品的水道）；航道是「上升 → 水平 → 垂直降落」，只有最後降落會進水。
+ */
 function isSpaceClear(bot, pos) {
     const half = PLAYER_HALF_WIDTH - EDGE_MARGIN;
     const minX = Math.floor(pos.x - half);
@@ -62,7 +65,7 @@ function isSpaceClear(bot, pos) {
             for (let z = minZ; z <= maxZ; z++) {
                 const block = bot.blockAt(new Vec3(x, y, z));
                 if (!block) return false;
-                if (block.boundingBox !== 'empty' || block.name === 'lava' || block.name === 'water') return false;
+                if (block.boundingBox !== 'empty' || block.name === 'lava') return false;
             }
         }
     }
@@ -185,7 +188,7 @@ async function flyTo(bot, target, isActive) {
         bot.entity.velocity.set(0, 0, 0);
         bot.physics.gravity = normalGravity;
         setFlying(bot, false);
-        await waitForCondition(() => bot.entity.onGround, FLIGHT_CONFIG.landTimeoutMs);
+        await waitForCondition(() => bot.entity.onGround || bot.entity.isInWater, FLIGHT_CONFIG.landTimeoutMs); // 落在水裡不會「站在地上」
     }
 }
 

@@ -75,3 +75,20 @@ test('watchProgress：照路線走卻站著不動太久，就停下 pathfinder �
         TASK_CONFIG.pathStuckMs = saved;
     }
 });
+
+test('watchProgress：在水裡上下浮動不算有在走', async () => {
+    const { watchProgress } = require('./movement');
+    const { TASK_CONFIG } = require('./shared');
+    const { Vec3 } = require('vec3');
+    const saved = TASK_CONFIG.pathStuckMs;
+    TASK_CONFIG.pathStuckMs = 300;
+    const bot = { entity: { position: new Vec3(0, 100, 0) }, pathfinder: { stop: () => {} } };
+    let up = false;
+    const bob = setInterval(() => { up = !up; bot.entity.position = new Vec3(0, up ? 100.6 : 100, 0); }, 50);
+    try {
+        await assert.rejects(watchProgress(bot, new Promise(() => {})), /卡在/);
+    } finally {
+        clearInterval(bob);
+        TASK_CONFIG.pathStuckMs = saved;
+    }
+});

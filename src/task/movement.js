@@ -150,8 +150,8 @@ async function planAndWalk(bot, goal, isActive) {
 
 /**
  * pathfinder 走路時卡住（例如路線要跳 2 格，但實際跳不上去）不會報錯，只會站著每 3.5 秒重算一次，
- * 一直到 gotoTimeoutMs 才放棄。這裡盯著位置：pathStuckMs 內移動不到 pathStuckDistance 格就停下丟錯，
- * 讓後面的「走到旁邊再直走」「改用飛的」早點接手。
+ * 一直到 gotoTimeoutMs 才放棄。這裡盯著位置：pathStuckMs 內水平移動不到 pathStuckDistance 格就停下丟錯，
+ * 讓後面的「走到旁邊再直走」「改用飛的」早點接手。只看水平：在水裡會一直上下浮動，不算有在走。
  */
 function watchProgress(bot, walking) {
     let timer = null;
@@ -159,7 +159,9 @@ function watchProgress(bot, walking) {
         let checkpoint = bot.entity.position.clone();
         let movedAt = Date.now();
         timer = setInterval(() => {
-            if (bot.entity.position.distanceTo(checkpoint) >= TASK_CONFIG.pathStuckDistance) {
+            const p = bot.entity.position;
+            if (Math.hypot(p.x - checkpoint.x, p.z - checkpoint.z) >= TASK_CONFIG.pathStuckDistance
+                || Math.abs(p.y - checkpoint.y) >= TASK_CONFIG.pathStuckClimb) {
                 checkpoint = bot.entity.position.clone();
                 movedAt = Date.now();
             } else if (Date.now() - movedAt >= TASK_CONFIG.pathStuckMs) {

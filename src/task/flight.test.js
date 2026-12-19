@@ -84,3 +84,11 @@ test('isSpaceClear：貼著牆時浮點誤差不會把牆那一格算進來', ()
     assert.strictEqual(isSpaceClear(fakeWorld(wall), new Vec3(0.3 - 1e-9, 0, 0.5)), true);
     assert.strictEqual(isSpaceClear(fakeWorld(wall), new Vec3(0.2, 0, 0.5)), false);
 });
+
+test('planFlight：站位在水裡也能飛過去（最後垂直降落進水）', () => {
+    const world = fakeWorld([]);
+    const blockAt = world.blockAt;
+    world.blockAt = (pos) => (pos.x === 5 && pos.y === 0 && pos.z === 0 ? { name: 'water', boundingBox: 'empty' } : blockAt(pos));
+    const route = planFlight(world, new Vec3(0.5, 1, 0.5), new Vec3(5.5, 0, 0.5));
+    assert.deepStrictEqual(route.map((p) => p.toArray()), [[5.5, 1, 0.5], [5.5, 0, 0.5]]);
+});
