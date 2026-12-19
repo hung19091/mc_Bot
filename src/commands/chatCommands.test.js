@@ -53,3 +53,10 @@ test('auto-accepts teleport requests only from the master', () => {
     assert.equal(accept('可點擊按鈕 --> [接受] [拒絕]'), false);
     assert.equal(accept('[系統] HIRO_QQX 想要你傳送到 該玩家 的位置', 'chat'), false);
 });
+
+test('test 指令：關鍵字可以有空白，參數整段交給 masterCommands 拆秒數', () => {
+    const parse = (text) => parseMasterMessage(`[HIRO_QQX -> 你] ${text}`, 'system', MASTER);
+    assert.deepEqual(parse('test 甜莓 30'), { command: 'test', text: 'test 甜莓 30', args: '甜莓 30' });
+    assert.equal(parse('TEST 成熟收穫 甜莓').args, '成熟收穫 甜莓');
+    assert.deepEqual(parse('test'), { command: 'test', text: 'test', args: '' });
+});

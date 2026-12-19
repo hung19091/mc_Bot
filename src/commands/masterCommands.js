@@ -1,4 +1,4 @@
-// 主人私訊指令的處理：go、stop、storage、throw、board、task、here、reload、sethome。
+// 主人私訊指令的處理：go、stop、storage、throw、board、task、here、reload、sethome、test。
 // 指令格式的解析在 chatCommands.js；新增指令時兩邊都要加。
 const config = require('../../config');
 const fsm = require('../mining/fsm');
@@ -9,8 +9,10 @@ const { toMinecraftAngles } = require('../core/utils');
 const { reloadTaskRules, describeReload } = require('../task/taskRules');
 const { parseMasterMessage, isMasterTeleportRequest } = require('./chatCommands');
 const { setHome } = require('./homes');
+const testRun = require('../task/testRun');
+const { getTaskRules } = require('../task/taskRules');
 
-const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）';
+const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）';
 
 function replyMaster(bot, text) {
   bot.chat(`/m ${config.MY_MASTER_ID} ${text}`);
@@ -42,9 +44,40 @@ function dumpSidebar(bot) {
     : `側邊欄已印在小黑窗（共 ${sidebar.lines.length} 行）。`);
 }
 
-/** 挖土和任務互斥：切到其他工作前先關掉任務模式。 */
+/** 挖土和任務互斥：切到其他工作前先關掉任務模式（含試跑）。 */
 function stopTaskMode() {
   if (taskManager.isTaskLoopRunning()) taskManager.stopTaskLoop();
+  testRun.stopTaskTest();
+}
+
+/**
+ * test 指令：「關鍵字 [秒數]」找 tasks.js 的規則試跑。最後一段是數字就當秒數。
+ * @param {import('mineflayer').Bot} bot
+ * @param {string} args
+ */
+function startTaskTest(bot, args) {
+  if (!args) {
+    replyMaster(bot, '用法：test 關鍵字 [秒數]，例如 test 甜莓 30（沒寫秒數就跑 60 秒）。');
+    return;
+  }
+  const parts = args.split(/\s+/);
+  const hasSeconds = parts.length > 1 && /^\d+$/.test(parts[parts.length - 1]);
+  const keyword = (hasSeconds ? parts.slice(0, -1) : parts).join(' ');
+  const seconds = testRun.resolveSeconds(hasSeconds ? parts[parts.length - 1] : '');
+
+  const rules = testRun.findTestRules(getTaskRules(), keyword);
+  if (rules.length === 0) {
+    replyMaster(bot, `tasks.js 裡找不到有步驟、match 含「${keyword}」的規則。`);
+    return;
+  }
+  stopTaskMode();
+  if (fsm.state.isLoopRunning) fsm.stopLoop();
+
+  const rule = rules[0];
+  const others = rules.length > 1 ? `（另有 ${rules.length - 1} 條也符合，用第一條；要試別條請打完整一點）` : '';
+  replyMaster(bot, `🧪 開始試跑「${[].concat(rule.match).join(' + ')}」${seconds} 秒${others}，私訊 stop 可中止。`);
+  testRun.runTaskTest(bot, rule, seconds, (text) => replyMaster(bot, text))
+    .catch((err) => console.error('❌ [試跑]', err));
 }
 
 /**
@@ -182,6 +215,10 @@ function handleChatMessage(bot, msg, position) {
 
     case 'reload':
       announceTaskReload(bot, reloadTaskRules());
+      return;
+
+    case 'test':
+      startTaskTest(bot, parsed.args);
       return;
 
     case 'sethome':
