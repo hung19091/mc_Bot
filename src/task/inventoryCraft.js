@@ -1,12 +1,18 @@
-// 用背包的 2×2 合成格合成一份。不用 mineflayer 的 bot.craft：它每點一下合成格都要等伺服器回傳「結果格」，
+// 用背包的 2×2 合成格合成。不用 mineflayer 的 bot.craft：它每點一下合成格都要等伺服器回傳「結果格」，
 // 但配方還沒擺完時結果格沒變（空→空），這台伺服器不會回傳，bot.craft 就一直卡到逾時（實測「合成逾時」）。
 // 這裡自己點：每一下最多等一小段就繼續，擺完再等結果格出現、Shift 點結果格收進背包。
+//
+// 一次做一批：每格放同樣多的材料（最多一整組 64），Shift 點結果格一次就合成那麼多份。
+// 背包剛好有夠多整組時直接把整組放進去（最快）；不然用右鍵一個一個分。
 const { sleep } = require('../core/utils');
 
 const INVENTORY_CRAFT_CONFIG = {
     clickWaitMs: 150,      // 每點一下最多等伺服器回應這麼久（不等也沒關係，本地狀態已經先改好了）
     resultWaitMs: 2000,    // 擺完材料後，等結果格出現
-    syncWaitMs: 2000
+    syncWaitMs: 2000,
+    rightClickGapMs: 25,   // 右鍵分材料時每下間隔（不等伺服器，只是別一次塞太多封包）
+    maxBatch: 64,          // 每格最多放幾個（一組）
+    afterDigWaitMs: 600    // 剛挖完方塊點快捷欄，mineflayer 會先等一下；先等過去，點擊順序才不會亂
 };
 
 const GRID_SLOTS = [1, 2, 3, 4]; // 背包合成格：1 2 / 3 4；0 是結果格
@@ -59,29 +65,86 @@ async function dropCursorIntoInventory(bot) {
     if (target >= 0) await click(bot, target, 0, 0);
 }
 
+const isInventorySlot = (slot) => slot >= INVENTORY_START;
+
+/** 背包裡這種物品的堆疊（不含合成格、游標），大的在前。 */
+function stacksOf(bot, id) {
+    return bot.inventory.slots
+        .map((item, slot) => ({ item, slot }))
+        .filter(({ item, slot }) => isInventorySlot(slot) && item && item.type === id)
+        .sort((a, b) => b.item.count - a.item.count);
+}
+
+/** 這批每格放幾個：每種材料的總數 ÷ 用到的格數，取最小，最多一組。 */
+function batchSize(bot, placements) {
+    const uses = new Map();
+    for (const { id } of placements) uses.set(id, (uses.get(id) || 0) + 1);
+    let size = INVENTORY_CRAFT_CONFIG.maxBatch;
+    for (const [id, needed] of uses) {
+        const total = stacksOf(bot, id).reduce((sum, { item }) => sum + item.count, 0);
+        size = Math.min(size, Math.floor(total / needed));
+    }
+    return size;
+}
+
 /**
- * 合成一份。成功回傳 true；材料不夠、配方放不進 2×2、結果格一直沒出現都回傳 false（會把材料收回背包）。
+ * 每格放 size 個。整組夠用（每格都有一疊 ≥ size 的獨立堆疊）就整疊放進去；
+ * 否則拿起一疊、右鍵一個一個放。右鍵不等伺服器回應，只隔一小段時間。
+ */
+async function fillGrid(bot, placements, size) {
+    const remaining = new Map(); // 每種材料還有幾格要放
+    for (const { id } of placements) remaining.set(id, (remaining.get(id) || 0) + 1);
+    for (const { slot, id } of placements) {
+        remaining.set(id, remaining.get(id) - 1);
+        const stacks = stacksOf(bot, id);
+        const total = stacks.reduce((sum, { item }) => sum + item.count, 0);
+        // 整疊放進去後，剩下的還夠後面每格放 size 個，才整疊放（多放的會在合成完收回背包）
+        const whole = stacks.find(({ item }) => item.count >= size && total - item.count >= size * remaining.get(id));
+        if (whole) {
+            await click(bot, whole.slot, 0, 0);   // 拿起整疊
+            await click(bot, slot, 0, 0);         // 整疊放進合成格
+            continue;
+        }
+        let placed = 0;
+        while (placed < size) {
+            const source = stacksOf(bot, id)[0];
+            if (!source) return false;
+            await click(bot, source.slot, 0, 0);  // 拿起一疊
+            const take = Math.min(size - placed, bot.inventory.selectedItem ? bot.inventory.selectedItem.count : 0);
+            for (let i = 0; i < take; i++) {
+                bot.clickWindow(slot, 1, 0).catch(() => {}); // 右鍵放一個；本地狀態馬上更新，不用等
+                await sleep(INVENTORY_CRAFT_CONFIG.rightClickGapMs);
+            }
+            placed += take;
+            await click(bot, source.slot, 0, 0);  // 剩下的放回原位
+            await dropCursorIntoInventory(bot);   // 原位被自動撿到的東西佔了就找別格
+            if (take === 0) return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * 合成一批。回傳合成了幾份（0 = 材料不夠、配方放不進 2×2、或結果格一直沒出現；材料會收回背包）。
  * @param {import('mineflayer').Bot} bot
  * @param {object} recipe bot.recipesFor 給的配方
  */
 async function craftInInventory(bot, recipe) {
     const placements = planGrid(recipe);
-    if (!placements) return false;
+    if (!placements) return 0;
     if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
+    if (bot.lastDigTime != null && Date.now() - bot.lastDigTime < INVENTORY_CRAFT_CONFIG.afterDigWaitMs) {
+        await sleep(INVENTORY_CRAFT_CONFIG.afterDigWaitMs);
+    }
 
     await clearGrid(bot);
     await dropCursorIntoInventory(bot);
 
-    for (const { slot, id } of placements) {
-        const source = bot.inventory.slots.findIndex((item, index) => index >= INVENTORY_START && item && item.type === id);
-        if (source < 0) {
-            await clearGrid(bot);
-            return false;
-        }
-        await click(bot, source, 0, 0);  // 拿起整疊
-        await click(bot, slot, 1, 0);    // 右鍵放一個到合成格
-        await click(bot, source, 0, 0);  // 剩下的放回原位
-        await dropCursorIntoInventory(bot); // 原位被自動撿到的東西佔了就找別格
+    const size = batchSize(bot, placements);
+    if (size < 1 || !(await fillGrid(bot, placements, size))) {
+        await clearGrid(bot);
+        await dropCursorIntoInventory(bot);
+        return 0;
     }
 
     const resultType = recipe.result.id;
@@ -90,13 +153,15 @@ async function craftInInventory(bot, recipe) {
     if (bot.inventory.slots[0]?.type !== resultType) {
         await clearGrid(bot);
         await syncInventory(bot);
-        return false;
+        return 0;
     }
 
-    await click(bot, 0, 0, 1);  // Shift 點結果格：做出來的直接進背包
-    await clearGrid(bot);       // 理論上已經用完，保險
+    // Shift 點結果格：合成格裡每格有幾個就連做幾份，做出來的直接進背包
+    const crafted = Math.min(...placements.map(({ slot }) => bot.inventory.slots[slot]?.count ?? 0));
+    await click(bot, 0, 0, 1);
+    await clearGrid(bot);       // 背包滿了做不完，或材料多放的，收回背包
     await syncInventory(bot);
-    return true;
+    return crafted;
 }
 
 module.exports = { craftInInventory, planGrid, INVENTORY_CRAFT_CONFIG };

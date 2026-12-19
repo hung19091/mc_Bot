@@ -15,10 +15,10 @@ const RECIPE = {
  * 假背包：照原版規則處理左鍵、右鍵、Shift 點；合成格擺滿 4 個玄武岩就在結果格放磨製玄武岩。
  * 合成格的點擊永遠不「回應」（模擬伺服器結果格沒變就不回傳），用來確認不會卡住。
  */
-function createBot(basaltCount) {
+function createBot(...basaltStacks) {
     const item = (type, count) => ({ type, count, stackSize: 64 });
     const slots = new Array(46).fill(null);
-    slots[9] = item(BASALT, basaltCount);
+    basaltStacks.forEach((n, i) => { slots[9 + i] = item(BASALT, n); });
     const inventory = { slots, selectedItem: null };
     const refreshResult = () => {
         const full = [1, 2, 3, 4].every((s) => slots[s] && slots[s].type === BASALT);
@@ -42,8 +42,10 @@ function createBot(basaltCount) {
             const here = slots[slot];
             if (mode === 1) {
                 if (slot === 0 && here) {
-                    for (const s of [1, 2, 3, 4]) { slots[s].count -= 1; if (slots[s].count === 0) slots[s] = null; }
-                    putIntoInventory({ ...here });
+                    // Shift 點結果格：合成格每格有幾個就連做幾份
+                    const times = Math.min(...[1, 2, 3, 4].map((s) => slots[s].count));
+                    for (const s of [1, 2, 3, 4]) { slots[s].count -= times; if (slots[s].count === 0) slots[s] = null; }
+                    putIntoInventory({ type: POLISHED, count: 4 * times });
                 } else if (here) { putIntoInventory({ ...here }); slots[slot] = null; }
             } else if (button === 1 && inventory.selectedItem) {
                 if (!here) slots[slot] = item(inventory.selectedItem.type, 0);
@@ -66,30 +68,60 @@ test('planGrid：2×2 配方擺 1–4 格；要工作台的不處理', () => {
     assert.strictEqual(planGrid({ ...RECIPE, requiresTable: true }), null);
 });
 
-test('craftInInventory：伺服器不回應合成格也不會卡住，4 個玄武岩變 4 個磨製玄武岩', async () => {
-    const saved = INVENTORY_CRAFT_CONFIG.clickWaitMs;
-    INVENTORY_CRAFT_CONFIG.clickWaitMs = 5;
+function fastClicks() {
+    const saved = { ...INVENTORY_CRAFT_CONFIG };
+    INVENTORY_CRAFT_CONFIG.clickWaitMs = 2;
+    INVENTORY_CRAFT_CONFIG.rightClickGapMs = 0;
+    return () => Object.assign(INVENTORY_CRAFT_CONFIG, saved);
+}
+
+test('craftInInventory：四組玄武岩整組放進合成格，一次做 64 份', async () => {
+    const restore = fastClicks();
     try {
-        const bot = createBot(9);
-        assert.strictEqual(await craftInInventory(bot, RECIPE), true);
-        assert.strictEqual(count(bot, BASALT), 5);
-        assert.strictEqual(count(bot, POLISHED), 4);
-        assert.ok([1, 2, 3, 4].every((s) => !bot.inventory.slots[s]));
-        assert.strictEqual(bot.inventory.selectedItem, null);
+        const bot = createBot(64, 64, 64, 64);
+        assert.strictEqual(await craftInInventory(bot, RECIPE), 64);
+        assert.strictEqual(count(bot, BASALT), 0);
+        assert.strictEqual(count(bot, POLISHED), 256);
     } finally {
-        INVENTORY_CRAFT_CONFIG.clickWaitMs = saved;
+        restore();
     }
 });
 
-test('craftInInventory：材料不夠回傳 false，並把放進合成格的收回背包', async () => {
-    const saved = INVENTORY_CRAFT_CONFIG.clickWaitMs;
-    INVENTORY_CRAFT_CONFIG.clickWaitMs = 5;
+test('craftInInventory：不足四組時右鍵平均分，伺服器不回應合成格也不會卡住', async () => {
+    const restore = fastClicks();
+    try {
+        const bot = createBot(9);
+        assert.strictEqual(await craftInInventory(bot, RECIPE), 2); // 9 個 → 每格 2 個
+        assert.strictEqual(count(bot, BASALT), 1);
+        assert.strictEqual(count(bot, POLISHED), 8);
+        assert.ok([1, 2, 3, 4].every((s) => !bot.inventory.slots[s]));
+        assert.strictEqual(bot.inventory.selectedItem, null);
+    } finally {
+        restore();
+    }
+});
+
+test('craftInInventory：三組加一些也能做，多放的收回背包', async () => {
+    const restore = fastClicks();
+    try {
+        const bot = createBot(64, 64, 64, 30); // 222 個 → 每格 55 個
+        assert.strictEqual(await craftInInventory(bot, RECIPE), 55);
+        assert.strictEqual(count(bot, BASALT), 2);
+        assert.strictEqual(count(bot, POLISHED), 220);
+        assert.ok([1, 2, 3, 4].every((s) => !bot.inventory.slots[s]));
+    } finally {
+        restore();
+    }
+});
+
+test('craftInInventory：材料不夠回傳 0，背包不變', async () => {
+    const restore = fastClicks();
     try {
         const bot = createBot(3);
-        assert.strictEqual(await craftInInventory(bot, RECIPE), false);
+        assert.strictEqual(await craftInInventory(bot, RECIPE), 0);
         assert.strictEqual(count(bot, BASALT), 3);
         assert.ok([1, 2, 3, 4].every((s) => !bot.inventory.slots[s]));
     } finally {
-        INVENTORY_CRAFT_CONFIG.clickWaitMs = saved;
+        restore();
     }
 });

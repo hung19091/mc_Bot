@@ -129,7 +129,7 @@ at: async function craftLoop
 ```code
 file: src/task/inventoryCraft.js
 at: async function craftInInventory
-note: 開始前先把合成格裡上次失敗留下的東西收回背包；結果格一直沒出現也會收回，不會讓材料卡在合成格裡。
+note: 開始前先把合成格裡上次失敗留下的東西收回背包；結果格一直沒出現也會收回，不會讓材料卡在合成格裡。一次做一批：每格放一樣多（最多一組 64），Shift 點結果格就連做那麼多份；背包有四組時直接整組放進去，最快。
 ```
 
 ## 右鍵採果實（rightClick）

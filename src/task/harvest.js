@@ -22,8 +22,8 @@ const HARVEST_CONFIG = {
     collectRadius: 3,       // craft 時：挖完撿這個距離內的掉落物
     collectWaitTicks: 5,    // 挖完等掉落物生成
     collectTimeoutMs: 5000,
-    craftTimeoutMs: 15000,  // 自己點的背包合成，一份約 1～3 秒
-    craftMaxPerRound: 16,   // 一輪最多合成幾次（每次 1 份）
+    craftTimeoutMs: 30000,  // 自己點的背包合成：整組直接放約 2 秒，右鍵分 64 個約 8 秒
+    craftMaxPerRound: 16,   // 一輪最多合成幾批（每批最多 64 份）
     rtpIdleMs: 30000,       // rtp：連續這麼久找不到可採的方塊就換地方
     rtpFailLimit: 5,        // rtp：連續這麼多次走不到、挖失敗或被擋下就換地方
     rtpMinIntervalMs: 60000, // 兩次 rtp 至少間隔這麼久，避免洗版
@@ -333,9 +333,10 @@ async function collectDrops(bot, position, isActive) {
 
 /** 材料夠就一份一份合成，直到不夠為止。回傳合成了幾份。 */
 /**
- * 材料夠就一份一份合成，直到不夠為止。回傳合成了幾份。
+ * 材料夠就一批一批合成（每批最多 64 份），直到不夠為止。回傳合成了幾份。
  * 用自己點的背包合成（inventoryCraft.js），不用 bot.craft：這台伺服器上 bot.craft 會卡到逾時。
- * @param {{logLabel?: string, craftOnce?: (bot: object, recipe: object) => Promise<boolean>}} [options] craftOnce 給測試替換
+ * @param {{logLabel?: string, craftOnce?: (bot: object, recipe: object) => Promise<number>}} [options]
+ *   craftOnce：合成一批、回傳做了幾份（給測試替換）
  */
 async function craftAll(bot, itemName, { logLabel = label, craftOnce = craftInInventory } = {}) {
     const item = bot.registry.itemsByName[itemName];
@@ -343,18 +344,18 @@ async function craftAll(bot, itemName, { logLabel = label, craftOnce = craftInIn
     for (let i = 0; i < HARVEST_CONFIG.craftMaxPerRound; i++) {
         const [recipe] = bot.recipesFor(item.id, null, 1, null); // null：不用工作台，背包 2×2 就能合
         if (!recipe) break;
-        let ok = false;
+        let made = 0;
         try {
-            ok = await withTimeout(craftOnce(bot, recipe), HARVEST_CONFIG.craftTimeoutMs, '合成逾時');
+            made = await withTimeout(craftOnce(bot, recipe), HARVEST_CONFIG.craftTimeoutMs, '合成逾時');
         } catch (err) {
             console.log(`⚠️ [${logLabel}] 合成 ${itemName} 失敗：${errorMessage(err)}`);
             break;
         }
-        if (!ok) {
+        if (!made) {
             console.log(`⚠️ [${logLabel}] 合成 ${itemName} 沒成功（結果格沒出現，材料已收回背包）`);
             break;
         }
-        crafted += 1;
+        crafted += made;
     }
     if (crafted > 0) console.log(`🔨 [${logLabel}] 合成了 ${crafted} 份 ${itemName}`);
     return crafted;
