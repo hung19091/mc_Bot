@@ -1,7 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const registry = require('prismarine-registry')('1.20.4');
-const { craftInTable, planGrid } = require('./tableCraft');
+const { EventEmitter } = require('events');
+const { craftInTable, planGrid, TABLE_CRAFT_CONFIG } = require('./tableCraft');
+
+// 測試裡不用真的等 0.3 秒安靜
+TABLE_CRAFT_CONFIG.syncQuietMs = 5;
+TABLE_CRAFT_CONFIG.syncPollMs = 1;
 
 const COBBLE = registry.itemsByName.cobblestone.id;
 const FURNACE = registry.itemsByName.furnace.id;
@@ -16,9 +21,12 @@ const FURNACE_RECIPE = { requiresTable: true, inShape: [[C, C, C], [C, E, C], [C
  */
 function createServer({ grid, start, end, recipe, stacks, windowId }) {
     const item = (type, count) => ({ type, count, stackSize: 64, name: String(type) });
-    const slots = new Array(end + 1).fill(null);
+    const slots = new Array(end + 1).fill(null); // 伺服器的狀態
     stacks.forEach((n, i) => { slots[start + i] = item(recipe.ingredient, n); });
-    const window = { id: windowId, type: windowId === 0 ? undefined : 'minecraft:crafting', slots, selectedItem: null, inventoryStart: start, inventoryEnd: end, stateId: 1 };
+    const server = { selectedItem: null, stateId: 1 };
+    const copy = (it) => (it ? { ...it } : null);
+    // BOT 看到的視窗：只在收到 window_items 時才更新（像 mineflayer）
+    const window = { id: windowId, type: windowId === 0 ? undefined : 'minecraft:crafting', slots: slots.map(copy), selectedItem: null, inventoryStart: start, inventoryEnd: end };
     const refresh = () => {
         const ok = grid.every((s) => (recipe.slots.includes(s) ? slots[s] && slots[s].type === recipe.ingredient : !slots[s]));
         slots[0] = ok ? item(recipe.result, recipe.perCraft) : null;
@@ -36,7 +44,7 @@ function createServer({ grid, start, end, recipe, stacks, windowId }) {
     };
     let drag = [];
     const handle = ({ slot, mouseButton, mode }) => {
-        const cursor = window.selectedItem;
+        const cursor = server.selectedItem;
         if (mode === 5) {
             if (mouseButton === 0) drag = [];
             else if (mouseButton === 1) drag.push(slot);
@@ -47,7 +55,7 @@ function createServer({ grid, start, end, recipe, stacks, windowId }) {
                     const add = Math.min(share, 64 - slots[s].count);
                     slots[s].count += add; cursor.count -= add;
                 }
-                if (cursor.count === 0) window.selectedItem = null;
+                if (cursor.count === 0) server.selectedItem = null;
             }
         } else if (mode === 1) {
             if (slot === 0 && slots[0]) {
@@ -58,17 +66,35 @@ function createServer({ grid, start, end, recipe, stacks, windowId }) {
         } else if (mouseButton === 1 && cursor) {
             if (!slots[slot]) slots[slot] = item(cursor.type, 0);
             slots[slot].count += 1; cursor.count -= 1;
-            if (cursor.count === 0) window.selectedItem = null;
+            if (cursor.count === 0) server.selectedItem = null;
         } else {
-            [slots[slot], window.selectedItem] = [cursor, slots[slot]];
+            [slots[slot], server.selectedItem] = [cursor, slots[slot]];
         }
         refresh();
+    };
+    const client = new EventEmitter();
+    // BOT 這邊（像 mineflayer）：收到完整內容就整個換掉
+    client.on('window_items', (packet) => {
+        window.slots = packet.items.map(copy);
+        window.selectedItem = copy(packet.carried);
+    });
+    // 伺服器回的封包照順序、延遲一點送達；每處理一下點擊就回一份當下的完整快照（版本號對不上時就是這樣）
+    let sendAt = Date.now();
+    const sendSnapshot = () => {
+        server.stateId += 1;
+        const packet = { windowId: window.id, stateId: server.stateId, items: slots.map(copy), carried: copy(server.selectedItem) };
+        sendAt = Math.max(sendAt, Date.now()) + 2;
+        setTimeout(() => client.emit('window_items', packet), sendAt - Date.now());
+    };
+    client.write = (name, packet) => {
+        if (name !== 'window_click') return;
+        if (packet.stateId !== -1) handle(packet);
+        sendSnapshot();
     };
     const bot = {
         inventory: window,
         currentWindow: windowId === 0 ? null : window,
-        _client: { write: (name, packet) => { if (name === 'window_click') handle(packet); } },
-        _syncWindow: async () => {},
+        _client: client,
         closeWindow: () => {}
     };
     const count = (type) => slots.slice(start, end).filter((it) => it && it.type === type).reduce((n, it) => n + it.count, 0);

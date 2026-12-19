@@ -11,7 +11,9 @@
 const { sleep } = require('../core/utils');
 
 const TABLE_CRAFT_CONFIG = {
-    syncWaitMs: 2000,      // 向伺服器要完整視窗內容，最多等這麼久
+    syncWaitMs: 3000,      // 向伺服器要完整視窗內容，最多等這麼久
+    syncQuietMs: 300,      // 收到完整內容後，這麼久沒有新的視窗封包才算對完
+    syncPollMs: 50,
     maxBatch: 64,          // 每格最多放幾個（一組）
     maxRightClicks: 512    // 拖曳分不完的零頭用右鍵一個一個放，最多放這麼多下
 };
@@ -27,17 +29,58 @@ function tableLayout(window) {
     return { window, width: 3, grid: [1, 2, 3, 4, 5, 6, 7, 8, 9], start: window.inventoryStart, end: window.inventoryEnd };
 }
 
-/** 跟伺服器對一次整個視窗（mineflayer 4.39 才有 _syncWindow），沒有就略過。 */
+// 伺服器的視窗版本號（stateId）：每次送視窗內容都會附上，點擊時要帶最新的。
+// mineflayer 有記但藏在內部，這裡自己記；帶錯的話伺服器每收到一下點擊就回一份完整內容。
+const stateIds = new WeakMap(); // bot → 最新的 stateId
+
+function trackStateId(bot) {
+    if (stateIds.has(bot) || !bot._client || typeof bot._client.on !== 'function') return;
+    stateIds.set(bot, 0);
+    const listener = (packet) => { if (packet.stateId !== undefined) stateIds.set(bot, packet.stateId); };
+    bot._client.on('window_items', listener);
+    bot._client.on('set_slot', listener);
+}
+
+/**
+ * 向伺服器要一次完整的視窗內容，等回應「安靜下來」才算數。
+ * 不能收到第一份就停：前面的點擊若讓伺服器回過完整內容，那幾份可能還在路上，內容是點到一半的樣子
+ * （實測：游標拿著 64 個、背包 0 個）。伺服器照順序處理封包，安靜下來時收到的最後一份一定是全部點完之後的。
+ */
 async function syncWindow(bot, window) {
-    if (typeof bot._syncWindow !== 'function') return;
-    await Promise.race([bot._syncWindow(window).catch(() => {}), sleep(TABLE_CRAFT_CONFIG.syncWaitMs)]);
+    if (!bot._client || typeof bot._client.on !== 'function') return;
+    let gotItems = false;
+    let lastPacketAt = Date.now();
+    const onItems = (packet) => { if (packet.windowId === window.id) { gotItems = true; lastPacketAt = Date.now(); } };
+    const onSlot = (packet) => { if (packet.windowId === window.id) lastPacketAt = Date.now(); };
+    bot._client.on('window_items', onItems);
+    bot._client.on('set_slot', onSlot);
+    try {
+        bot._client.write('window_click', {
+            windowId: window.id,
+            stateId: -1,            // 不可能對的版本號：伺服器一定回完整內容
+            slot: OUTSIDE,
+            mouseButton: 2,         // 沒開始過的拖曳的「結束」：什麼都不會發生
+            mode: MODE_DRAG,
+            changedSlots: [],
+            cursorItem: { present: false }
+        });
+        const deadline = Date.now() + TABLE_CRAFT_CONFIG.syncWaitMs;
+        while (Date.now() < deadline) {
+            await sleep(TABLE_CRAFT_CONFIG.syncPollMs);
+            if (gotItems && Date.now() - lastPacketAt >= TABLE_CRAFT_CONFIG.syncQuietMs) break;
+        }
+    } finally {
+        bot._client.removeListener('window_items', onItems);
+        bot._client.removeListener('set_slot', onSlot);
+    }
 }
 
 /** 直接送點擊封包，不在本地預測（結果以伺服器為準，之後用 syncWindow 拿回來）。 */
 function sendClick(bot, window, slot, mouseButton, mode) {
+    trackStateId(bot);
     bot._client.write('window_click', {
         windowId: window.id,
-        stateId: window.stateId ?? 0,
+        stateId: stateIds.get(bot) ?? 0,
         slot,
         mouseButton,
         mode,
@@ -176,7 +219,7 @@ function describeGrid(bot, layout, placements, reason) {
     const ids = [...new Set(placements.map((p) => p.id))];
     const stock = ids.map((id) => `${nameOf(bot, id)}×${countInInventory(layout, id)}`).join('、');
     return `${reason}｜配方擺法 ${plan}｜合成格實際 ${actual}｜結果格 ${slotText(window.slots[0])}｜游標 ${slotText(window.selectedItem)}`
-        + `｜背包材料 ${stock}｜手上 ${slotText(bot.heldItem)}｜視窗 ${window.type || '背包'} id ${window.id} stateId ${window.stateId} 共 ${window.slots.length} 格`;
+        + `｜背包材料 ${stock}｜手上 ${slotText(bot.heldItem)}｜視窗 ${window.type || '背包'} id ${window.id} stateId ${stateIds.get(bot)} 共 ${window.slots.length} 格`;
 }
 
 /** 最近一次合成失敗的狀態說明（沒有就是 null）。 */

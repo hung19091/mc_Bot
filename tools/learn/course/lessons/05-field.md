@@ -187,6 +187,14 @@ at: async function spreadIngredient
 note: 一疊夠每格分到至少 1 個就拖曳（伺服器平均分），零頭用右鍵補；每段做完都跟伺服器對一次。
 ```
 
+「跟伺服器對一次」也有陷阱：送一個版本號（stateId）不可能對的點擊，伺服器就會回完整的視窗內容。但 mineflayer 把最新的版本號藏在內部，點擊一直帶錯的版本號，伺服器每收到一下點擊都會回一份完整內容。只等「第一份」回來的話，拿到的可能是點到一半的樣子（實測：游標拿著 64 個、背包 0 個，結果一直誤判）。所以自己記版本號，而且要等視窗封包安靜 0.3 秒，才用最後收到的那份。
+
+```code
+file: src/task/tableCraft.js
+at: async function syncWindow
+note: 伺服器照順序處理封包，安靜下來時最後收到的那份，一定是前面所有點擊都做完之後的狀態。
+```
+
 ```code
 file: src/task/portableTable.js
 at: async function openPortableTable
