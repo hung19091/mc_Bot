@@ -132,6 +132,22 @@ async function fillGrid(bot, layout, placements, size) {
     return true;
 }
 
+let lastFailure = null; // 最近一次結果格沒出現時，伺服器那邊合成格的樣子（除錯用）
+
+const slotText = (item) => (item ? `${item.name}×${item.count}` : '空');
+
+/** 合成失敗時的狀態：視窗種類、手上拿什麼、合成格每格放了什麼、結果格是什麼。 */
+function describeGrid(bot, layout, placements) {
+    const { window } = layout;
+    const grid = layout.grid.map((slot) => `${slot}:${slotText(window.slots[slot])}`).join(' ');
+    const expected = placements.map(({ slot }) => slot).join(',');
+    return `視窗 ${window.type || '背包'}（id ${window.id}）；手上 ${slotText(bot.heldItem)}；`
+        + `合成格 ${grid}；應該放材料的格子 ${expected}；結果格 ${slotText(window.slots[0])}`;
+}
+
+/** 最近一次合成失敗的狀態說明（沒有就是 null）。 */
+const getLastCraftFailure = () => lastFailure;
+
 /**
  * 在 layout 的合成格合成一批。回傳合成了幾份（0 = 材料不夠、配方放不進、或結果格一直沒出現；材料會收回背包）。
  */
@@ -157,10 +173,16 @@ async function craftBatch(bot, recipe, layout) {
     const deadline = Date.now() + INVENTORY_CRAFT_CONFIG.resultWaitMs;
     while (Date.now() < deadline && window.slots[0]?.type !== resultType) await sleep(50);
     if (window.slots[0]?.type !== resultType) {
+        // 可能只是漏收結果格的更新：跟伺服器對一次再看
+        await syncWindow(bot, window);
+    }
+    if (window.slots[0]?.type !== resultType) {
+        lastFailure = describeGrid(bot, layout, placements);
         await clearGrid(bot, layout);
         await syncWindow(bot, window);
         return 0;
     }
+    lastFailure = null;
 
     // Shift 點結果格：合成格裡每格有幾個就連做幾份，做出來的直接進背包
     const crafted = Math.min(...placements.map(({ slot }) => window.slots[slot]?.count ?? 0));
@@ -196,4 +218,4 @@ async function craftInTable(bot, recipe, window, maxBatches = 16) {
     return total;
 }
 
-module.exports = { click, syncWindow, craftInInventory, craftInTable, craftBatch, planGrid, inventoryLayout, tableLayout, INVENTORY_CRAFT_CONFIG };
+module.exports = { click, syncWindow, getLastCraftFailure, craftInInventory, craftInTable, craftBatch, planGrid, inventoryLayout, tableLayout, INVENTORY_CRAFT_CONFIG };

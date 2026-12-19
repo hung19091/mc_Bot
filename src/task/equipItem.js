@@ -34,8 +34,8 @@ async function equipToHand(bot, item) {
     await click(bot, target, 0, 0);
     if (bot.inventory.selectedItem) await click(bot, source, 0, 0);
     bot.setQuickBarSlot(target - HOTBAR_START);
-    if (isHeld()) return true;
-    await syncWindow(bot, bot.inventory); // 本地跟伺服器對不上：重新對一次再看
+    // 一定跟伺服器對一次：點擊可能沒生效，本地以為搬好了、伺服器那邊其實沒有
+    await syncWindow(bot, bot.inventory);
     return isHeld();
 }
 

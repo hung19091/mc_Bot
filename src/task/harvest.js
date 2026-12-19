@@ -6,7 +6,7 @@ const { goals: { GoalNear }, Movements } = require('mineflayer-pathfinder');
 const { Vec3 } = require('vec3');
 const { sleep, withTimeout, haltBot, errorMessage } = require('../core/utils');
 const { pause } = require('./shared');
-const { craftInInventory, craftInTable } = require('./inventoryCraft');
+const { craftInInventory, craftInTable, getLastCraftFailure } = require('./inventoryCraft');
 const { openPortableTable, PORTABLE_TABLE_CONFIG } = require('./portableTable');
 const { equipToHand } = require('./equipItem');
 const { planAndWalk } = require('./movement');
@@ -395,6 +395,8 @@ async function craftAll(bot, itemName, { logLabel = label, craftOnce = craftInIn
 
 const hasItem = (bot, name) => bot.inventory.items().some((it) => it.name === name);
 
+let lastTableReportAt = 0;
+
 /** 打開隨身工作台，一批接一批合成到材料不夠，再關掉視窗（關的時候背包內容會抄回 bot.inventory）。打不開回傳 null。 */
 async function craftWithTable(bot, recipe, openTable, tableCraft, logLabel) {
     const window = await openTable(bot);
@@ -403,7 +405,12 @@ async function craftWithTable(bot, recipe, openTable, tableCraft, logLabel) {
         return null;
     }
     try {
-        return await tableCraft(bot, recipe, window);
+        const made = await tableCraft(bot, recipe, window);
+        if (!made && Date.now() - lastTableReportAt >= HARVEST_CONFIG.reportEveryMs) {
+            lastTableReportAt = Date.now();
+            console.log(`🔍 [${logLabel}] 工作台合成失敗時的狀態：${getLastCraftFailure() || `視窗 ${window.type}；手上 ${bot.heldItem ? bot.heldItem.name : '空手'}；材料不夠放一批`}`);
+        }
+        return made;
     } finally {
         if (bot.currentWindow === window) bot.closeWindow(window);
     }
