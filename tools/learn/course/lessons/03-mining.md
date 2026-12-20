@@ -132,6 +132,19 @@ at: async function depositStorableItems
 note: 一件都存不進去才判定「倉儲箱已滿」；存進一部分只會提醒，背包不再是滿的就繼續工作。
 ```
 
+倉儲箱真的沒空格、身上也一格空位都沒有時，BOT 會丟掉雜物，只留必要物資與貴重物品：工具、武器、盔甲、牛排、釣竿、剪刀、工作台、界伏盒、不死圖騰、鞘翅、鑽石、獄髓、綠寶石、附魔書，以及任何有附魔的東西。丟完會私訊你丟了什麼、留了什麼，並提醒清倉儲箱。要多留什麼，加進 `KEEP_ITEM_NAMES`。
+
+```code
+file: src/core/items.js
+at: function isKeepItem
+```
+
+```code
+file: src/mining/storage.js
+at: async function discardJunk
+note: 「倉儲箱全滿」看的是存完後箱子那部分還有沒有空格（chestHasEmptySlot），不是猜的；有空格、或身上還有空位都不會丟。
+```
+
 左手（副手，背包視窗第 45 格）不算在 `bot.inventory.items()` 裡，開箱子時的視窗也看不到它，所以存倉前要先把左手的東西移回背包空格。背包滿了移不了，就先存一輪、空出位子再移再存。核心物資（工具、牛排、釣竿）在左手也一樣移回背包：補給檢查、挑工具都只看背包，稿子留在左手會被當成「沒有稿子」。回到背包後，存倉照樣保留它們。
 
 ```code

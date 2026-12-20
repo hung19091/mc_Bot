@@ -64,6 +64,31 @@ function isProtectedItem(name) {
     return name.includes('shovel') || name.includes('pickaxe') || name === 'cooked_beef' || name === 'fishing_rod';
 }
 
+// 倉儲區全滿、背包也沒空位時會丟掉雜物，這些東西一定留著（必要物資與貴重物品）。要多留什麼加在這裡。
+const KEEP_ITEM_NAMES = new Set([
+    'cooked_beef', 'fishing_rod', 'shears', 'bow', 'crossbow', 'trident', 'mace', 'shield', 'elytra',
+    'crafting_table', 'totem_of_undying', 'enchanted_book', 'golden_apple', 'enchanted_golden_apple',
+    'nether_star', 'beacon', 'dragon_egg', 'dragon_head', 'wither_skeleton_skull', 'heavy_core',
+    'diamond', 'diamond_block', 'emerald', 'emerald_block', 'netherite_ingot', 'netherite_scrap',
+    'netherite_block', 'ancient_debris', 'netherite_upgrade_smithing_template', 'experience_bottle'
+]);
+// 工具、武器、盔甲、界伏盒（含各色）
+const KEEP_ITEM_PATTERN = /(_sword|_axe|_pickaxe|_shovel|_hoe|_helmet|_chestplate|_leggings|_boots|shulker_box|_smithing_template)$/;
+
+/**
+ * 丟雜物時要不要留著：核心物資、工具武器盔甲、貴重物品、有附魔的東西。
+ * @param {{name: string, enchants?: any[]}} item
+ * @returns {boolean}
+ */
+function isKeepItem(item) {
+    if (isProtectedItem(item.name) || KEEP_ITEM_NAMES.has(item.name) || KEEP_ITEM_PATTERN.test(item.name)) return true;
+    try {
+        return Array.isArray(item.enchants) && item.enchants.length > 0;
+    } catch {
+        return false;
+    }
+}
+
 function isInventoryFull(bot) {
     return bot.inventory.emptySlotCount() <= INVENTORY_FULL_EMPTY_SLOTS;
 }
@@ -127,5 +152,6 @@ module.exports = {
     hasRequiredSupplies,
     describeMissingSupplies,
     isProtectedItem,
+    isKeepItem,
     isInventoryFull
 };

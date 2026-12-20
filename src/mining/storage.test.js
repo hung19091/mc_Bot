@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { moveOffhandToInventory } = require('./storage');
+const { moveOffhandToInventory, discardJunk, chestHasEmptySlot } = require('./storage');
+const { isKeepItem, TOSS_CONFIG } = require('../core/items');
 
 /** 假背包：左鍵點一下就是游標和那格交換；伺服器永遠不回應（點擊的 promise 不會結束）。 */
 function createBot(offhand, filled = 0) {
@@ -45,4 +46,44 @@ test('moveOffhandToInventory：背包滿了移不了，回傳 false 讓存倉先
     const bot = createBot({ name: 'basalt', count: 20 }, 36);
     assert.strictEqual(await moveOffhandToInventory(bot), false);
     assert.strictEqual(bot.inventory.slots[45].name, 'basalt');
+});
+
+test('isKeepItem：工具武器盔甲、牛排、貴重物品、有附魔的留著；一般方塊丟掉', () => {
+    for (const name of ['diamond_pickaxe', 'iron_shovel', 'netherite_sword', 'diamond_chestplate', 'cooked_beef', 'shears',
+        'totem_of_undying', 'elytra', 'diamond', 'netherite_ingot', 'red_shulker_box', 'shulker_box', 'crafting_table']) {
+        assert.strictEqual(isKeepItem({ name }), true, name);
+    }
+    for (const name of ['basalt', 'cobblestone', 'dirt', 'polished_basalt', 'bone_meal', 'wheat', 'rotten_flesh']) {
+        assert.strictEqual(isKeepItem({ name }), false, name);
+    }
+    assert.strictEqual(isKeepItem({ name: 'book', enchants: [{ name: 'mending', lvl: 1 }] }), true);
+});
+
+test('chestHasEmptySlot：只看箱子那部分，不算玩家背包', () => {
+    const full = { inventoryStart: 3, slots: [{}, {}, {}, null, null] };
+    assert.strictEqual(chestHasEmptySlot(full), false);
+    assert.strictEqual(chestHasEmptySlot({ inventoryStart: 3, slots: [{}, null, {}, {}] }), true);
+    assert.strictEqual(chestHasEmptySlot(null), null);
+});
+
+test('discardJunk：只丟雜物，留下必要物資與貴重物品', async () => {
+    const saved = { ...TOSS_CONFIG };
+    Object.assign(TOSS_CONFIG, { pauseMs: 0, settleMs: 0 });
+    try {
+        let items = [
+            { name: 'basalt', count: 64 }, { name: 'basalt', count: 30 }, { name: 'diamond_pickaxe', count: 1 },
+            { name: 'cooked_beef', count: 40 }, { name: 'dirt', count: 64 }, { name: 'diamond', count: 5 }
+        ];
+        const bot = {
+            currentWindow: null,
+            inventory: { items: () => items },
+            tossStack: async (item) => { items = items.filter((it) => it !== item); }
+        };
+        const result = await discardJunk(bot);
+        assert.deepStrictEqual(result.tossed, ['basalt×94', 'dirt×64']);
+        assert.deepStrictEqual(result.kept, ['diamond_pickaxe', 'cooked_beef', 'diamond']);
+        assert.deepStrictEqual(items.map((it) => it.name), ['diamond_pickaxe', 'cooked_beef', 'diamond']);
+    } finally {
+        Object.assign(TOSS_CONFIG, saved);
+    }
 });

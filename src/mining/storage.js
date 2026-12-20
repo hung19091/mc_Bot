@@ -1,7 +1,7 @@
 // 存倉模組：把背包中非核心物資存進「倉儲區」告示牌旁的箱子。
 const { STORAGE_SIGN_KEYWORD } = require('../../config');
 const { findSignChest, runChestTransaction } = require('./signChest');
-const { isProtectedItem, isInventoryFull } = require('../core/items');
+const { isProtectedItem, isInventoryFull, isKeepItem, TOSS_CONFIG } = require('../core/items');
 const { sleep, errorMessage, notifyMaster } = require('../core/utils');
 
 const STORAGE_CONFIG = {
@@ -57,6 +57,37 @@ async function moveOffhandToInventory(bot) {
  * 存入所有非核心物資。一件都存不進去時回傳原因字串，讓重試流程直接停止。
  * @returns {Promise<string|undefined>}
  */
+/** 箱子視窗裡箱子那部分還有沒有空格（不算玩家背包）。讀不到回傳 null。 */
+function chestHasEmptySlot(chest) {
+    if (!chest || !Array.isArray(chest.slots) || typeof chest.inventoryStart !== 'number') return null;
+    return chest.slots.slice(0, chest.inventoryStart).some((slot) => !slot);
+}
+
+/**
+ * 倉儲區全滿、背包也沒空位時：丟掉身上的雜物，只留必要物資與貴重物品（見 core/items.js 的 isKeepItem）。
+ * @returns {Promise<{tossed: string[], kept: string[]}>}
+ */
+async function discardJunk(bot) {
+    if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
+    const tossed = new Map();
+    const kept = new Set();
+    for (const item of bot.inventory.items()) {
+        if (isKeepItem(item)) {
+            kept.add(item.name);
+            continue;
+        }
+        try {
+            await bot.tossStack(item);
+            tossed.set(item.name, (tossed.get(item.name) || 0) + item.count);
+            await sleep(TOSS_CONFIG.pauseMs);
+        } catch (err) {
+            console.log(`⚠️ [丟棄] 無法丟出 ${item.name}：${errorMessage(err)}`);
+        }
+    }
+    await sleep(TOSS_CONFIG.settleMs);
+    return { tossed: [...tossed].map(([name, count]) => `${name}×${count}`), kept: [...kept] };
+}
+
 async function depositStorableItems(chest, items, isCancelled) {
     let storedCount = 0;
     let failedCount = 0;
@@ -107,11 +138,16 @@ async function storeAllItemsToSignChest(bot, keyword = STORAGE_SIGN_KEYWORD, isC
         }
 
         console.log('🚶 [儲存] 正在走向指定的箱子...');
+        let chestRoom = null; // 最後一次存完時，箱子還有沒有空格
         const result = await runChestTransaction(bot, chestBlock, {
             label: '儲存',
             isCancelled,
             isDone: () => getStorableItems(bot).length === 0,
-            work: (chest) => depositStorableItems(chest, getStorableItems(bot), isCancelled)
+            work: async (chest) => {
+                const reason = await depositStorableItems(chest, getStorableItems(bot), isCancelled);
+                chestRoom = chestHasEmptySlot(chest);
+                return reason;
+            }
         });
 
         if (result.reason === 'cancelled') {
@@ -132,6 +168,15 @@ async function storeAllItemsToSignChest(bot, keyword = STORAGE_SIGN_KEYWORD, isC
 
         // 沒有全部存進去：只要背包不再是滿的，仍可繼續工作
         const leftover = getStorableItems(bot).length;
+        if (chestRoom === false && bot.inventory.emptySlotCount() === 0) {
+            // 確定倉儲箱沒空格、身上也沒空位：丟掉雜物，只留必要物資與貴重物品
+            console.log(`🗑️ [儲存] 倉儲箱全滿、背包也沒空位（剩 ${leftover} 疊沒存進去），丟掉雜物，只留必要物資與貴重物品`);
+            const { tossed, kept } = await discardJunk(bot);
+            const text = `🗑️ 倉儲箱全滿、背包也滿了，已丟掉：${tossed.join('、') || '（沒丟成）'}；留著：${kept.join('、') || '無'}。請清倉儲箱！`;
+            console.log(`🗑️ [儲存] ${text}`);
+            notifyMaster(bot, text);
+            return !isInventoryFull(bot);
+        }
         if (isInventoryFull(bot)) {
             notifyMaster(bot, `❌ 存倉後背包仍是滿的（剩 ${leftover} 疊沒存進去），${CHEST_FULL_REASON === result.reason ? '倉儲箱已滿' : '請檢查倉儲箱'}！`);
             return false;
@@ -145,4 +190,4 @@ async function storeAllItemsToSignChest(bot, keyword = STORAGE_SIGN_KEYWORD, isC
     }
 }
 
-module.exports = { storeAllItemsToSignChest, moveOffhandToInventory };
+module.exports = { storeAllItemsToSignChest, moveOffhandToInventory, discardJunk, chestHasEmptySlot };
