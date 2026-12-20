@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { Vec3 } = require('vec3');
-const { resolveBonemealBlocks, findBonemealTarget } = require('./bonemeal');
+const { resolveBonemealBlocks, findBonemealTarget, pickRefillChests } = require('./bonemeal');
 
 const registry = require('prismarine-registry')('1.20.4');
 const Block = require('prismarine-block')(registry);
@@ -60,4 +60,12 @@ test('findBonemealTarget：甜莓叢還能長的優先，長滿的排最後', ()
     world.delete('2,0,0');
     assert.strictEqual(findBonemealTarget(bot, []).position.x, 1);
     assert.deepStrictEqual(resolveBonemealBlocks(registry, ['sweet_berry_bush']).map((block) => block.name), ['sweet_berry_bush']);
+});
+
+test('pickRefillChests：先翻 take 拿過的箱子再翻附近的，去掉重複，最近翻過沒骨粉的跳過', () => {
+    const known = [[1, 2, 3]];
+    const nearby = [[4, 5, 6], [1, 2, 3], [7, 8, 9]];
+    const emptyUntil = new Map([['7,8,9', 2000], ['4,5,6', 500]]);
+    assert.deepStrictEqual(pickRefillChests(known, nearby, emptyUntil, 1000), [[1, 2, 3], [4, 5, 6]]);
+    assert.deepStrictEqual(pickRefillChests(known, nearby, new Map(), 1000, 2), [[1, 2, 3], [4, 5, 6]]);
 });

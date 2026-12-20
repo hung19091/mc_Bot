@@ -97,7 +97,9 @@ async function runStepList(bot, steps, isActive, borrowed, { test = false } = {}
                 throw new Error(`craft 步驟設定錯誤：${JSON.stringify(step)}`);
             }
         } else if (step.bonemeal) {
-            if (!bonemeal.startBonemealLoop(bot, { blocks: step.bonemeal, standAt })) {
+            // 骨粉用完時先回 take 拿過骨粉的箱子補，再找附近其他箱子
+            const supplyChests = borrowed.filter((r) => r.chest && r.names.includes('bone_meal')).map((r) => r.chest);
+            if (!bonemeal.startBonemealLoop(bot, { blocks: step.bonemeal, standAt, supplyChests, borrowed, warp: lastCmd })) {
                 throw new Error(`bonemeal 步驟設定錯誤：${JSON.stringify(step)}`);
             }
         } else if (step.attack) {
