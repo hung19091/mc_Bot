@@ -20,8 +20,9 @@ function createBot(...basaltStacks) {
     const slots = new Array(46).fill(null);
     basaltStacks.forEach((n, i) => { slots[9 + i] = item(BASALT, n); });
     const inventory = { slots, selectedItem: null };
+    let bot = null;
     const refreshResult = () => {
-        const full = [1, 2, 3, 4].every((s) => slots[s] && slots[s].type === BASALT);
+        const full = !(bot && bot.noResult) && [1, 2, 3, 4].every((s) => slots[s] && slots[s].type === BASALT);
         slots[0] = full ? item(POLISHED, 4) : null;
     };
     const putIntoInventory = (moving) => {
@@ -35,7 +36,7 @@ function createBot(...basaltStacks) {
             if (!slots[s]) { slots[s] = item(moving.type, moving.count); moving.count = 0; }
         }
     };
-    return {
+    bot = {
         inventory,
         currentWindow: null,
         clickWindow(slot, button, mode) {
@@ -59,6 +60,7 @@ function createBot(...basaltStacks) {
             return slot >= 0 && slot <= 4 && mode !== 1 ? new Promise(() => {}) : Promise.resolve();
         }
     };
+    return bot;
 }
 
 const count = (bot, type) => bot.inventory.slots.slice(9).filter((it) => it && it.type === type).reduce((n, it) => n + it.count, 0);
@@ -123,5 +125,25 @@ test('craftInInventory：材料不夠回傳 0，背包不變', async () => {
         assert.ok([1, 2, 3, 4].every((s) => !bot.inventory.slots[s]));
     } finally {
         restore();
+    }
+});
+
+test('craftInInventory：結果格沒出現時記下 BOT 以為的和伺服器說的狀態', async () => {
+    const { getLastInventoryCraftFailure } = require('./inventoryCraft');
+    const saved = INVENTORY_CRAFT_CONFIG.resultWaitMs;
+    INVENTORY_CRAFT_CONFIG.resultWaitMs = 10;
+    try {
+        const bot = createBot(64);
+        bot.registry = registry;
+        bot.inventory.slots[45] = { type: BASALT, name: 'basalt', count: 3, stackSize: 64 };
+        bot.noResult = true;
+        assert.strictEqual(await craftInInventory(bot, RECIPE), 0);
+        const text = getLastInventoryCraftFailure();
+        assert.match(text, /結果格沒出現/);
+        assert.match(text, /BOT 以為：合成格/);
+        assert.match(text, /伺服器說：/);
+        assert.match(text, /左手 basalt×3/);
+    } finally {
+        INVENTORY_CRAFT_CONFIG.resultWaitMs = saved;
     }
 });

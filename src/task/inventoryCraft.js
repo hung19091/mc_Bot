@@ -18,6 +18,38 @@ const INVENTORY_CRAFT_CONFIG = {
 
 const GRID_SLOTS = [1, 2, 3, 4]; // 背包合成格：1 2 / 3 4；0 是結果格
 const INVENTORY_START = 9;       // 背包 9–35、快捷欄 36–44
+const OFFHAND_SLOT = 45;
+
+let lastFailure = null; // 最近一次合成失敗的原因與當時狀態（只用來印出來，不影響合成）
+
+/** 最近一次合成失敗時記下的說明；沒有失敗過回傳 null。 */
+function getLastInventoryCraftFailure() {
+    return lastFailure;
+}
+
+const itemText = (item) => (item ? `${item.name ?? `#${item.type}`}×${item.count}` : '空');
+
+/** 合成格、結果格、游標、左手、背包材料數、開著的視窗：失敗時印出來對照。 */
+function describeInventory(bot, placements) {
+    try {
+        return inventoryText(bot, placements);
+    } catch (err) {
+        return `（狀態讀不出來：${err.message}）`; // 只是印出來用，不能讓合成因此出錯
+    }
+}
+
+function inventoryText(bot, placements) {
+    const slots = bot.inventory.slots;
+    const ids = [...new Set(placements.map(({ id }) => id))];
+    const owned = ids.map((id) => {
+        const name = bot.registry && bot.registry.items[id] ? bot.registry.items[id].name : `#${id}`;
+        const total = stacksOf(bot, id).reduce((sum, { item }) => sum + item.count, 0);
+        return `${name} ${total}`;
+    }).join('、');
+    const window = bot.currentWindow ? `${bot.currentWindow.type}（id ${bot.currentWindow.id}）` : '沒有';
+    return `合成格 [${GRID_SLOTS.map((slot) => itemText(slots[slot])).join(', ')}]、結果格 ${itemText(slots[0])}、`
+        + `游標 ${itemText(bot.inventory.selectedItem)}、左手 ${itemText(slots[OFFHAND_SLOT])}、背包材料 ${owned}、開著的視窗 ${window}`;
+}
 
 /** 點一下，最多等 clickWaitMs；伺服器沒回也繼續（避免卡住）。 */
 async function click(bot, slot, mouseButton, mode) {
@@ -142,7 +174,11 @@ async function craftInInventory(bot, recipe) {
     await dropCursorIntoInventory(bot);
 
     const size = batchSize(bot, placements);
-    if (size < 1 || !(await fillGrid(bot, placements, size))) {
+    const filled = size >= 1 && await fillGrid(bot, placements, size);
+    if (!filled) {
+        lastFailure = size < 1
+            ? `材料不夠一批（每格要 1 個）：${describeInventory(bot, placements)}`
+            : `擺材料時背包裡找不到要放的材料（每格要放 ${size} 個）：${describeInventory(bot, placements)}`;
         await clearGrid(bot);
         await dropCursorIntoInventory(bot);
         return 0;
@@ -152,6 +188,11 @@ async function craftInInventory(bot, recipe) {
     const deadline = Date.now() + INVENTORY_CRAFT_CONFIG.resultWaitMs;
     while (Date.now() < deadline && bot.inventory.slots[0]?.type !== resultType) await sleep(50);
     if (bot.inventory.slots[0]?.type !== resultType) {
+        // 先記下 BOT 以為的樣子，再跟伺服器對一次、記下伺服器說的樣子：兩邊不一樣就是狀態對不上
+        const local = describeInventory(bot, placements);
+        await syncInventory(bot);
+        lastFailure = `擺完材料（每格 ${size} 個）等 ${INVENTORY_CRAFT_CONFIG.resultWaitMs / 1000} 秒結果格沒出現。`
+            + `\n    BOT 以為：${local}\n    伺服器說：${describeInventory(bot, placements)}`;
         await clearGrid(bot);
         await syncInventory(bot);
         return 0;
@@ -165,4 +206,4 @@ async function craftInInventory(bot, recipe) {
     return crafted;
 }
 
-module.exports = { craftInInventory, planGrid, click, syncInventory, INVENTORY_CRAFT_CONFIG };
+module.exports = { craftInInventory, getLastInventoryCraftFailure, planGrid, click, syncInventory, INVENTORY_CRAFT_CONFIG };

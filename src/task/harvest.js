@@ -6,7 +6,7 @@ const { goals: { GoalNear }, Movements } = require('mineflayer-pathfinder');
 const { Vec3 } = require('vec3');
 const { sleep, withTimeout, haltBot, errorMessage } = require('../core/utils');
 const { pause } = require('./shared');
-const { craftInInventory } = require('./inventoryCraft');
+const { craftInInventory, getLastInventoryCraftFailure } = require('./inventoryCraft');
 const { craftInTable, getLastCraftFailure } = require('./tableCraft');
 const { openPortableTable, PORTABLE_TABLE_CONFIG } = require('./portableTable');
 const { equipToHand } = require('./equipItem');
@@ -387,6 +387,11 @@ async function craftAll(bot, itemName, { logLabel = label, craftOnce = craftInIn
         if (made === null) break; // 工作台打不開，已經印過原因
         if (!made) {
             console.log(`⚠️ [${logLabel}] 合成 ${itemName} 沒成功（結果格沒出現，材料已收回背包）`);
+            // 背包 2×2 失敗的詳細狀態：每 30 秒最多印一次，免得洗版
+            if (!recipe.requiresTable && craftOnce === craftInInventory && Date.now() - lastInventoryReportAt >= HARVEST_CONFIG.reportEveryMs) {
+                lastInventoryReportAt = Date.now();
+                console.log(`🔍 [${logLabel}] 背包合成失敗：${getLastInventoryCraftFailure() || '（沒有記下原因）'}`);
+            }
             break;
         }
         crafted += made;
@@ -398,6 +403,7 @@ async function craftAll(bot, itemName, { logLabel = label, craftOnce = craftInIn
 const hasItem = (bot, name) => bot.inventory.items().some((it) => it.name === name);
 
 let lastTableReportAt = 0;
+let lastInventoryReportAt = 0;
 
 /** 打開隨身工作台，一批接一批合成到材料不夠，再關掉視窗（關的時候背包內容會抄回 bot.inventory）。打不開回傳 null。 */
 async function craftWithTable(bot, recipe, openTable, tableCraft, logLabel) {
