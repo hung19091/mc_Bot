@@ -42,7 +42,9 @@ function createBot(...basaltStacks) {
         clickWindow(slot, button, mode) {
             const here = slots[slot];
             if (mode === 1) {
-                if (slot === 0 && here) {
+                if (slot === 0 && here && bot.noRoom) {
+                    // 背包沒空位：伺服器一份都不做
+                } else if (slot === 0 && here) {
                     // Shift 點結果格：合成格每格有幾個就連做幾份
                     const times = Math.min(...[1, 2, 3, 4].map((s) => slots[s].count));
                     for (const s of [1, 2, 3, 4]) { slots[s].count -= times; if (slots[s].count === 0) slots[s] = null; }
@@ -145,5 +147,19 @@ test('craftInInventory：結果格沒出現時記下 BOT 以為的和伺服器�
         assert.match(text, /左手 basalt×3/);
     } finally {
         INVENTORY_CRAFT_CONFIG.resultWaitMs = saved;
+    }
+});
+
+test('craftInInventory：Shift 點結果格後背包成品沒變多（背包沒空位）就回傳 0，不能照合成格算成做了', async () => {
+    const { getLastInventoryCraftFailure } = require('./inventoryCraft');
+    const restore = fastClicks();
+    try {
+        const bot = createBot(64, 64, 64, 64);
+        bot.noRoom = true;
+        assert.strictEqual(await craftInInventory(bot, RECIPE), 0);
+        assert.match(getLastInventoryCraftFailure(), /背包裡的成品沒變多（本來應該做 64 份）/);
+        assert.strictEqual(count(bot, BASALT), 256); // 材料收回背包
+    } finally {
+        restore();
     }
 });

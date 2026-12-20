@@ -47,13 +47,40 @@ function inventoryText(bot, placements) {
         return `${name} ${total}`;
     }).join('、');
     const window = bot.currentWindow ? `${bot.currentWindow.type}（id ${bot.currentWindow.id}）` : '沒有';
+    const empty = slots.filter((item, slot) => slot >= INVENTORY_START && slot < OFFHAND_SLOT && !item).length;
     return `合成格 [${GRID_SLOTS.map((slot) => itemText(slots[slot])).join(', ')}]、結果格 ${itemText(slots[0])}、`
-        + `游標 ${itemText(bot.inventory.selectedItem)}、左手 ${itemText(slots[OFFHAND_SLOT])}、背包材料 ${owned}、開著的視窗 ${window}`;
+        + `游標 ${itemText(bot.inventory.selectedItem)}、左手 ${itemText(slots[OFFHAND_SLOT])}、背包材料 ${owned}、背包空格 ${empty}、開著的視窗 ${window}`;
 }
+
+/** 合成期間收到的視窗封包數，依視窗 id 分開（看伺服器有沒有回應、回的是哪個視窗）。 */
+function watchPackets(bot) {
+    const counts = {};
+    const client = bot._client;
+    if (!client || typeof client.on !== 'function') return { text: () => '（沒有連線資訊）', stop: () => {} };
+    const listener = (name) => (packet) => {
+        const key = `${name}@${packet.windowId}`;
+        counts[key] = (counts[key] || 0) + 1;
+    };
+    const onItems = listener('window_items');
+    const onSlot = listener('set_slot');
+    client.on('window_items', onItems);
+    client.on('set_slot', onSlot);
+    return {
+        text: () => Object.entries(counts).map(([key, n]) => `${key}×${n}`).join('、') || '一個都沒有',
+        stop: () => {
+            client.removeListener('window_items', onItems);
+            client.removeListener('set_slot', onSlot);
+        }
+    };
+}
+
+let clickErrors = []; // 這一批點擊丟出的錯誤（只記前幾個，印出來用）
 
 /** 點一下，最多等 clickWaitMs；伺服器沒回也繼續（避免卡住）。 */
 async function click(bot, slot, mouseButton, mode) {
-    const clicking = bot.clickWindow(slot, mouseButton, mode).catch(() => {});
+    const clicking = bot.clickWindow(slot, mouseButton, mode).catch((err) => {
+        if (clickErrors.length < 3) clickErrors.push(`點槽 ${slot}：${err && err.message ? err.message : err}`);
+    });
     await Promise.race([clicking, sleep(INVENTORY_CRAFT_CONFIG.clickWaitMs)]);
 }
 
@@ -99,6 +126,11 @@ async function dropCursorIntoInventory(bot) {
 }
 
 const isInventorySlot = (slot) => slot >= INVENTORY_START;
+
+/** 背包（不含合成格、游標）裡這種物品總數。 */
+function countInInventory(bot, id) {
+    return bot.inventory.slots.reduce((sum, item, slot) => (isInventorySlot(slot) && item && item.type === id ? sum + item.count : sum), 0);
+}
 
 /** 背包裡這種物品的堆疊（不含合成格、游標），大的在前。 */
 function stacksOf(bot, id) {
@@ -163,6 +195,21 @@ async function fillGrid(bot, placements, size) {
  * @param {object} recipe bot.recipesFor 給的配方
  */
 async function craftInInventory(bot, recipe) {
+    clickErrors = [];
+    const packets = watchPackets(bot);
+    try {
+        return await craftBatch(bot, recipe, packets);
+    } finally {
+        packets.stop();
+    }
+}
+
+/** 點擊錯誤與收到的封包，接在失敗原因後面。 */
+function extraText(packets) {
+    return `\n    收到的視窗封包：${packets.text()}${clickErrors.length > 0 ? `\n    點擊錯誤：${clickErrors.join('；')}` : ''}`;
+}
+
+async function craftBatch(bot, recipe, packets) {
     const placements = planGrid(recipe);
     if (!placements) return 0;
     if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
@@ -178,7 +225,7 @@ async function craftInInventory(bot, recipe) {
     if (!filled) {
         lastFailure = size < 1
             ? `材料不夠一批（每格要 1 個）：${describeInventory(bot, placements)}`
-            : `擺材料時背包裡找不到要放的材料（每格要放 ${size} 個）：${describeInventory(bot, placements)}`;
+            : `擺材料時背包裡找不到要放的材料（每格要放 ${size} 個）：${describeInventory(bot, placements)}${extraText(packets)}`;
         await clearGrid(bot);
         await dropCursorIntoInventory(bot);
         return 0;
@@ -192,17 +239,26 @@ async function craftInInventory(bot, recipe) {
         const local = describeInventory(bot, placements);
         await syncInventory(bot);
         lastFailure = `擺完材料（每格 ${size} 個）等 ${INVENTORY_CRAFT_CONFIG.resultWaitMs / 1000} 秒結果格沒出現。`
-            + `\n    BOT 以為：${local}\n    伺服器說：${describeInventory(bot, placements)}`;
+            + `\n    BOT 以為：${local}\n    伺服器說：${describeInventory(bot, placements)}${extraText(packets)}`;
         await clearGrid(bot);
         await syncInventory(bot);
         return 0;
     }
 
-    // Shift 點結果格：合成格裡每格有幾個就連做幾份，做出來的直接進背包
-    const crafted = Math.min(...placements.map(({ slot }) => bot.inventory.slots[slot]?.count ?? 0));
+    // Shift 點結果格：合成格裡每格有幾個就連做幾份，做出來的直接進背包。
+    // 做了幾份看背包裡成品實際多了多少（跟伺服器對過之後），不看合成格：背包沒空位時伺服器一份都不會做
+    const resultCount = recipe.result.count || 1;
+    const before = countInInventory(bot, resultType);
+    const expected = Math.min(...placements.map(({ slot }) => bot.inventory.slots[slot]?.count ?? 0));
     await click(bot, 0, 0, 1);
     await clearGrid(bot);       // 背包滿了做不完，或材料多放的，收回背包
     await syncInventory(bot);
+    const crafted = Math.floor((countInInventory(bot, resultType) - before) / resultCount);
+    if (crafted <= 0) {
+        lastFailure = `結果格有 ${recipe.result.count || 1} 個成品，但 Shift 點之後背包裡的成品沒變多（本來應該做 ${expected} 份）：`
+            + `${describeInventory(bot, placements)}${extraText(packets)}`;
+        return 0;
+    }
     return crafted;
 }
 
