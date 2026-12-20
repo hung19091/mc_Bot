@@ -15,6 +15,8 @@ const SET_HOME_PATTERN = /^set\s*home(?:\s+(\S+))?$/i;
 const TEST_PATTERN = /^test\s+(.+)$/i;
 // 傳送：「wp 名稱」（單打 wp 回用法），名稱不能有空白（避免夾帶其他指令）
 const WARP_PATTERN = /^wp(?:\s+(\S+))?$/i;
+// 轉帳給主人：「payme 數字」（單打 payme 或數字不對交給 masterCommands 回用法），參數不能有空白
+const PAY_PATTERN = /^payme(?:\s+(\S+))?$/i;
 
 /**
  * 解析私訊；不是主人送的、或不是已知指令時回傳 null。
@@ -22,7 +24,7 @@ const WARP_PATTERN = /^wp(?:\s+(\S+))?$/i;
  * @param {string} position messagestr 的位置（chat / system / game_info）
  * @param {string} masterId
  * @returns {{command: string|null, text: string, args: string}|null}
- *   command 為 null 代表是主人私訊但不是已知指令；args 是指令後面的參數（sethome、test、wp 用）
+ *   command 為 null 代表是主人私訊但不是已知指令；args 是指令後面的參數（sethome、test、wp、payme 用）
  */
 function parseMasterMessage(msg, position, masterId) {
     if (position !== 'system' || OWN_MESSAGE_PATTERN.test(msg)) {
@@ -39,6 +41,8 @@ function parseMasterMessage(msg, position, masterId) {
     if (setHome) return { command: 'sethome', text, args: setHome[1] || '' };
     const warp = WARP_PATTERN.exec(text);
     if (warp) return { command: 'warp', text, args: warp[1] || '' };
+    const pay = PAY_PATTERN.exec(text);
+    if (pay) return { command: 'payme', text, args: pay[1] || '' };
     const testRun = TEST_PATTERN.exec(text);
     if (testRun) return { command: 'test', text, args: testRun[1].trim() };
     const command = text.toLowerCase();

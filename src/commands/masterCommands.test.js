@@ -65,3 +65,45 @@ test('storage：挖土中照舊插隊存倉；什麼都沒在做就存完待命'
         idle.restore();
     }
 });
+
+const { EventEmitter } = require('node:events');
+const { payMaster, PAY_CONFIG } = require('./masterCommands');
+
+function payBot(serverReply) {
+    const bot = new EventEmitter();
+    bot.chats = [];
+    bot.chat = (text) => {
+        bot.chats.push(text);
+        if (text.startsWith('/pay') && serverReply) setTimeout(() => bot.emit('messagestr', serverReply, 'system'), 5);
+    };
+    return bot;
+}
+
+test('payme：數字不對回用法，不送 /pay', async () => {
+    for (const bad of ['', '0', '-5', '1.5', '1,000', 'abc']) {
+        const bot = payBot();
+        assert.strictEqual(await payMaster(bot, bad), null);
+        assert.ok(bot.chats.every((text) => !text.startsWith('/pay')), bad);
+        assert.match(bot.chats[0], /用法：payme 數字/);
+    }
+});
+
+test('payme：送 /pay 主人 數字；伺服器回錯誤就印出並私訊主人失敗原因', async () => {
+    const saved = PAY_CONFIG.watchMs;
+    PAY_CONFIG.watchMs = 30;
+    try {
+        const failBot = payBot('[系統] 你的餘額不足');
+        const failed = await payMaster(failBot, '500');
+        assert.strictEqual(failBot.chats[0], '/pay HIRO_QQX 500');
+        assert.strictEqual(failed.ok, false);
+        assert.match(failBot.chats[1], /轉帳 500 失敗：\[系統\] 你的餘額不足/);
+
+        const quietBot = payBot();
+        assert.strictEqual((await payMaster(quietBot, '7')).ok, false); // 沒回覆也讀不到餘額：當作失敗
+
+        const okBot = payBot('[系統] 已轉帳 7 給 HIRO_QQX');
+        assert.strictEqual((await payMaster(okBot, '7')).ok, null); // 讀不到餘額，只能說看不出成功沒
+    } finally {
+        PAY_CONFIG.watchMs = saved;
+    }
+});

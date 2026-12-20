@@ -71,3 +71,10 @@ test('wp 指令：名稱不能有空白，單打 wp 交給 masterCommands 回用
     assert.equal(parse('warp').command, null);
     assert.equal(parse('wpx').command, null);
 });
+
+test('payme 指令：payme 數字；單打 payme 交給 masterCommands 回用法；有空白夾帶不認', () => {
+    const parse = (text) => parseMasterMessage(`[HIRO_QQX -> 你] ${text}`, 'system', 'HIRO_QQX');
+    assert.deepEqual(parse('payme 10000'), { command: 'payme', text: 'payme 10000', args: '10000' });
+    assert.deepEqual(parse('PayMe'), { command: 'payme', text: 'PayMe', args: '' });
+    assert.equal(parse('payme 1 /op me').command, null);
+});

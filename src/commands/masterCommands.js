@@ -1,4 +1,4 @@
-// 主人私訊指令的處理：go、stop、storage、throw、board、task、here、reload、sethome、test、warp。
+// 主人私訊指令的處理：go、stop、storage、throw、board、task、here、reload、sethome、test、warp、payme。
 // 指令格式的解析在 chatCommands.js；新增指令時兩邊都要加。
 const config = require('../../config');
 const fsm = require('../mining/fsm');
@@ -13,8 +13,9 @@ const testRun = require('../task/testRun');
 const { getTaskRules } = require('../task/taskRules');
 const { positionText } = require('../task/shared');
 const store = require('../task/store'); // 用 store.storeAtBase 呼叫，測試才換得掉
+const { readTask } = require('../task/shared');
 
-const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）';
+const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）、payme 數字（執行 /pay 主人 數字，轉帳給主人）';
 
 function replyMaster(bot, text) {
   bot.chat(`/m ${config.MY_MASTER_ID} ${text}`);
@@ -107,6 +108,74 @@ function warpTo(bot, name) {
     if (!bot.entity) return;
     replyMaster(bot, `🌀 已送出 /warp ${name}，原本在 ${before}，現在在 ${positionText(bot)}（已停止工作）。`);
   }, config.TELEPORT_WAIT_MS);
+}
+
+const PAY_CONFIG = {
+  watchMs: 3000,       // 送出 /pay 後收集伺服器回覆、等餘額更新的時間
+  maxMessages: 5
+};
+// 伺服器回覆裡出現這些字就當作轉帳失敗
+const PAY_FAIL_PATTERN = /失敗|不足|不夠|無法|錯誤|不能|找不到|不存在|沒有|未知|格式|用法|冷卻|invalid|unknown|not enough|insufficient|error|usage/i;
+
+/**
+ * payme 指令（私訊 payme 數字）：送 /pay 主人 數字 轉帳給主人。之後 3 秒內收集伺服器回覆，
+ * 並比對側邊欄綠寶石餘額；回覆像錯誤訊息、或餘額沒減少又沒有回覆，就在小黑窗印出錯誤並私訊主人。
+ * @param {import('mineflayer').Bot} bot
+ * @param {string} amountText
+ * @returns {Promise<{ok: boolean|null, messages: string[]}|null>} 用法錯誤時回傳 null；ok 為 null 代表無法判斷
+ */
+async function payMaster(bot, amountText) {
+  if (!/^\d+$/.test(amountText || '') || Number(amountText) <= 0 || !Number.isSafeInteger(Number(amountText))) {
+    replyMaster(bot, `用法：payme 數字（大於 0 的整數，不要逗號），例如 payme 10000。${amountText ? `看不懂：${amountText}` : ''}`);
+    return null;
+  }
+  const amount = Number(amountText);
+  const balance = () => {
+    try {
+      return readTask(bot)?.emeralds ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const before = balance();
+  const messages = [];
+  const onMessage = (text, position) => {
+    const line = String(text).trim();
+    if (!line || position === 'chat' || messages.length >= PAY_CONFIG.maxMessages) return;
+    if (/^\[(?:你|您) -> /.test(line)) return; // 自己的私訊回顯
+    messages.push(line);
+  };
+  if (typeof bot.on === 'function') bot.on('messagestr', onMessage);
+  const command = `/pay ${config.MY_MASTER_ID} ${amount}`;
+  console.log(`💸 [payme] 主人要求轉帳：${command}（綠寶石餘額 ${before ?? '讀不到'}）`);
+  try {
+    bot.chat(command);
+    await new Promise((resolve) => setTimeout(resolve, PAY_CONFIG.watchMs));
+  } finally {
+    if (typeof bot.removeListener === 'function') bot.removeListener('messagestr', onMessage);
+  }
+
+  const after = balance();
+  const reply = messages.length ? messages.join('｜') : '伺服器沒說什麼';
+  const failedText = messages.find((line) => PAY_FAIL_PATTERN.test(line));
+  const dropped = before !== null && after !== null ? before - after : null;
+  let ok;
+  if (failedText) ok = false;
+  else if (dropped !== null) ok = dropped > 0;
+  else ok = messages.length ? null : false;
+
+  const balanceText = dropped !== null ? `餘額 ${before.toLocaleString()} → ${after.toLocaleString()}` : '讀不到餘額';
+  if (ok === false) {
+    console.log(`❌ [payme] 轉帳 ${amount} 失敗：${reply}（${balanceText}）`);
+    replyMaster(bot, `❌ 轉帳 ${amount} 失敗：${failedText || reply}（${balanceText}）`);
+  } else if (ok) {
+    console.log(`✅ [payme] 已轉帳 ${amount} 給 ${config.MY_MASTER_ID}：${reply}（${balanceText}）`);
+    replyMaster(bot, `✅ 已轉帳 ${amount}（${balanceText}）`);
+  } else {
+    console.log(`❔ [payme] 送出 ${command}，看不出成功沒：${reply}（${balanceText}）`);
+    replyMaster(bot, `❔ 已送出 /pay ${amount}，看不出成功沒：${reply}`);
+  }
+  return { ok, messages };
 }
 
 /**
@@ -280,6 +349,10 @@ function handleChatMessage(bot, msg, position) {
       warpTo(bot, parsed.args);
       return;
 
+    case 'payme':
+      payMaster(bot, parsed.args).catch((err) => console.error('❌ [payme]', err));
+      return;
+
     case 'sethome':
       setHome(bot, parsed.args, (text) => replyMaster(bot, text))
         .catch((err) => console.error('❌ [sethome]', err));
@@ -290,4 +363,4 @@ function handleChatMessage(bot, msg, position) {
   }
 }
 
-module.exports = { handleChatMessage, replyMaster, announceTaskReload, storeNow };
+module.exports = { handleChatMessage, replyMaster, announceTaskReload, storeNow, payMaster, PAY_CONFIG };

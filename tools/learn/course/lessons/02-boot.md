@@ -150,6 +150,14 @@ file: src/commands/masterCommands.js
 at: function warpTo
 ```
 
+## payme：叫 BOT 轉帳給你
+私訊 `payme 10000`，BOT 送 `/pay 你的ID 10000`。數字只收大於 0 的整數（不要逗號），不對就回用法、不送指令。送出後 3 秒內收集伺服器的回覆，並比對側邊欄的綠寶石餘額：回覆像錯誤訊息（餘額不足、找不到玩家…），或餘額沒減少，就在小黑窗印出 `❌ [payme] 轉帳 … 失敗：…` 並私訊你原因；餘額有減少就回報成功；讀不到餘額又只有一般回覆時說「看不出成功沒」，附上伺服器說的話。
+
+```code
+file: src/commands/masterCommands.js
+at: async function payMaster
+```
+
 ## test：不等任務出現，直接試跑一條規則
 新寫的規則不用等側邊欄真的抽到那個任務。私訊 `test 甜莓 30`：BOT 會在 tasks.js 找 match 含「甜莓」的規則，照步驟實際跑 30 秒（沒寫秒數就是 60 秒），時間到就停、把借來的東西放回去、回家，再私訊結果。試跑期間會先關掉挖土與任務模式，私訊 `stop` 可以中止。
 
