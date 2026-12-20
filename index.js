@@ -14,6 +14,7 @@ const { installSidebarTracker } = require('./src/core/scoreboard');
 const { chatToText } = require('./src/core/windowText');
 const { installFlightTracker } = require('./src/task/flight');
 const { installPlayerInputSync } = require('./src/core/playerInput');
+const { notifyMaster } = require('./src/core/utils');
 
 // 1.20.4 的「震動」粒子（幽匿感測器）封包格式和 minecraft-protocol 對不上，每個都會印一行
 // 「Chunk size is … partial packet … world_particles」。粒子只是視覺效果，對 BOT 沒影響，只擋這一種；
@@ -70,7 +71,7 @@ function installBotEventHandlers(bot) {
       taskManager.startTaskLoop(bot);
       if (firstLogin) {
         setTimeout(() => {
-          if (bot.entity) bot.chat(`/m ${config.MY_MASTER_ID} にゃっはろー！自動開始任務模式（私訊 task 或 stop 可關閉）。`);
+          if (bot.entity) notifyMaster(bot, 'にゃっはろー！自動開始任務模式（私訊 task 或 stop 可關閉）。');
         }, 3000);
       }
       return;

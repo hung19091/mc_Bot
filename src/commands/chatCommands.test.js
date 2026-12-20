@@ -78,3 +78,11 @@ test('payme 指令：payme 數字；單打 payme 交給 masterCommands 回用法
     assert.deepEqual(parse('PayMe'), { command: 'payme', text: 'PayMe', args: '' });
     assert.equal(parse('payme 1 /op me').command, null);
 });
+
+test('notify 指令：單打 notify 切換，notify on / off 直接指定', () => {
+    const parse = (text) => parseMasterMessage(`[HIRO_QQX -> 你] ${text}`, 'system', 'HIRO_QQX');
+    assert.deepEqual(parse('notify'), { command: 'notify', text: 'notify', args: '' });
+    assert.deepEqual(parse('notify ON'), { command: 'notify', text: 'notify ON', args: 'on' });
+    assert.deepEqual(parse('Notify off'), { command: 'notify', text: 'Notify off', args: 'off' });
+    assert.equal(parse('notify maybe').command, null);
+});

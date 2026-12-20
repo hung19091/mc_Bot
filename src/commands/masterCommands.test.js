@@ -107,3 +107,26 @@ test('payme：送 /pay 主人 數字；伺服器回錯誤就印出並私訊主�
         PAY_CONFIG.watchMs = saved;
     }
 });
+
+const { handleChatMessage } = require('./masterCommands');
+const { notifyMaster, setMasterNotify, isMasterNotifyEnabled } = require('../core/utils');
+
+test('notify：預設關閉，主動私訊不送；私訊 notify 切換，回覆指令不受開關影響', () => {
+    const chats = [];
+    const bot = { entity: {}, chat: (text) => chats.push(text) };
+    const pm = (text) => handleChatMessage(bot, `[HIRO_QQX -> 你] ${text}`, 'system');
+    setMasterNotify(false); // 測試共用同一個程式，先回到預設的關閉
+    notifyMaster(bot, '提醒');
+    assert.deepStrictEqual(chats, []);
+
+    pm('notify');
+    assert.strictEqual(isMasterNotifyEnabled(), true);
+    assert.match(chats.pop(), /已開啟主動私訊/);
+    notifyMaster(bot, '提醒');
+    assert.strictEqual(chats.pop(), '/m HIRO_QQX 提醒');
+
+    pm('notify off');
+    assert.strictEqual(isMasterNotifyEnabled(), false);
+    assert.match(chats.pop(), /已關閉主動私訊/); // 關閉的回覆照樣送
+    setMasterNotify(false);
+});

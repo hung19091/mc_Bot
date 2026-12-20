@@ -2,8 +2,10 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { EventEmitter } = require('node:events');
 const taskManager = require('./taskManager');
+const { setMasterNotify } = require('../core/utils');
 
 function createBot() {
+    setMasterNotify(true); // 這些測試要檢查私訊內容，把主動私訊打開（預設關閉）
     const bot = new EventEmitter();
     bot.chats = [];
     bot.chat = (text) => bot.chats.push(text);

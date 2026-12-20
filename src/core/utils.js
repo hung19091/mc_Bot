@@ -1,5 +1,6 @@
 // 跨模組共用的小工具：等待、逾時、停止 bot 動作、私訊主人。
-const { MY_MASTER_ID } = require('../../config');
+const config = require('../../config');
+const { MY_MASTER_ID } = config;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -64,7 +65,24 @@ function errorMessage(err) {
     return err && err.message ? err.message : String(err);
 }
 
+// BOT 主動私訊主人（失敗提醒、上線打招呼、卡住跳過…）的開關。預設關閉（config 寫 MASTER_NOTIFY: true 才預設開），
+// 執行中私訊 notify 切換。關閉時訊息只印在小黑窗與記錄檔；回覆主人指令（replyMaster）不受影響。
+let masterNotifyEnabled = config.MASTER_NOTIFY === true;
+
+/** @param {boolean} enabled */
+function setMasterNotify(enabled) {
+    masterNotifyEnabled = Boolean(enabled);
+}
+
+function isMasterNotifyEnabled() {
+    return masterNotifyEnabled;
+}
+
 function notifyMaster(bot, text) {
+    if (!masterNotifyEnabled) {
+        console.log(`🔕 [私訊主人已關閉] ${text}`);
+        return;
+    }
     try {
         bot.chat(`/m ${MY_MASTER_ID} ${text}`);
     } catch (e) { }
@@ -103,6 +121,8 @@ module.exports = {
     haltBot,
     errorMessage,
     notifyMaster,
+    setMasterNotify,
+    isMasterNotifyEnabled,
     toMinecraftAngles,
     fromMinecraftAngles
 };

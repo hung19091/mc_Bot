@@ -158,6 +158,14 @@ file: src/commands/masterCommands.js
 at: async function payMaster
 ```
 
+## notify：開關 BOT 主動私訊你
+BOT 自己發起的私訊（上線打招呼、存倉失敗、補給失敗、卡住跳過、存檔自動重讀規則…）**預設關閉**，只印在小黑窗與記錄檔，前面標 `🔕 [私訊主人已關閉]`。私訊 `notify` 切換開關，`notify on`／`notify off` 直接指定。回覆你指令的私訊（reload、payme、wp…）不受影響，一定會回。重開 BOT 會回到關閉；想預設開著，在 config.js 加 `MASTER_NOTIFY: true`。
+
+```code
+file: src/core/utils.js
+at: function notifyMaster
+```
+
 ## test：不等任務出現，直接試跑一條規則
 新寫的規則不用等側邊欄真的抽到那個任務。私訊 `test 甜莓 30`：BOT 會在 tasks.js 找 match 含「甜莓」的規則，照步驟實際跑 30 秒（沒寫秒數就是 60 秒），時間到就停、把借來的東西放回去、回家，再私訊結果。試跑期間會先關掉挖土與任務模式，私訊 `stop` 可以中止。
 

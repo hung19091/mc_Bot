@@ -1,11 +1,11 @@
-// 主人私訊指令的處理：go、stop、storage、throw、board、task、here、reload、sethome、test、warp、payme。
+// 主人私訊指令的處理：go、stop、storage、throw、board、task、here、reload、sethome、test、warp、payme、notify。
 // 指令格式的解析在 chatCommands.js；新增指令時兩邊都要加。
 const config = require('../../config');
 const fsm = require('../mining/fsm');
 const taskManager = require('../task/taskManager');
 const { tossAllItems } = require('../core/items');
 const { readSidebar } = require('../core/scoreboard');
-const { toMinecraftAngles } = require('../core/utils');
+const { toMinecraftAngles, setMasterNotify, isMasterNotifyEnabled, notifyMaster } = require('../core/utils');
 const { reloadTaskRules, describeReload } = require('../task/taskRules');
 const { parseMasterMessage, isMasterTeleportRequest } = require('./chatCommands');
 const { setHome } = require('./homes');
@@ -15,7 +15,7 @@ const { positionText } = require('../task/shared');
 const store = require('../task/store'); // 用 store.storeAtBase 呼叫，測試才換得掉
 const { readTask } = require('../task/shared');
 
-const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）、payme 數字（執行 /pay 主人 數字，轉帳給主人）';
+const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）、payme 數字（執行 /pay 主人 數字，轉帳給主人）、notify [on|off]（開關 BOT 主動私訊你，預設關閉）';
 
 function replyMaster(bot, text) {
   bot.chat(`/m ${config.MY_MASTER_ID} ${text}`);
@@ -247,7 +247,7 @@ function reportMasterSpot(bot) {
  * @param {import('mineflayer').Bot|null} bot 還沒登入時只印小黑窗
  * @param {{ok: boolean, count: number, errors: string[], warnings?: string[]}} result
  */
-function announceTaskReload(bot, result) {
+function announceTaskReload(bot, result, isReply = false) {
   if (result.ok) {
     console.log(`📋 [任務規則] 已重新讀取 tasks.js，共 ${result.count} 條。`);
     for (const warning of result.warnings || []) console.log(`⚠️ [任務規則] ${warning}`);
@@ -256,7 +256,8 @@ function announceTaskReload(bot, result) {
     console.log(`❌ [任務規則] tasks.js 有錯，繼續用舊規則（${result.count} 條）：`);
     for (const error of result.errors) console.log(`    - ${error}`);
   }
-  if (bot && bot.entity) replyMaster(bot, describeReload(result));
+  // 私訊 reload 是回覆指令一定回；存檔自動重讀是主動通知，受 notify 開關管
+  if (bot && bot.entity) (isReply ? replyMaster : notifyMaster)(bot, describeReload(result));
 }
 
 /**
@@ -338,7 +339,7 @@ function handleChatMessage(bot, msg, position) {
       return;
 
     case 'reload':
-      announceTaskReload(bot, reloadTaskRules());
+      announceTaskReload(bot, reloadTaskRules(), true);
       return;
 
     case 'test':
@@ -348,6 +349,14 @@ function handleChatMessage(bot, msg, position) {
     case 'warp':
       warpTo(bot, parsed.args);
       return;
+
+    case 'notify': {
+      const enabled = parsed.args === 'on' ? true : parsed.args === 'off' ? false : !isMasterNotifyEnabled();
+      setMasterNotify(enabled);
+      console.log(`${enabled ? '🔔' : '🔕'} [指令] 主動私訊主人：${enabled ? '開啟' : '關閉'}`);
+      replyMaster(bot, enabled ? '已開啟主動私訊（失敗提醒、上線、卡住跳過…會私訊你）。' : '已關閉主動私訊，只會回覆你的指令；提醒只印在小黑窗與記錄檔。');
+      return;
+    }
 
     case 'payme':
       payMaster(bot, parsed.args).catch((err) => console.error('❌ [payme]', err));

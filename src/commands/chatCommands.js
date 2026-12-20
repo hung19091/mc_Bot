@@ -17,6 +17,8 @@ const TEST_PATTERN = /^test\s+(.+)$/i;
 const WARP_PATTERN = /^wp(?:\s+(\S+))?$/i;
 // 轉帳給主人：「payme 數字」（單打 payme 或數字不對交給 masterCommands 回用法），參數不能有空白
 const PAY_PATTERN = /^payme(?:\s+(\S+))?$/i;
+// 主動私訊開關：「notify」切換、「notify on」「notify off」直接指定
+const NOTIFY_PATTERN = /^notify(?:\s+(on|off))?$/i;
 
 /**
  * 解析私訊；不是主人送的、或不是已知指令時回傳 null。
@@ -43,6 +45,8 @@ function parseMasterMessage(msg, position, masterId) {
     if (warp) return { command: 'warp', text, args: warp[1] || '' };
     const pay = PAY_PATTERN.exec(text);
     if (pay) return { command: 'payme', text, args: pay[1] || '' };
+    const notify = NOTIFY_PATTERN.exec(text);
+    if (notify) return { command: 'notify', text, args: (notify[1] || '').toLowerCase() };
     const testRun = TEST_PATTERN.exec(text);
     if (testRun) return { command: 'test', text, args: testRun[1].trim() };
     const command = text.toLowerCase();
