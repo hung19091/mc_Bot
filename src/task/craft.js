@@ -8,6 +8,7 @@
 const config = require('../../config');
 const { sleep, errorMessage } = require('../core/utils');
 const { craftAll } = require('./harvest');
+const { syncInventory } = require('./inventoryCraft');
 const { setStandPaused } = require('./stand');
 
 const CRAFT_CONFIG = {
@@ -15,7 +16,9 @@ const CRAFT_CONFIG = {
     reportEveryMs: 60000,
     teleportWaitMs: config.TELEPORT_WAIT_MS,
     maxRoundsAway: 20,      // 離開去合成時，最多連續合成幾輪（每輪最多 16 批）
-    awayFailCooldownMs: 60000 // 離開去合成卻一份都沒合成，隔這麼久再試，免得一直 /back 來回
+    awayFailCooldownMs: 60000, // 離開去合成卻一份都沒合成，隔這麼久再試，免得一直 /back 來回
+    syncEveryMs: 60000,     // 等素材時，每隔這麼久跟伺服器對一次背包（BOT 以為的背包可能跟實際不一樣）
+    idleCraftMs: 180000     // whenFull 時背包這麼久都沒變化（素材沒在進來），材料夠就不等滿、先去合成
 };
 
 let generation = 0;
@@ -69,6 +72,47 @@ function canCraft(bot, item) {
     return hasTable && bot.recipesFor(id, null, 1, true).length > 0;
 }
 
+/** 這個物品的配方要用到哪些材料（名稱）。 */
+function materialNames(bot, item) {
+    if (typeof bot.recipesAll !== 'function') return [];
+    const id = bot.registry.itemsByName[item].id;
+    const names = new Set();
+    for (const recipe of bot.recipesAll(id, null, true) || []) {
+        for (const d of recipe.delta || []) {
+            const info = bot.registry.items[d.id];
+            if (d.count < 0 && info) names.add(info.name);
+        }
+    }
+    return [...names];
+}
+
+/** 背包內容的指紋：物品名稱與數量，用來看背包有沒有變。 */
+function bagSignature(bot) {
+    const counts = {};
+    for (const it of bot.inventory.items()) counts[it.name] = (counts[it.name] || 0) + it.count;
+    return Object.keys(counts).sort().map((name) => `${name}×${counts[name]}`).join(',');
+}
+
+/** 一行說明背包現況：空格、材料數、能不能合成、還在等什麼。 */
+function describeBag(bot, item, whenFull) {
+    try {
+        const empty = bot.inventory.emptySlotCount();
+        const parts = [`空格 ${empty}`];
+        for (const name of materialNames(bot, item)) {
+            const count = bot.inventory.items().filter((it) => it.name === name).reduce((sum, it) => sum + it.count, 0);
+            parts.push(`${name} ${count} 個`);
+        }
+        const craftable = canCraft(bot, item);
+        parts.push(`能合成 ${craftable ? '是' : '否'}`);
+        if (!craftable) parts.push('→ 材料不夠');
+        else if (whenFull && empty > 0) parts.push(`→ 還有 ${empty} 格空，等滿`);
+        else parts.push('→ 該去合成了');
+        return parts.join('、');
+    } catch (err) {
+        return `讀不到背包（${errorMessage(err)}）`;
+    }
+}
+
 /** 一直合成到材料不夠（或停下）。回傳合成了幾份。 */
 async function craftUntilDone(bot, item, isActive) {
     let total = 0;
@@ -84,9 +128,30 @@ async function craftLoop(bot, { item, whenFull, away, back }, isActive) {
     let total = 0;
     let waiting = false;
     let lastReportAt = Date.now();
+    let lastSyncAt = Date.now();
+    let lastBag = bagSignature(bot);
+    let lastBagChangeAt = Date.now();
     while (isActive()) {
         let crafted = 0;
-        const ready = whenFull ? isInventoryFull(bot) && canCraft(bot, item) : canCraft(bot, item);
+        const bag = bagSignature(bot);
+        if (bag !== lastBag) {
+            lastBag = bag;
+            lastBagChangeAt = Date.now();
+        }
+        let ready = whenFull ? isInventoryFull(bot) && canCraft(bot, item) : canCraft(bot, item);
+        if (!ready && Date.now() - lastSyncAt >= CRAFT_CONFIG.syncEveryMs) {
+            // BOT 以為的背包可能跟伺服器不一樣（漏收封包），定期對一次
+            lastSyncAt = Date.now();
+            const before = describeBag(bot, item, whenFull);
+            await syncInventory(bot);
+            const after = describeBag(bot, item, whenFull);
+            if (before !== after) console.log(`🔄 [原地合成] 跟伺服器對過背包，跟 BOT 原本以為的不一樣：${before} ⇒ ${after}`);
+            ready = whenFull ? isInventoryFull(bot) && canCraft(bot, item) : canCraft(bot, item);
+        }
+        if (!ready && whenFull && canCraft(bot, item) && Date.now() - lastBagChangeAt >= CRAFT_CONFIG.idleCraftMs) {
+            console.log(`🎒 [原地合成] 背包 ${CRAFT_CONFIG.idleCraftMs / 60000} 分鐘沒變化（素材好像沒在進來），不等滿了先去合成：${describeBag(bot, item, whenFull)}`);
+            ready = true;
+        }
         if (ready && away) {
             // 離開出料口合成，合成完再回來；離開時定點站立不要踏回去
             console.log(`🎒 [原地合成] ${whenFull ? '背包滿了，' : ''}送 ${away} 離開去合成 ${item}`);
@@ -111,6 +176,7 @@ async function craftLoop(bot, { item, whenFull, away, back }, isActive) {
             crafted = await craftUntilDone(bot, item, isActive);
         }
         total += crafted;
+        if (ready) lastBagChangeAt = Date.now();
         if (crafted > 0) {
             waiting = false;
         } else if (!waiting) {
@@ -118,11 +184,11 @@ async function craftLoop(bot, { item, whenFull, away, back }, isActive) {
             waiting = true;
         }
         if (Date.now() - lastReportAt >= CRAFT_CONFIG.reportEveryMs) {
-            console.log(`📊 [原地合成] 已合成 ${total} 份 ${item}`);
+            console.log(`📊 [原地合成] 已合成 ${total} 份 ${item}｜背包：${describeBag(bot, item, whenFull)}`);
             lastReportAt = Date.now();
         }
         await sleep(CRAFT_CONFIG.checkEveryMs);
     }
 }
 
-module.exports = { startCraftLoop, stopCraftLoop, isInventoryFull, canCraft, CRAFT_CONFIG };
+module.exports = { startCraftLoop, stopCraftLoop, isInventoryFull, canCraft, describeBag, CRAFT_CONFIG };
