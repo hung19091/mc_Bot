@@ -37,7 +37,7 @@
 //                                                 maxDepth／craft／rtp 只能用在 dig；mature／notOn／fixed 只能用在 harvest
 //   { craft: 'polished_basalt' }                  原地合成：站著不動，素材送到身邊自動撿起，夠了就用背包 2×2 合成，直到任務結束
 //                                                 3×3 配方（例如 furnace）要身上有工作台：拿著工作台 Shift + 左鍵開隨身工作台合成（前面用 take 借）
-//                                                 whenFull: true 背包撿滿才合成；away: '/back' 合成前送這個指令離開出料口、合成完再送一次回來
+//                                                 whenFull: true 背包撿滿、或材料夠任務還差的量才合成；away: '/back' 合成前送這個指令離開出料口、合成完再送一次回來
 //                                                 去、回不同指令再加 back：away: '/warp HIRO_QQX_2', back: '/back'（回基地合成，合成完 /back 回出料口）
 //                                                 （前面用 stay 站好位置；不用工作台的配方才行）
 //   { store: true }                               回基地把身上雜物存進倉儲箱（工具、牛排、釣竿留在身上）
@@ -581,7 +581,7 @@ module.exports = [
             { cmd: '/warp HIRO_NAGA', wait: 5 },
             // 羊吃小麥，從箱子拿，任務結束後放回去；身上已經有（例如中途重開 BOT 沒還）就不開箱
             { take: ['wheat'], skipIfHave: true },
-            { breed: ['sheep'], path: [[-2000, 36, 4575], [-2001, 36, 4591]] }
+            { breed: ['sheep'], path: [[-2001, 36, 4562], [-2001, 36, 4591]] }
         ]
     },
 
