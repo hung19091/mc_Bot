@@ -57,6 +57,12 @@ test('isKeepItem：工具武器盔甲、牛排、貴重物品、有附魔的留�
         assert.strictEqual(isKeepItem({ name }), false, name);
     }
     assert.strictEqual(isKeepItem({ name: 'book', enchants: [{ name: 'mending', lvl: 1 }] }), true);
+    // 怪物掉的廢裝：皮、鐵、金、鎖鏈盔甲，有附魔也丟
+    for (const name of ['leather_helmet', 'iron_chestplate', 'golden_leggings', 'chainmail_boots']) {
+        assert.strictEqual(isKeepItem({ name, enchants: [{ name: 'protection', lvl: 1 }] }), false, name);
+    }
+    assert.strictEqual(isKeepItem({ name: 'netherite_helmet' }), true);
+    assert.strictEqual(isKeepItem({ name: 'iron_pickaxe' }), true); // 鐵工具照留
 });
 
 test('chestHasEmptySlot：只看箱子那部分，不算玩家背包', () => {

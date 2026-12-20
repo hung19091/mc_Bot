@@ -74,13 +74,16 @@ const KEEP_ITEM_NAMES = new Set([
 ]);
 // 工具、武器、盔甲、界伏盒（含各色）
 const KEEP_ITEM_PATTERN = /(_sword|_axe|_pickaxe|_shovel|_hoe|_helmet|_chestplate|_leggings|_boots|shulker_box|_smithing_template)$/;
+// 怪物掉落的廢裝：皮、鐵、金、鎖鏈盔甲，有附魔也丟（身上穿著的不在背包裡，不會被丟）
+const JUNK_ARMOR_PATTERN = /^(leather|iron|golden|chainmail)_(helmet|chestplate|leggings|boots)$/;
 
 /**
- * 丟雜物時要不要留著：核心物資、工具武器盔甲、貴重物品、有附魔的東西。
+ * 丟雜物時要不要留著：核心物資、工具武器、鑽石以上的盔甲、貴重物品、有附魔的東西；皮、鐵、金、鎖鏈盔甲一律丟。
  * @param {{name: string, enchants?: any[]}} item
  * @returns {boolean}
  */
 function isKeepItem(item) {
+    if (JUNK_ARMOR_PATTERN.test(item.name)) return false;
     if (isProtectedItem(item.name) || KEEP_ITEM_NAMES.has(item.name) || KEEP_ITEM_PATTERN.test(item.name)) return true;
     try {
         return Array.isArray(item.enchants) && item.enchants.length > 0;
