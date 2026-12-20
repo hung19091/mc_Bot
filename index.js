@@ -70,7 +70,7 @@ function installBotEventHandlers(bot) {
       taskManager.startTaskLoop(bot);
       if (firstLogin) {
         setTimeout(() => {
-          if (bot.entity) bot.chat(`/m ${config.MY_MASTER_ID} 🤖 上線了，自動開始任務模式（私訊 task 或 stop 可關閉）。`);
+          if (bot.entity) bot.chat(`/m ${config.MY_MASTER_ID} にゃっはろー！自動開始任務模式（私訊 task 或 stop 可關閉）。`);
         }, 3000);
       }
       return;
