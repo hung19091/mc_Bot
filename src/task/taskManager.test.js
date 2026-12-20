@@ -72,3 +72,18 @@ test('harvest 指定的工具（剪刀）壞了：從第一步重來，交給 ta
     assert.deepStrictEqual(taskManager.isResupplyRequested(), { tool: 'shears' });
     remove();
 });
+
+test('卡住判斷：同一個任務進度 20 分鐘沒動才算卡住，只回報一次；進度一變或換任務就重新計時', () => {
+    const { createStuckTracker } = require('./taskManager');
+    const MIN = 60000;
+    const tracker = createStuckTracker(20 * MIN);
+    assert.strictEqual(tracker.update('玄武岩', 0, 0), false);
+    assert.strictEqual(tracker.update('玄武岩', 0, 19 * MIN), false);
+    assert.strictEqual(tracker.update('玄武岩', 0, 20 * MIN), true);   // 20 分鐘沒動
+    assert.strictEqual(tracker.update('玄武岩', 0, 40 * MIN), false);  // 同一段卡住只回報一次
+    assert.strictEqual(tracker.update('玄武岩', 4, 41 * MIN), false);  // 進度動了，重新計時
+    assert.strictEqual(tracker.update('玄武岩', 4, 60 * MIN), false);
+    assert.strictEqual(tracker.update('玄武岩', 4, 61 * MIN), true);
+    assert.strictEqual(tracker.update('終界石', 4, 62 * MIN), false);  // 換任務，重新計時
+    assert.strictEqual(tracker.minutes(70 * MIN), 8);
+});

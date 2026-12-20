@@ -28,6 +28,8 @@ console.log = (...args) => {
 // 目前連線中的 bot；tasks.js 自動更新時用它私訊主人（斷線重連會換成新的實例）
 let currentBot = null;
 let reconnectAttempts = 0;
+// 這次程式啟動後是否已經登入過（區分「剛開程式」和「斷線重連」）
+let hasLoggedIn = false;
 // 斷線時若主循環正在跑，重連後自動恢復
 let resumeLoopAfterReconnect = false;
 // 斷線時若任務模式正在跑，重連後自動恢復
@@ -58,10 +60,19 @@ function installBotEventHandlers(bot) {
     reconnectAttempts = 0;
     bot.pathfinder.setMovements(new Movements(bot));
 
-    if (resumeTaskAfterReconnect || config.TASK_AUTO_START) {
+    // 程式剛啟動的第一次登入照 TASK_AUTO_START 自動進任務模式；斷線重連則恢復斷線前在做的事
+    // （主人私訊 stop 停下後斷線，重連也不會自己開始）
+    const firstLogin = !hasLoggedIn;
+    hasLoggedIn = true;
+    if (resumeTaskAfterReconnect || (firstLogin && config.TASK_AUTO_START)) {
       resumeTaskAfterReconnect = false;
       console.log('📋 [系統] 進入任務模式。');
       taskManager.startTaskLoop(bot);
+      if (firstLogin) {
+        setTimeout(() => {
+          if (bot.entity) bot.chat(`/m ${config.MY_MASTER_ID} 🤖 上線了，自動開始任務模式（私訊 task 或 stop 可關閉）。`);
+        }, 3000);
+      }
       return;
     }
 

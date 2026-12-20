@@ -15,6 +15,7 @@ const { waitForTaskEnd, waitForPayout, reportResult } = require('./payout');
 const { storeAtBase } = require('./store');
 const { NEED_TOOL_EVENT } = require('./harvest');
 const { checkAndSupply } = require('../mining/supplies');
+const { recentLines } = require('../core/logFile');
 
 const state = {
     running: false,
@@ -29,7 +30,10 @@ const state = {
     removeToolWatcher: null,
     notices: null,
     removeDeathRecovery: null,
-    removeSkipWatcher: null
+    removeSkipWatcher: null,
+    removeStuckWatcher: null,
+    stuck: null,        // 卡住了：{ key, label, progress, total, minutes }，由 handleActiveTask 跳過任務
+    abandonedKey: null  // 卡住但跳不掉的任務：任務換掉之前不再重跑步驟
 };
 
 // 補給後還是很快又缺工具（箱子裡的稿子挖不動、一直壞），就停下來讓主人處理
@@ -68,6 +72,9 @@ function startTaskLoop(bot) {
     state.removeDeathRecovery = installDeathRecovery(bot, isActive);
     state.removeSkipWatcher = installSkipWatcher(bot, isActive);
     state.removeToolWatcher = installToolWatcher(bot, isActive);
+    state.removeStuckWatcher = installStuckWatcher(bot, isActive);
+    state.stuck = null;
+    state.abandonedKey = null;
     runLoop(bot, isActive, state.notices).catch((err) => console.error('❌ [任務] 循環意外結束：', err));
     return true;
 }
@@ -84,6 +91,8 @@ function stopTaskLoop() {
     state.removeSkipWatcher = null;
     if (state.removeToolWatcher) state.removeToolWatcher();
     state.removeToolWatcher = null;
+    if (state.removeStuckWatcher) state.removeStuckWatcher();
+    state.removeStuckWatcher = null;
     state.bot = null;
     state.notices = null;
     console.log('🛑 [任務] 任務模式已停止。');
@@ -140,6 +149,111 @@ function installToolWatcher(bot, isActive) {
     };
     bot.on(NEED_TOOL_EVENT, onNeedTool);
     return () => bot.removeListener(NEED_TOOL_EVENT, onNeedTool);
+}
+
+/**
+ * 卡住判斷：同一個任務（任務名稱＋目標）的進度 stuckMs 內都沒變就算卡住，同一段卡住只回報一次。
+ * 進度一變、或換了任務就重新計時。
+ * @param {number} stuckMs
+ */
+function createStuckTracker(stuckMs) {
+    let current = null; // { key, progress, since, reported }
+    return {
+        /** 回傳 true 代表這次剛判定為卡住。 */
+        update(key, progress, now = Date.now()) {
+            if (!current || current.key !== key || current.progress !== progress) {
+                current = { key, progress, since: now, reported: false };
+                return false;
+            }
+            if (current.reported || now - current.since < stuckMs) return false;
+            current.reported = true;
+            return true;
+        },
+        reset() {
+            current = null;
+        },
+        minutes(now = Date.now()) {
+            return current ? Math.round((now - current.since) / 60000) : 0;
+        }
+    };
+}
+
+const taskKey = (info) => `${info.taskName}|${info.targetName}`;
+
+/**
+ * 每 stuckCheckMs 看一次側邊欄：有設定步驟的任務進度 stuckMs 都沒動，就中斷這次嘗試，
+ * 交給 handleActiveTask 跳過任務並私訊主人（不讓 BOT 一直空轉，例如合成一直失敗、走不到定點）。
+ * 回傳移除監聽的函式。
+ */
+function installStuckWatcher(bot, isActive) {
+    const tracker = createStuckTracker(TASK_CONFIG.stuckMs);
+    const timer = setInterval(() => {
+        if (!isActive()) return;
+        const info = readTask(bot);
+        if (!info || info.status !== 'active') {
+            if (info && info.status !== 'unknown' && info.status !== 'loading') tracker.reset();
+            return;
+        }
+        const rule = findTaskRule(getTaskRules(), info);
+        const key = taskKey(info);
+        if (state.abandonedKey && state.abandonedKey !== key) state.abandonedKey = null; // 任務換了
+        if (!rule || rule.skip || rule.idle || state.abandonedKey === key) {
+            tracker.reset();
+            return;
+        }
+        if (!tracker.update(key, info.progress)) return;
+        state.stuck = { key, label: describeTask(info), progress: info.progress, total: info.total, minutes: tracker.minutes() };
+        console.log(`🧊 [任務] ${state.stuck.label} 進度 ${state.stuck.minutes} 分鐘都沒動，判定卡住，準備跳過`);
+        state.restartRequested = true; // 中斷這次嘗試
+        stopWorkers();
+    }, TASK_CONFIG.stuckCheckMs);
+    return () => clearInterval(timer);
+}
+
+/** 小黑窗最近的警告/錯誤（去掉重複），附在卡住回報裡。 */
+function recentProblems(limit = 2) {
+    const lines = recentLines((line) => /⚠️|❌|🔍/.test(line), 20).map((line) => line.trim());
+    return [...new Set(lines.reverse())].slice(0, limit).map((line) => (line.length > 120 ? `${line.slice(0, 120)}…` : line));
+}
+
+/**
+ * 卡住了：停下工作、還借來的東西，送 /qskip 跳過並私訊主人。跳不掉（次數用完）就回家待命，
+ * 這個任務換掉之前不再重跑步驟。
+ */
+async function handleStuck(bot, borrowed, isActive, notices) {
+    const stuck = state.stuck;
+    state.stuck = null;
+    state.restartRequested = false;
+    stopWorkers();
+    haltBot(bot);
+    if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
+    await giveBack(bot, borrowed, isActive, notices);
+    if (!isActive()) return;
+
+    const progress = stuck.total ? `${stuck.progress} / ${stuck.total}` : `${stuck.progress}`;
+    const problems = recentProblems();
+    const detail = problems.length > 0 ? ` 最近的問題：${problems.join(' ｜ ')}` : '';
+    state.abandonedKey = stuck.key; // 跳過成功就換任務了；跳不掉也不再重跑
+
+    if (Date.now() < state.skipBlockedUntil) {
+        notifyMaster(bot, `🧊 ${stuck.label} 卡住 ${stuck.minutes} 分鐘（進度停在 ${progress}），跳過次數用完，回家待命到任務換掉。${detail}`);
+    } else {
+        console.log(`⏭️ [任務] 卡住，執行 /qskip：${stuck.label}`);
+        bot.chat('/qskip');
+        state.lastSkipAt = Date.now();
+        await pause(TASK_CONFIG.homeWaitMs, isActive);
+        if (!isActive()) return;
+        const after = readTask(bot);
+        if (after && after.status === 'active' && taskKey(after) === stuck.key) {
+            notifyMaster(bot, `🧊 ${stuck.label} 卡住 ${stuck.minutes} 分鐘（進度停在 ${progress}），/qskip 沒跳掉（次數用完？），回家待命到任務換掉。${detail}`);
+        } else {
+            notifyMaster(bot, `🧊 ${stuck.label} 卡住 ${stuck.minutes} 分鐘（進度停在 ${progress}），已 /qskip 跳過，繼續下一個任務。${detail}`);
+            return;
+        }
+    }
+    console.log(`🏠 [任務] 回家待命：${config.TASK_HOME_COMMAND}`);
+    bot.chat(config.TASK_HOME_COMMAND);
+    await pause(TASK_CONFIG.homeWaitMs, isActive);
 }
 
 /**
@@ -217,6 +331,15 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
     }
     state.unknownTask = null;
 
+    if (state.stuck) {
+        await handleStuck(bot, [], isActive, notices);
+        return;
+    }
+    if (state.abandonedKey === taskKey(info)) {
+        logWaiting(`abandoned:${label}`, `💤 [任務] 「${label}」卡住過、跳不掉，等任務換掉（私訊 task 兩次可以重新開始）`);
+        return;
+    }
+
     if (rule.skip) {
         const blockedMs = state.skipBlockedUntil - Date.now();
         if (blockedMs > 0) {
@@ -255,6 +378,10 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
         haltBot(bot);
         if (bot.currentWindow) bot.closeWindow(bot.currentWindow); // 重試時重新打開選單
         if (!isActive()) return;
+        if (state.stuck) {
+            await handleStuck(bot, borrowed, isActive, notices);
+            return;
+        }
         if (state.restartRequested) {
             await restartAfterDeath(bot, borrowed, isActive, notices);
             return;
@@ -270,6 +397,10 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
     stopWorkers();
     haltBot(bot);
     if (!isActive()) return;
+    if (state.stuck) {
+        await handleStuck(bot, borrowed, isActive, notices);
+        return;
+    }
     if (state.restartRequested) {
         await restartAfterDeath(bot, borrowed, isActive, notices);
         return;
@@ -386,7 +517,7 @@ async function giveBack(bot, borrowed, isActive, notices) {
 
 module.exports = {
     startTaskLoop, stopTaskLoop, isTaskLoopRunning, resetTaskNotices,
-    installDeathRecovery, installSkipWatcher, installToolWatcher,
+    installDeathRecovery, installSkipWatcher, installToolWatcher, createStuckTracker,
     isResupplyRequested: () => state.resupplyRequested, DEATH_RECOVERY, TASK_CONFIG,
     getSkipBlockedUntil: () => state.skipBlockedUntil,
     isRestartRequested: () => state.restartRequested

@@ -5,7 +5,7 @@ module.exports = {
     TELEPORT_WAIT_MS: 7000,                // 傳送後等待區塊載入的緩衝
 
     // 任務模式（任務內容設定在 tasks.js）
-    TASK_AUTO_START: false,                // true：登入後自動進入任務模式；false：私訊 task 才開始
+    TASK_AUTO_START: true,                 // true：程式啟動後第一次登入就自動進入任務模式（會私訊主人）；false：私訊 task 才開始
     TASK_HOME_COMMAND: '/warp HIRO_QQX_2', // 任務完成、發完獎後回家待命的指令
     SET_HOME_COMMAND: '/sethome',          // 私訊 sethome 時 BOT 送出的指令（後面接 home 名稱）
     HOME_COMMAND: '/home',                 // 傳送到 home 的指令，回報時組成 tasks.js 可用的 cmd

@@ -20,7 +20,7 @@ note: 順序有意義：側邊欄追蹤（`installSidebarTracker`）**必須在�
 file: index.js
 from: bot.once('spawn'
 to: });
-note: 任務模式優先：斷線前在跑任務，或 `config.js` 的 `TASK_AUTO_START` 是 true，就直接進任務模式並 `return`，不會再恢復挖土。
+note: 任務模式優先：斷線前在跑任務，或程式剛啟動的第一次登入且 `config.js` 的 `TASK_AUTO_START` 是 true（預設），就直接進任務模式並 `return`，不會再恢復挖土；自動開始時會私訊主人。斷線重連只恢復斷線前在做的事，主人私訊 stop 停下後斷線，重連也不會自己開始。
 ```
 
 ```quiz

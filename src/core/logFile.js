@@ -25,6 +25,13 @@ function formatLogLine(text, { error = false, date = new Date() } = {}) {
 }
 
 let installed = false;
+const RECENT_MAX = 300;
+const recent = []; // 最近幾百行（不含時間），給卡住回報這類功能挑出最近的警告
+
+/** 最近印過、符合條件的幾行（新的在後），最多 limit 行。沒安裝記錄檔時是空的。 */
+function recentLines(filter = () => true, limit = 5) {
+    return recent.filter(filter).slice(-limit);
+}
 
 /**
  * 開始記錄。重複呼叫不會重複安裝。
@@ -57,7 +64,11 @@ function installLogFile({ dir = LOG_CONFIG.dir } = {}) {
                 pending += text;
                 const lines = pending.split(/\r?\n/);
                 pending = lines.pop();
-                for (const line of lines) append(formatLogLine(line, { error }));
+                for (const line of lines) {
+                    append(formatLogLine(line, { error }));
+                    recent.push(line.replace(ANSI_PATTERN, ''));
+                    if (recent.length > RECENT_MAX) recent.shift();
+                }
             } catch {
                 // 記錄失敗不能影響小黑窗
             }
@@ -86,4 +97,4 @@ function installLogFile({ dir = LOG_CONFIG.dir } = {}) {
     return dir;
 }
 
-module.exports = { LOG_CONFIG, logFileName, formatLogLine, installLogFile };
+module.exports = { LOG_CONFIG, logFileName, formatLogLine, installLogFile, recentLines };
