@@ -8,7 +8,7 @@ module.exports = {
     TASK_AUTO_START: true,                 // true：程式啟動後第一次登入就自動進入任務模式（會私訊主人）；false：私訊 task 才開始
     TASK_HOME_COMMAND: '/warp HIRO_QQX_2', // 任務完成、發完獎後回家待命的指令
     SET_HOME_COMMAND: '/sethome',          // 私訊 sethome 時 BOT 送出的指令（後面接 home 名稱）
-    HOME_COMMAND: '/home',                 // 傳送到 home 的指令，回報時組成 tasks.js 可用的 cmd
+    HOME_COMMAND: '/homes',                 // 傳送到 home 的指令，回報時組成 tasks.js 可用的 cmd
 
     // 告示牌需同時包含擁有者與關鍵字，才會被視為對應的箱子
     SIGN_OWNER: 'HIRO_NAGA',
@@ -20,7 +20,7 @@ module.exports = {
     //   'all'     全部（確認訊息格式時用，公頻多時會洗版）
     //   'related' 只顯示含主人 ID 或 BOT 名稱的訊息
     //   'off'     不顯示
-    CHAT_LOG: 'all',
+    CHAT_LOG: 'related',
 
     // 斷線重連：每次失敗延遲加倍，直到上限
     RECONNECT_BASE_DELAY_MS: 15000,

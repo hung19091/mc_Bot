@@ -138,6 +138,7 @@ module.exports = [
             { goto: [-8628, 100, 2221], face: [128, 19.7] }
         ]
     },
+    /*
     {
         match: '合成物品時消耗 鵝卵石',
         storeAfter: true,  // 任務完成、抽獎發完才回基地存倉
@@ -150,7 +151,7 @@ module.exports = [
             { craft: 'furnace' }  // 原地合成熔爐，直到任務結束
         ]
     },
-    /*
+    */
     {
         match: '合成物品時消耗 鵝卵石',
         storeAfter: true,  // 任務完成、抽獎發完才回基地存倉
@@ -164,7 +165,6 @@ module.exports = [
             { craft: 'furnace', whenFull: true, away: '/warp HIRO_QQX_2' }
         ]
     },
-    */
     {
         match: '破壞 任何方塊',
         steps: [
@@ -297,6 +297,12 @@ module.exports = [
     },
     {
         match: '收集掉落物 蜘蛛',
+        steps: [
+            { cmd: '/warp jerry_lu_7', wait: 5 }
+        ]
+    },
+    {
+        match: '收集掉落物 洞穴蜘蛛',
         steps: [
             { cmd: '/warp jerry_lu_7', wait: 5 }
         ]
@@ -472,6 +478,15 @@ module.exports = [
         ]
     },
     {
+        match: '成熟收穫 甜菜根',
+        storeAfter: true,
+        steps: [
+            { cmd: '/warp yuan_1217', wait: 5 },
+            { goto: [7729, 95, -2537], face: [-1.4, 4.2] },
+            { harvest: ['beetroots'], fixed: true }
+        ]
+    },
+    {
         match: '成熟收穫 小麥',
         steps: [
             { cmd: '/warp jyhsu', wait: 5 },
@@ -604,6 +619,8 @@ module.exports = [
     // 沒設定的新任務等 20 分鐘沒加規則，BOT 會自動在下一行插入 skip 規則（標註「自動加入」與時間）；
     // 想改成真正去做，就把那條改成 steps 並移到上面。下面這行標記不要改，BOT 靠它找位置
     // ===== 待新增 =====
+    { match: '收集掉落物 深海守衛', skip: true }, // 自動加入：2026/12/20 15:52:46
+    { match: '破壞 礫石', skip: true }, // 自動加入：2026/12/20 13:46:07
     { match: '合成物品時消耗 沙、沙製物品', skip: true }, // 自動加入：2026/12/20 02:12:42
     { match: '破壞 深板岩', skip: true }, // 自動加入：2026/12/19 06:16:48
     { match: '破壞 黏土', skip: true }, // 自動加入：2026/12/19 04:35:33
