@@ -120,13 +120,21 @@ module.exports = [
             { goto: [-8624, 100, 2228], face: [92.8, 12.7] },
             { goto: [-8623, 100, 2218], face: [-90, 32.3] },
             { stay: [-8617, 100, 2218], face: [-87.2, 50.6] },  // 站在這格不動，被推開會踏回來
-            { craft: 'polished_basalt' }  // 原地撿玄武岩，每湊滿 4 個就合成磨製玄武岩
+            // 撿材料撿到背包全滿，再 /warp 回基地合成，合成完 /back 回來繼續撿，直到任務結束
+            { craft: 'polished_basalt', whenFull: true, away: '/warp HIRO_QQX_2' }
         ]
     },
     {
         match: '破壞 鵝卵石',
         steps: [
             { cmd: '/warp HIRO_QQX_3', wait: 5 }
+        ]
+    },
+    {
+        match: '破壞 石頭',
+        steps: [
+            { cmd: '/warp Renwei123_4', wait: 5 },
+            { goto: [-8628, 100, 2221], face: [128, 19.7] }
         ]
     },
     {
@@ -341,7 +349,6 @@ module.exports = [
             { harvest: ['chorus_plant', 'chorus_flower'], radius: 20, mature: true, notOn: ['end_stone'] }
         ]
     },
-    //{ match: '骨粉催熟 任何方塊', skip: true },
     {
         // 傳送到定點，從旁邊的公共箱子一次拿任務需要的骨粉（開箱跳出規章畫面會自動點同意），
         // 站在定點催熟甜莓叢直到任務結束；長滿的甜莓叢右鍵會採收，採完又能繼續催熟。剩下的骨粉結束後還回箱子
@@ -468,6 +475,7 @@ module.exports = [
         steps: [
             { cmd: '/warp jyhsu', wait: 5 },
             { goto: [1912, 80, -237] },
+            { goto: [1923, 79, -245], face: [-123.7, 25.3] },
             // 傳送點為中心、半徑 20 格內，只採長滿的（age 3）地獄疙瘩，夠不到就走過去
             { harvest: ['wheat'], radius: 20, mature: true }
         ]
@@ -533,6 +541,14 @@ module.exports = [
         ]
     },
     {
+        match: '成熟收穫 仙人掌',
+        steps: [
+            { cmd: '/warp charliehk122', wait: 5 },
+            { goto: [3775, 55, -1347], face: [-180, 0] },
+            { stay: [3775, 55, -1317], face: [-2.8, 5.6] }  // 站在這格不動，直到任務完成
+        ]
+    },
+    {
         match: '成熟收穫 任何農作物',
         steps: [
             { cmd: '/warp yuan_1217', wait: 5 },
@@ -562,8 +578,8 @@ module.exports = [
         match: '繁殖',
         steps: [
             { cmd: '/warp HIRO_NAGA', wait: 5 },
-            // 羊吃小麥，從箱子拿，任務結束後放回去
-            { take: ['wheat'] },
+            // 羊吃小麥，從箱子拿，任務結束後放回去；身上已經有（例如中途重開 BOT 沒還）就不開箱
+            { take: ['wheat'], skipIfHave: true },
             { breed: ['sheep'], path: [[-2000, 36, 4575], [-2001, 36, 4591]] }
         ]
     },
@@ -587,11 +603,11 @@ module.exports = [
     // 沒設定的新任務等 20 分鐘沒加規則，BOT 會自動在下一行插入 skip 規則（標註「自動加入」與時間）；
     // 想改成真正去做，就把那條改成 steps 並移到上面。下面這行標記不要改，BOT 靠它找位置
     // ===== 待新增 =====
+    { match: '合成物品時消耗 沙、沙製物品', skip: true }, // 自動加入：2026/12/20 02:12:42
     { match: '破壞 深板岩', skip: true }, // 自動加入：2026/12/19 06:16:48
     { match: '破壞 黏土', skip: true }, // 自動加入：2026/12/19 04:35:33
     { match: '成熟收穫 扭曲疙瘩塊', skip: true }, // 自動加入：2026/12/18 03:42:59
     { match: '成熟收穫 棕色蘑菇方塊', skip: true }, // 自動加入：2026/12/18 01:45:43
-    { match: '合成物品時消耗 鵝卵石', skip: true }, // 自動加入：2026/12/15 20:54:02
     { match: '破壞 任何木頭', skip: true }, // 自動加入：2026/12/15 05:43:40
     
     { match: '紅石', skip: true },

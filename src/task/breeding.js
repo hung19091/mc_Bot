@@ -6,6 +6,8 @@
 // 幼年動物不餵（餵了只會長大快一點，浪費食物）。
 const { sleep, errorMessage, haltBot, notifyMaster } = require('../core/utils');
 const { stepOnto, isOnBlock, goToBlock, walkStraightTo } = require('./movement');
+const { equipToHand } = require('./equipItem');
+const { syncInventory } = require('./inventoryCraft');
 
 const BREEDING_CONFIG = {
     reach: 4,                   // 站著不動能餵到的距離（從眼睛到動物身體中心）
@@ -14,8 +16,12 @@ const BREEDING_CONFIG = {
     waitMs: 2000,               // 沒得餵時，隔多久再看
     reportEveryMs: 60000,
     patrolStepBlocks: 3,        // path 巡邏：每走這麼多格停下來餵一輪
-    patrolMaxFeedsPerStop: 20   // 一站最多餵幾對，避免卡在同一站
+    patrolMaxFeedsPerStop: 20,  // 一站最多餵幾對，避免卡在同一站
+    heartsWaitMs: 1500,         // 餵完等這麼久看動物有沒有冒愛心（伺服器送「進入求偶」事件）
+    failReportEveryMs: 30000    // 餵了沒反應的詳細原因，每 30 秒最多印一次
 };
+
+const LOVE_STATUS = 18; // entity_status 18：動物冒愛心（吃了食物、進入求偶狀態）
 
 // 動物 → 繁殖食物（前面的優先用）。只收「不用先馴服」的動物。
 const BREEDING_FOODS = {
@@ -112,7 +118,10 @@ async function breedingLoop(bot, { names, radius, standAt, stops }, isActive) {
         pairs: 0,
         lastReportAt: Date.now(),
         waitingFor: '',
-        noFoodNotified: false
+        noFoodNotified: false,
+        hearts: 0,          // 冒出愛心的次數（伺服器確認餵成功）
+        failures: 0,        // 餵了沒反應的次數
+        lastFailReportAt: 0
     };
     const wait = async (reason) => {
         if (state.waitingFor !== reason) console.log(`⏳ [繁殖] ${reason}`);
@@ -190,7 +199,7 @@ async function patrolLoop(bot, stops, context, isActive) {
  */
 async function feedOnePair(bot, { names, radius, state, wait }, isActive) {
     if (Date.now() - state.lastReportAt >= BREEDING_CONFIG.reportEveryMs) {
-        console.log(`📊 [繁殖] 已餵 ${state.pairs} 對`);
+        console.log(`📊 [繁殖] 已餵成 ${state.pairs} 對（冒愛心 ${state.hearts} 隻，餵了沒反應 ${state.failures} 次）`);
         state.lastReportAt = Date.now();
     }
     const now = Date.now();
@@ -219,9 +228,15 @@ async function feedOnePair(bot, { names, radius, state, wait }, isActive) {
             await feed(bot, animal, plan.food);
             state.fedAt.set(animal.id, Date.now());
             fed += 1;
+            state.hearts += 1;
         } catch (err) {
             if (!isActive()) return 'fed';
-            console.log(`⚠️ [繁殖] 餵 ${animal.name} 失敗：${errorMessage(err)}`);
+            state.failures += 1;
+            // 正在冷卻的動物餵了也不會有反應，會一直出現；詳細原因限流印
+            if (Date.now() - state.lastFailReportAt >= BREEDING_CONFIG.failReportEveryMs) {
+                state.lastFailReportAt = Date.now();
+                console.log(`⚠️ [繁殖] 餵 ${animal.name} 失敗：${errorMessage(err)}`);
+            }
             state.fedAt.set(animal.id, Date.now()); // 先跳過這隻，避免一直卡在同一隻
         }
         await sleep(BREEDING_CONFIG.feedPauseMs);
@@ -230,12 +245,49 @@ async function feedOnePair(bot, { names, radius, state, wait }, isActive) {
     return 'fed';
 }
 
+const countItem = (bot, name) => bot.inventory.items().filter((item) => item.name === name).reduce((sum, item) => sum + item.count, 0);
+
+/** 等這隻動物冒愛心（伺服器送 entity_status 18），等到回傳 true。 */
+function waitForHearts(bot, entityId, timeoutMs) {
+    const client = bot._client;
+    if (!client || typeof client.on !== 'function') return Promise.resolve(true); // 測試用的假 bot：不檢查
+    return new Promise((resolve) => {
+        const onStatus = (packet) => {
+            if (packet.entityId !== entityId || packet.entityStatus !== LOVE_STATUS) return;
+            finish(true);
+        };
+        const timer = setTimeout(() => finish(false), timeoutMs);
+        function finish(result) {
+            clearTimeout(timer);
+            client.removeListener('entity_status', onStatus);
+            resolve(result);
+        }
+        client.on('entity_status', onStatus);
+    });
+}
+
+/**
+ * 拿食物右鍵動物。以前用 bot.equip 換食物，伺服器沒回應時會「切了快捷欄卻沒把食物搬過來」，
+ * 手上不是食物就餵不到也不報錯（實測繁殖任務一直 0 進度）；改用自己點的 equipToHand 並確認手上真的是食物。
+ * 右鍵照一般玩家的送法：先送「點在身上哪裡」再送「互動」。餵完要看到愛心才算成功。
+ */
 async function feed(bot, animal, foodName) {
     const food = bot.inventory.items().find((item) => item.name === foodName);
     if (!food) throw new Error(`身上的 ${foodName} 用完了`);
-    if (!bot.heldItem || bot.heldItem.name !== foodName) await bot.equip(food, 'hand');
-    await bot.lookAt(animal.position.offset(0, (animal.height ?? 1) * 0.5, 0), true);
+    if (!(await equipToHand(bot, food))) {
+        throw new Error(`沒辦法把 ${foodName} 拿到手上（手上是 ${bot.heldItem ? bot.heldItem.name : '空手'}）`);
+    }
+    const aim = animal.position.offset(0, (animal.height ?? 1) * 0.5, 0);
+    await bot.lookAt(aim, true);
+    const before = countItem(bot, foodName);
+    const hearts = waitForHearts(bot, animal.id, BREEDING_CONFIG.heartsWaitMs);
+    if (typeof bot.activateEntityAt === 'function') await bot.activateEntityAt(animal, aim);
     await bot.activateEntity(animal);
+    if (await hearts) return;
+    await syncInventory(bot);
+    const distance = bot.entity.position.distanceTo(animal.position).toFixed(1);
+    throw new Error(`餵了沒冒愛心（${foodName} ${before} → ${countItem(bot, foodName)}、手上 ${bot.heldItem ? bot.heldItem.name : '空手'}、`
+        + `距離 ${distance} 格；冷卻中的動物也會這樣）`);
 }
 
 /** 動物是否幼年：看實體資料的 baby 欄位。 */
@@ -281,4 +333,4 @@ function findBreedingPair(bot, { names, radius, fedAt }) {
     return {};
 }
 
-module.exports = { startBreedingLoop, stopBreedingLoop, resolveBreedingAnimals, findBreedingPair, isBaby, patrolStops, BREEDING_FOODS };
+module.exports = { startBreedingLoop, stopBreedingLoop, resolveBreedingAnimals, findBreedingPair, isBaby, patrolStops, feed, BREEDING_FOODS, BREEDING_CONFIG };

@@ -61,3 +61,35 @@ test('patrolStops：路線每 3 格切一站，含頭尾', () => {
         [[0, 64, 0], [0, 64, 3], [0, 64, 6], [0, 64, 9], [0, 64, 12], [0, 64, 15]]);
     assert.deepStrictEqual(patrolStops([[0, 64, 0], [1, 64, 0]]), [[0, 64, 0], [1, 64, 0]]);
 });
+
+test('feed：先送點在身上再送互動，動物冒愛心才算餵成功；沒冒愛心就丟出原因', async () => {
+    const { EventEmitter } = require('node:events');
+    const { Vec3 } = require('vec3');
+    const { feed, BREEDING_CONFIG } = require('./breeding');
+    const saved = BREEDING_CONFIG.heartsWaitMs;
+    BREEDING_CONFIG.heartsWaitMs = 20;
+    try {
+        const wheat = { name: 'wheat', type: 1, count: 10, slot: 36 };
+        const sent = [];
+        let hearts = true;
+        const bot = {
+            _client: new EventEmitter(),
+            entity: { position: new Vec3(0, 64, 0) },
+            heldItem: wheat,
+            inventory: { items: () => [wheat] },
+            lookAt: async () => {},
+            activateEntityAt: async () => { sent.push('interact_at'); },
+            activateEntity: async (animal) => {
+                sent.push('interact');
+                if (hearts) setImmediate(() => bot._client.emit('entity_status', { entityId: animal.id, entityStatus: 18 }));
+            }
+        };
+        const sheep = { id: 7, name: 'sheep', height: 1.3, position: new Vec3(2, 64, 0) };
+        await feed(bot, sheep, 'wheat');
+        assert.deepStrictEqual(sent, ['interact_at', 'interact']);
+        hearts = false;
+        await assert.rejects(feed(bot, sheep, 'wheat'), /餵了沒冒愛心（wheat 10 → 10、手上 wheat/);
+    } finally {
+        BREEDING_CONFIG.heartsWaitMs = saved;
+    }
+});
