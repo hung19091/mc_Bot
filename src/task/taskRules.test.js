@@ -137,3 +137,13 @@ test('validateTaskRules：原地合成的 whenFull、away', () => {
     assert.match(text, /第 2 步 whenFull 只能用在單獨的 craft/);
     assert.match(text, /第 3 步 away 只能用在單獨的 craft/);
 });
+
+test('validateTaskRules：原地合成的 back（回來用的指令）要跟 away 一起寫', () => {
+    assert.deepStrictEqual(validateTaskRules([{ match: 'A', steps: [{ craft: 'furnace', whenFull: true, away: '/warp HIRO_QQX_2', back: '/back' }] }]), []);
+    const text = validateTaskRules([{ match: 'A', steps: [
+        { craft: 'furnace', back: '/back' },
+        { craft: 'furnace', away: '/back', back: 'back' }
+    ] }]).join('\n');
+    assert.match(text, /第 1 步 back 要跟 away 一起寫/);
+    assert.match(text, /第 2 步 back 要寫傳送指令/);
+});

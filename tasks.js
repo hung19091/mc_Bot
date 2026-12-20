@@ -38,6 +38,7 @@
 //   { craft: 'polished_basalt' }                  原地合成：站著不動，素材送到身邊自動撿起，夠了就用背包 2×2 合成，直到任務結束
 //                                                 3×3 配方（例如 furnace）要身上有工作台：拿著工作台 Shift + 左鍵開隨身工作台合成（前面用 take 借）
 //                                                 whenFull: true 背包撿滿才合成；away: '/back' 合成前送這個指令離開出料口、合成完再送一次回來
+//                                                 去、回不同指令再加 back：away: '/warp HIRO_QQX_2', back: '/back'（回基地合成，合成完 /back 回出料口）
 //                                                 （前面用 stay 站好位置；不用工作台的配方才行）
 //   { store: true }                               回基地把身上雜物存進倉儲箱（工具、牛排、釣竿留在身上）
 //                                                 只適合放在最前面（出發前清背包）。任務完成後存倉請在規則寫 storeAfter: true，
@@ -121,7 +122,7 @@ module.exports = [
             { goto: [-8623, 100, 2218], face: [-90, 32.3] },
             { stay: [-8617, 100, 2218], face: [-87.2, 50.6] },  // 站在這格不動，被推開會踏回來
             // 撿材料撿到背包全滿，再 /warp 回基地合成，合成完 /back 回來繼續撿，直到任務結束
-            { craft: 'polished_basalt', whenFull: true, away: '/warp HIRO_QQX_2' }
+            { craft: 'polished_basalt', whenFull: true, away: '/warp HIRO_QQX_2', back: '/back' }
         ]
     },
     {

@@ -3,7 +3,8 @@
 // 跟 dig 的 craft 不一樣：這裡不挖、不走動；要定點請在前面用 stay（被推開會踏回來）。
 //
 // whenFull: true 等背包全滿才合成（一次合一大批）；away: '/back' 合成前先送這個指令離開出料口，
-// 合成完再送一次回來（/back 來回）。素材流得很快時，邊流進來邊合成會讓背包塞滿、熔爐沒地方放，合成一直失敗。
+// 合成完再送一次回來（/back 來回）。去、回要用不同指令時加 back：
+// away: '/warp HIRO_QQX_2', back: '/back' → 傳送回基地合成，合成完 /back 回到出料口。素材流得很快時，邊流進來邊合成會讓背包塞滿、熔爐沒地方放，合成一直失敗。
 const config = require('../../config');
 const { sleep, errorMessage } = require('../core/utils');
 const { craftAll } = require('./harvest');
@@ -22,11 +23,13 @@ let running = false;
 
 /**
  * @param {import('mineflayer').Bot} bot
- * @param {{item: string, whenFull?: boolean, away?: string}} options
- *   item：要合成的物品（例如 polished_basalt）；whenFull：背包全滿才合成；away：合成前後送的傳送指令（例如 '/back'）
+ * @param {{item: string, whenFull?: boolean, away?: string, back?: string}} options
+ *   item：要合成的物品（例如 polished_basalt）；whenFull：背包全滿才合成；away：合成前送的傳送指令（例如 '/back'）；
+ *   back：合成完回來送的指令，沒寫就跟 away 一樣
  * @returns {boolean}
  */
-function startCraftLoop(bot, { item, whenFull = false, away = null }) {
+function startCraftLoop(bot, { item, whenFull = false, away = null, back = null }) {
+    back = back || away;
     stopCraftLoop();
     if (!bot.registry.itemsByName[item]) {
         console.log(`❌ [原地合成] 物品名稱有誤：${item}`);
@@ -37,7 +40,7 @@ function startCraftLoop(bot, { item, whenFull = false, away = null }) {
     const isActive = () => running && generation === myGeneration;
     console.log(`🔨 [原地合成] 站在原地等素材，${whenFull ? '背包滿了' : '夠了'}就${away ? `送 ${away} 離開去` : ''}合成 ${item}`);
 
-    craftLoop(bot, { item, whenFull, away }, isActive)
+    craftLoop(bot, { item, whenFull, away, back }, isActive)
         .catch((err) => console.error('❌ [原地合成] 意外結束：', errorMessage(err)))
         .finally(() => {
             setStandPaused(false);
@@ -77,7 +80,7 @@ async function craftUntilDone(bot, item, isActive) {
     return total;
 }
 
-async function craftLoop(bot, { item, whenFull, away }, isActive) {
+async function craftLoop(bot, { item, whenFull, away, back }, isActive) {
     let total = 0;
     let waiting = false;
     let lastReportAt = Date.now();
@@ -94,8 +97,8 @@ async function craftLoop(bot, { item, whenFull, away }, isActive) {
                 if (isActive()) crafted = await craftUntilDone(bot, item, isActive);
             } finally {
                 if (isActive()) {
-                    console.log(`🔙 [原地合成] 合成了 ${crafted} 份，送 ${away} 回定點`);
-                    bot.chat(away);
+                    console.log(`🔙 [原地合成] 合成了 ${crafted} 份，送 ${back} 回定點`);
+                    bot.chat(back);
                     await sleep(CRAFT_CONFIG.teleportWaitMs);
                 }
                 setStandPaused(false);

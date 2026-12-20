@@ -93,7 +93,7 @@ async function runStepList(bot, steps, isActive, borrowed, { test = false } = {}
             }
         } else if (step.craft) {
             // 單獨的 craft：原地等素材、夠了就合成（和 dig 一起寫時由 dig 邊挖邊合成）
-            if (!craft.startCraftLoop(bot, { item: step.craft, whenFull: step.whenFull, away: step.away })) {
+            if (!craft.startCraftLoop(bot, { item: step.craft, whenFull: step.whenFull, away: step.away, back: step.back })) {
                 throw new Error(`craft 步驟設定錯誤：${JSON.stringify(step)}`);
             }
         } else if (step.bonemeal) {

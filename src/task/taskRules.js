@@ -4,7 +4,7 @@ const path = require('path');
 const { resolveBreedingAnimals, BREEDING_FOODS } = require('./breeding');
 
 const TASKS_PATH = path.resolve(__dirname, '../../tasks.js');
-const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via', 'stay', 'fixed', 'maxDepth', 'craft', 'store', 'rtp', 'dig', 'path', 'rightClick', 'tool', 'whenFull', 'away']);
+const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via', 'stay', 'fixed', 'maxDepth', 'craft', 'store', 'rtp', 'dig', 'path', 'rightClick', 'tool', 'whenFull', 'away', 'back']);
 const WATCH_DEBOUNCE_MS = 500; // 編輯器存檔常連發好幾個事件，等安靜下來再讀
 
 let currentRules = [];
@@ -125,7 +125,9 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
             if (step.craft !== undefined && step.harvest !== undefined) errors.push(`${stepLabel} craft 不能跟 harvest 一起寫（要邊挖邊合成請用 dig）`);
             if (step.whenFull !== undefined && typeof step.whenFull !== 'boolean') errors.push(`${stepLabel} whenFull 要寫 true 或 false`);
             if (step.away !== undefined && !(typeof step.away === 'string' && step.away.startsWith('/'))) errors.push(`${stepLabel} away 要寫傳送指令，例如 '/back'`);
-            for (const key of ['whenFull', 'away']) {
+            if (step.back !== undefined && !(typeof step.back === 'string' && step.back.startsWith('/'))) errors.push(`${stepLabel} back 要寫傳送指令，例如 '/back'`);
+            if (step.back !== undefined && step.away === undefined) errors.push(`${stepLabel} back 要跟 away 一起寫（away 是去、back 是回）`);
+            for (const key of ['whenFull', 'away', 'back']) {
                 if (step[key] !== undefined && (step.craft === undefined || step.dig !== undefined)) errors.push(`${stepLabel} ${key} 只能用在單獨的 craft（原地合成）`);
             }
             for (const key of ['maxDepth', 'rtp']) {
