@@ -64,6 +64,9 @@ function findAdjacentChest(bot, pos) {
  * @param {string} keyword
  * @returns {{chest: any|null, reason?: string}}
  */
+// 每個關鍵字上次找到的告示牌座標：找不到時拿來對照，看是不是 BOT 沒站在平常的位置
+const lastFoundSigns = new Map();
+
 function findSignChest(bot, keyword) {
     const signIds = bot.registry.blocksArray
         .filter((block) => block.name.includes('sign'))
@@ -86,14 +89,30 @@ function findSignChest(bot, keyword) {
         const chest = findAdjacentChest(bot, pos);
         if (chest) {
             console.log(`🎯 [告示牌] 找到「${keyword}」箱子，告示牌座標: ${pos}`);
+            lastFoundSigns.set(keyword, pos.clone ? pos.clone() : pos);
             return { chest };
         }
     }
 
-    const reason = matchedSign
+    let reason = matchedSign
         ? `找到「${keyword}」告示牌，但旁邊沒有箱子`
         : `附近找不到「${SIGN_OWNER} ${keyword}」告示牌`;
+    if (!matchedSign) reason += describeWhereAmI(bot, keyword);
     return { chest: null, reason };
+}
+
+/** 找不到告示牌時附上 BOT 的位置；以前找到過就算一下距離，超過搜尋範圍代表 BOT 沒站在平常的位置。 */
+function describeWhereAmI(bot, keyword) {
+    const position = bot.entity && bot.entity.position;
+    if (!position) return '';
+    const here = `(${Math.floor(position.x)}, ${Math.floor(position.y)}, ${Math.floor(position.z)})`;
+    const last = lastFoundSigns.get(keyword);
+    if (!last || typeof position.distanceTo !== 'function') return `（BOT 在 ${here}）`;
+    const distance = Math.round(position.distanceTo(last));
+    const far = distance > SIGN_CHEST_CONFIG.signSearchDistance
+        ? `，超過搜尋範圍 ${SIGN_CHEST_CONFIG.signSearchDistance} 格：BOT 可能沒傳送到平常的位置（高度差 ${Math.round(last.y - position.y)} 格，掉下去了？）`
+        : '';
+    return `（BOT 在 ${here}，上次找到的告示牌在 (${last.x}, ${last.y}, ${last.z})，相距 ${distance} 格${far}）`;
 }
 
 /**

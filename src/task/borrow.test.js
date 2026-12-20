@@ -218,3 +218,14 @@ test('公共箱子先跳出規章畫面：點綠色旗幟同意後重新開箱�
     assert.ok(inventory.some((item) => item.name === 'bone_meal'));
     assert.strictEqual(signChest.findAgreeButton({ slots: [null, { name: 'green_banner', slot: 1 }], inventoryStart: 1 }), null); // 背包裡的旗幟不算
 });
+
+test('找不到告示牌時附上 BOT 位置；上次找到過就算距離，太遠提醒可能沒傳送到平常的位置', () => {
+    const { bot } = createBot({ signText: ['HIRO_NAGA', '測試區'] });
+    assert.ok(signChest.findSignChest(bot, '測試區').chest);             // 先找到一次，記下 (3, 65, 0)
+    bot.entity.position = new Vec3(3, 40, 0);                         // 掉到 25 格下面
+    bot.findBlocks = () => [];
+    const { reason } = signChest.findSignChest(bot, '測試區');
+    assert.match(reason, /BOT 在 \(3, 40, 0\)/);
+    assert.match(reason, /上次找到的告示牌在 \(3, 65, 0\)，相距 25 格/);
+    assert.match(reason, /高度差 25 格/);
+});

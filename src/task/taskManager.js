@@ -344,8 +344,10 @@ async function restartAfterDeath(bot, borrowed, isActive, notices) {
  * @returns {Promise<boolean>} 補好了可以重來
  */
 async function resupplyTools(bot, isActive, request = true) {
+    // 「剛補過」只算真的補成功的那次：補給失敗（找不到告示牌、箱子打不開）不算，
+    // 不然主人修好後私訊 task，第一次缺工具就會被當成「剛補完又缺」直接關掉（實測）
     const tooSoon = Date.now() - state.lastResupplyAt < RESUPPLY_MIN_INTERVAL_MS;
-    state.lastResupplyAt = Date.now();
+    if (request.tool) state.lastResupplyAt = Date.now(); // 剪刀這類靠 take 重借，不知道借不借得到，照舊從這裡算
     if (tooSoon && request.tool) {
         const text = `✂️ ${request.tool} 重拿之後 ${RESUPPLY_MIN_INTERVAL_MS / 60000} 分鐘內又沒了（任務開頭有沒有 take ['${request.tool}']？裝備區還有嗎？），已關閉任務模式，請檢查。`;
         console.log(`📨 [任務] ${text}`);
@@ -364,12 +366,13 @@ async function resupplyTools(bot, isActive, request = true) {
     const supplied = await checkAndSupply(bot, { isCancelled: () => !isActive() });
     if (!isActive()) return false;
     if (!supplied) {
-        const text = '🪓 挖掘工具壞了，但回裝備區補不到稿子，已關閉任務模式，請補貨後再私訊 task。';
+        const text = '🪓 挖掘工具壞了，但回裝備區補不到稿子（原因見上一則私訊），已關閉任務模式，處理好後再私訊 task。';
         console.log(`📨 [任務] ${text}`);
         notifyMaster(bot, text);
         stopTaskLoop();
         return false;
     }
+    state.lastResupplyAt = Date.now();
     console.log('✅ [任務] 工具補好了');
     return true;
 }
