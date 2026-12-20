@@ -5,6 +5,8 @@
 //
 // 一次做一批：每格放同樣多的材料（最多一整組 64），Shift 點結果格一次就合成那麼多份。
 // 背包剛好有夠多整組時直接把整組放進去（最快）；不然用右鍵一個一個分。
+// 每放完一格都等伺服器的封包安靜下來、確認那格真的放夠才放下一格（點太快時伺服器會一直重送整個背包，
+// 拿還沒更新的樣子挑材料會點錯格）。
 const { sleep } = require('../core/utils');
 
 const INVENTORY_CRAFT_CONFIG = {
@@ -13,7 +15,10 @@ const INVENTORY_CRAFT_CONFIG = {
     syncWaitMs: 2000,
     rightClickGapMs: 25,   // 右鍵分材料時每下間隔（不等伺服器，只是別一次塞太多封包）
     maxBatch: 64,          // 每格最多放幾個（一組）
-    afterDigWaitMs: 600    // 剛挖完方塊點快捷欄，mineflayer 會先等一下；先等過去，點擊順序才不會亂
+    afterDigWaitMs: 600,   // 剛挖完方塊點快捷欄，mineflayer 會先等一下；先等過去，點擊順序才不會亂
+    settleQuietMs: 300,    // 每放完一格，等這麼久沒收到背包封包才算伺服器處理完
+    settleMaxMs: 2000,     // 一直有封包（例如站在出料口一直撿東西）最多等這麼久
+    slotAttempts: 3        // 一格沒放夠最多補幾次
 };
 
 const GRID_SLOTS = [1, 2, 3, 4]; // 背包合成格：1 2 / 3 4；0 是結果格
@@ -153,38 +158,86 @@ function batchSize(bot, placements) {
 }
 
 /**
+ * 等背包的封包安靜下來：點太快時伺服器每下都會重送整個背包，還在路上的舊內容會蓋掉 BOT 看到的樣子，
+ * 拿舊的樣子挑下一疊材料就會點到已經空掉（或換了位置）的格子（實測第 4 格一直沒放進去）。
+ * 一段時間沒收到背包封包，BOT 看到的就是伺服器處理完所有點擊後的樣子。
+ */
+async function settle(bot) {
+    const client = bot._client;
+    if (!client || typeof client.on !== 'function') return;
+    const startedAt = Date.now();
+    let lastPacketAt = startedAt;
+    const onPacket = (packet) => { if (packet.windowId === 0) lastPacketAt = Date.now(); };
+    client.on('window_items', onPacket);
+    client.on('set_slot', onPacket);
+    try {
+        while (Date.now() - lastPacketAt < INVENTORY_CRAFT_CONFIG.settleQuietMs
+            && Date.now() - startedAt < INVENTORY_CRAFT_CONFIG.settleMaxMs) {
+            await sleep(25);
+        }
+    } finally {
+        client.removeListener('window_items', onPacket);
+        client.removeListener('set_slot', onPacket);
+    }
+}
+
+/** 合成格這一格現在有幾個這種材料（放的是別的東西就先 Shift 點回背包，回傳 0）。 */
+async function amountInGrid(bot, slot, id) {
+    const item = bot.inventory.slots[slot];
+    if (!item) return 0;
+    if (item.type === id) return item.count;
+    await click(bot, slot, 0, 1);
+    await settle(bot);
+    return bot.inventory.slots[slot] && bot.inventory.slots[slot].type === id ? bot.inventory.slots[slot].count : 0;
+}
+
+/**
  * 每格放 size 個。整組夠用（每格都有一疊 ≥ size 的獨立堆疊）就整疊放進去；
  * 否則拿起一疊、右鍵一個一個放。右鍵不等伺服器回應，只隔一小段時間。
+ * 每放完一格都等封包安靜、確認那格真的夠了才放下一格；不夠就補（最多 slotAttempts 次）。
  */
 async function fillGrid(bot, placements, size) {
     const remaining = new Map(); // 每種材料還有幾格要放
     for (const { id } of placements) remaining.set(id, (remaining.get(id) || 0) + 1);
     for (const { slot, id } of placements) {
         remaining.set(id, remaining.get(id) - 1);
-        const stacks = stacksOf(bot, id);
-        const total = stacks.reduce((sum, { item }) => sum + item.count, 0);
-        // 整疊放進去後，剩下的還夠後面每格放 size 個，才整疊放（多放的會在合成完收回背包）
-        const whole = stacks.find(({ item }) => item.count >= size && total - item.count >= size * remaining.get(id));
-        if (whole) {
-            await click(bot, whole.slot, 0, 0);   // 拿起整疊
-            await click(bot, slot, 0, 0);         // 整疊放進合成格
-            continue;
-        }
-        let placed = 0;
-        while (placed < size) {
-            const source = stacksOf(bot, id)[0];
-            if (!source) return false;
-            await click(bot, source.slot, 0, 0);  // 拿起一疊
-            const take = Math.min(size - placed, bot.inventory.selectedItem ? bot.inventory.selectedItem.count : 0);
-            for (let i = 0; i < take; i++) {
-                bot.clickWindow(slot, 1, 0).catch(() => {}); // 右鍵放一個；本地狀態馬上更新，不用等
-                await sleep(INVENTORY_CRAFT_CONFIG.rightClickGapMs);
+        for (let attempt = 1; ; attempt++) {
+            const inGrid = await amountInGrid(bot, slot, id);
+            if (inGrid >= size) break;
+            if (attempt > INVENTORY_CRAFT_CONFIG.slotAttempts) return false;
+            const need = size - inGrid;
+            const stacks = stacksOf(bot, id);
+            const total = stacks.reduce((sum, { item }) => sum + item.count, 0);
+            // 整疊放進去後，剩下的還夠後面每格放 size 個，才整疊放（多放的會在合成完收回背包）
+            const whole = inGrid === 0 && stacks.find(({ item }) => item.count >= size && total - item.count >= size * remaining.get(id));
+            if (whole) {
+                await click(bot, whole.slot, 0, 0);   // 拿起整疊
+                await click(bot, slot, 0, 0);         // 整疊放進合成格
+            } else if (!(await rightClickInto(bot, slot, id, need))) {
+                return false;
             }
-            placed += take;
-            await click(bot, source.slot, 0, 0);  // 剩下的放回原位
-            await dropCursorIntoInventory(bot);   // 原位被自動撿到的東西佔了就找別格
-            if (take === 0) return false;
+            await settle(bot);
         }
+    }
+    return true;
+}
+
+/** 拿起材料、右鍵一個一個放進合成格，放 need 個；背包裡沒有這種材料回傳 false。 */
+async function rightClickInto(bot, slot, id, need) {
+    let placed = 0;
+    while (placed < need) {
+        const source = stacksOf(bot, id)[0];
+        if (!source) return false;
+        await click(bot, source.slot, 0, 0);  // 拿起一疊
+        const take = Math.min(need - placed, bot.inventory.selectedItem ? bot.inventory.selectedItem.count : 0);
+        for (let i = 0; i < take; i++) {
+            bot.clickWindow(slot, 1, 0).catch(() => {}); // 右鍵放一個；本地狀態馬上更新，不用等
+            await sleep(INVENTORY_CRAFT_CONFIG.rightClickGapMs);
+        }
+        placed += take;
+        await click(bot, source.slot, 0, 0);  // 剩下的放回原位
+        await dropCursorIntoInventory(bot);   // 原位被自動撿到的東西佔了就找別格
+        if (take === 0) return false;
     }
     return true;
 }

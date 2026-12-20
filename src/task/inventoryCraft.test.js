@@ -41,7 +41,12 @@ function createBot(...basaltStacks) {
         currentWindow: null,
         clickWindow(slot, button, mode) {
             const here = slots[slot];
-            if (mode === 1) {
+            if (bot.loseClickOn === slot && mode === 0 && inventory.selectedItem) {
+                // 模擬點太快被伺服器重送蓋掉：這下沒放進去，手上的材料回到背包
+                bot.loseClickOn = null;
+                putIntoInventory({ ...inventory.selectedItem });
+                inventory.selectedItem = null;
+            } else if (mode === 1) {
                 if (slot === 0 && here && bot.noRoom) {
                     // 背包沒空位：伺服器一份都不做
                 } else if (slot === 0 && here) {
@@ -159,6 +164,18 @@ test('craftInInventory：Shift 點結果格後背包成品沒變多（背包沒�
         assert.strictEqual(await craftInInventory(bot, RECIPE), 0);
         assert.match(getLastInventoryCraftFailure(), /背包裡的成品沒變多（本來應該做 64 份）/);
         assert.strictEqual(count(bot, BASALT), 256); // 材料收回背包
+    } finally {
+        restore();
+    }
+});
+
+test('craftInInventory：有一格材料沒放進去（點太快被蓋掉），確認後補放，照樣合成', async () => {
+    const restore = fastClicks();
+    try {
+        const bot = createBot(64, 64, 64, 64, 64);
+        bot.loseClickOn = 4;
+        assert.strictEqual(await craftInInventory(bot, RECIPE), 64);
+        assert.strictEqual(count(bot, POLISHED), 256);
     } finally {
         restore();
     }
