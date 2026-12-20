@@ -280,14 +280,28 @@ async function feed(bot, animal, foodName) {
     const aim = animal.position.offset(0, (animal.height ?? 1) * 0.5, 0);
     await bot.lookAt(aim, true);
     const before = countItem(bot, foodName);
-    const hearts = waitForHearts(bot, animal.id, BREEDING_CONFIG.heartsWaitMs);
-    if (typeof bot.activateEntityAt === 'function') await bot.activateEntityAt(animal, aim);
-    await bot.activateEntity(animal);
-    if (await hearts) return;
+    // 伺服器擋下時常在動作列或系統訊息說原因（例如領地沒有權限），小黑窗平常不印這些，這裡另外收
+    const messages = [];
+    const onMessage = (message, position) => {
+        const text = String(message).trim();
+        if (text && messages.length < 3 && !messages.includes(text)) messages.push(position === 'game_info' ? `（動作列）${text}` : text);
+    };
+    if (typeof bot.on === 'function') bot.on('messagestr', onMessage);
+    let loved;
+    try {
+        const hearts = waitForHearts(bot, animal.id, BREEDING_CONFIG.heartsWaitMs);
+        if (typeof bot.activateEntityAt === 'function') await bot.activateEntityAt(animal, aim);
+        await bot.activateEntity(animal);
+        loved = await hearts;
+    } finally {
+        if (typeof bot.removeListener === 'function') bot.removeListener('messagestr', onMessage);
+    }
+    if (loved) return;
     await syncInventory(bot);
     const distance = bot.entity.position.distanceTo(animal.position).toFixed(1);
+    const said = messages.length > 0 ? `；伺服器說：${messages.join(' ｜ ')}` : '；伺服器沒說什麼';
     throw new Error(`餵了沒冒愛心（${foodName} ${before} → ${countItem(bot, foodName)}、手上 ${bot.heldItem ? bot.heldItem.name : '空手'}、`
-        + `距離 ${distance} 格；冷卻中的動物也會這樣）`);
+        + `距離 ${distance} 格${said}；冷卻中的動物也會這樣）`);
 }
 
 /** 動物是否幼年：看實體資料的 baby 欄位。 */

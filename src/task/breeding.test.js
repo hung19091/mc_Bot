@@ -72,7 +72,7 @@ test('feed：先送點在身上再送互動，動物冒愛心才算餵成功；�
         const wheat = { name: 'wheat', type: 1, count: 10, slot: 36 };
         const sent = [];
         let hearts = true;
-        const bot = {
+        const bot = Object.assign(new EventEmitter(), {
             _client: new EventEmitter(),
             entity: { position: new Vec3(0, 64, 0) },
             heldItem: wheat,
@@ -82,13 +82,14 @@ test('feed：先送點在身上再送互動，動物冒愛心才算餵成功；�
             activateEntity: async (animal) => {
                 sent.push('interact');
                 if (hearts) setImmediate(() => bot._client.emit('entity_status', { entityId: animal.id, entityStatus: 18 }));
+                else bot.emit('messagestr', '你沒有權限在這個領地互動', 'game_info');
             }
-        };
+        });
         const sheep = { id: 7, name: 'sheep', height: 1.3, position: new Vec3(2, 64, 0) };
         await feed(bot, sheep, 'wheat');
         assert.deepStrictEqual(sent, ['interact_at', 'interact']);
         hearts = false;
-        await assert.rejects(feed(bot, sheep, 'wheat'), /餵了沒冒愛心（wheat 10 → 10、手上 wheat/);
+        await assert.rejects(feed(bot, sheep, 'wheat'), /餵了沒冒愛心（wheat 10 → 10、手上 wheat.*伺服器說：（動作列）你沒有權限在這個領地互動/);
     } finally {
         BREEDING_CONFIG.heartsWaitMs = saved;
     }
