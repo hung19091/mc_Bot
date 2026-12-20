@@ -121,11 +121,24 @@ function bagSignature(bot) {
 /** 一行說明背包現況：空格、材料數、能不能合成、還在等什麼。 */
 function describeBag(bot, item, whenFull) {
     try {
-        const empty = bot.inventory.emptySlotCount();
-        const parts = [`空格 ${empty}`];
-        for (const name of materialNames(bot, item)) {
-            const count = bot.inventory.items().filter((it) => it.name === name).reduce((sum, it) => sum + it.count, 0);
+        const inv = bot.inventory;
+        const empty = inv.emptySlotCount();
+        // 背包 36 格是槽 inventoryStart～inventoryEnd-1（9～44），左手（槽 45）不算在裡面
+        const emptySlots = [];
+        if (Array.isArray(inv.slots) && inv.inventoryEnd) {
+            for (let i = inv.inventoryStart; i < inv.inventoryEnd; i++) if (!inv.slots[i]) emptySlots.push(i);
+        }
+        const parts = [`空格 ${empty}${emptySlots.length ? `（槽 ${emptySlots.join('、')}）` : ''}`];
+        const materials = materialNames(bot, item);
+        for (const name of materials) {
+            const count = inv.items().filter((it) => it.name === name).reduce((sum, it) => sum + it.count, 0);
             parts.push(`${name} ${count} 個`);
+        }
+        const others = inv.items().filter((it) => !materials.includes(it.name)).map((it) => `${it.name}×${it.count}`);
+        if (others.length) parts.push(`其他 ${others.join('、')}`);
+        if (Array.isArray(inv.slots) && inv.slots.length > 45) {
+            const offhand = inv.slots[45];
+            parts.push(`左手 ${offhand ? `${offhand.name}×${offhand.count}` : '空'}`);
         }
         const remaining = taskRemaining(bot);
         if (remaining != null) parts.push(`任務還差 ${remaining}`);

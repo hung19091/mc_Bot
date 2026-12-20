@@ -43,3 +43,15 @@ test('readyWhenFull：背包滿了，或材料已經夠任務還差的量就出�
     assert.strictEqual(readyWhenFull(createBot({ empty: 0, items, recipes2x2: [{}] }), 'polished_basalt', null), true);
     assert.strictEqual(readyWhenFull(createBot({ empty: 0, items }), 'polished_basalt', 10), false);
 });
+
+test('describeBag：列出空格是哪幾格、材料以外的東西、左手（左手不算空格）', () => {
+    const slots = new Array(46).fill(null);
+    for (let i = 9; i < 44; i++) slots[i] = { name: 'basalt', count: 64 };
+    slots[10] = { name: 'diamond_pickaxe', count: 1 };
+    slots[45] = { name: 'shield', count: 1 };
+    const items = slots.slice(9, 45).filter(Boolean);
+    const bot = createBot({ empty: 1, items, recipes2x2: [{}] });
+    Object.assign(bot.inventory, { slots, inventoryStart: 9, inventoryEnd: 45 });
+    assert.strictEqual(describeBag(bot, 'polished_basalt', true),
+        '空格 1（槽 44）、basalt 2176 個、其他 diamond_pickaxe×1、左手 shield×1、能合成 是、→ 還有 1 格空、材料也還不夠任務用，繼續撿');
+});
