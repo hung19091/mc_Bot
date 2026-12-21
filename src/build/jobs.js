@@ -14,11 +14,11 @@ function travelText(reach) {
  * 做一個音階盒。飛行有時間限制，所以只在「放」的時候飛：飛到正上方 → 放下去 → 關掉飛行落在它上面 → 站著調音。
  * @returns {Promise<{ok: boolean, text?: string, reason?: string}>}
  */
-async function buildOneNote(bot, target, isActive) {
+async function buildOneNote(bot, target, isActive, nav = {}) {
     let method = '';
     let moveText = '';
     if (target.action === 'place') {
-        const reach = await getWithinReach(bot, target.pos, isActive);
+        const reach = await getWithinReach(bot, target.pos, isActive, nav);
         if (!reach.ok) return reach;
         moveText = travelText(reach);
         const placed = await placeNoteBlock(bot, target.pos);
@@ -29,7 +29,7 @@ async function buildOneNote(bot, target, isActive) {
     if (!isActive()) return { ok: false, reason: '已停止' };
 
     // 調音：落地後搆不到（沒落在它上面）才再過去
-    const reach = await getWithinReach(bot, target.pos, isActive);
+    const reach = await getWithinReach(bot, target.pos, isActive, nav);
     if (!reach.ok) return reach;
     moveText = moveText || travelText(reach);
     let tuned;
@@ -53,8 +53,8 @@ async function buildOneNote(bot, target, isActive) {
  * 放一個簡單方塊：搆不到就飛過去（優先正上方），放完關掉飛行落地；不能飛就走過去。
  * @returns {Promise<{ok: boolean, text?: string, reason?: string}>}
  */
-async function buildOneSimple(bot, target, isActive) {
-    const reach = await getWithinReach(bot, target.pos, isActive);
+async function buildOneSimple(bot, target, isActive, nav = {}) {
+    const reach = await getWithinReach(bot, target.pos, isActive, nav);
     if (!reach.ok) return reach;
     let placed;
     try {
@@ -76,6 +76,7 @@ async function buildOneSimple(bot, target, isActive) {
  *   placeLeft：還要放幾個（要用材料的）；done：已經正確的個數
  */
 function planJob(bot, bp, { block, onlyFloating = false }) {
+    const nav = { topY: bp.max.y }; // 飛遠一點時從藍圖最高點上方繞過去
     if (block === NOTE_BLOCK) {
         const notes = surveyNoteBlocks(bot, bp);
         const places = onlyFloating ? notes.floating : [...notes.placeable, ...notes.floating];
@@ -89,7 +90,7 @@ function planJob(bot, bp, { block, onlyFloating = false }) {
             done: notes.ok.length,
             total: notes.total,
             label: (t) => `(${t.pos.x}, ${t.pos.y}, ${t.pos.z}) ${t.props.instrument} ${t.props.note}`,
-            buildOne: buildOneNote
+            buildOne: (b, t, active) => buildOneNote(b, t, active, nav)
         };
     }
     const survey = surveySimpleBlocks(bot, bp, block);
@@ -101,7 +102,7 @@ function planJob(bot, bp, { block, onlyFloating = false }) {
         done: survey.ok.length,
         total: survey.total,
         label: (t) => `(${t.pos.x}, ${t.pos.y}, ${t.pos.z}) ${displayName(block)}`,
-        buildOne: buildOneSimple
+        buildOne: (b, t, active) => buildOneSimple(b, t, active, nav)
     };
 }
 

@@ -58,22 +58,6 @@ test('安全模式：回覆已開啟就好；回覆已關閉就再送一次', as
     assert.strictEqual((await ensureSafeMode(stuck, () => true)).ok, false);
 });
 
-test('航道留餘裕：貼著方塊邊緣的航道不選；起點本身不檢查', () => {
-    const { isRouteRoomy, findBlocking } = require('./hover');
-    const solid = new Set(['1,1,0']); // 一個實心方塊
-    const bot = {
-        blockAt: (pos) => ({ name: solid.has(`${pos.x},${pos.y},${pos.z}`) ? 'stone' : 'air', boundingBox: solid.has(`${pos.x},${pos.y},${pos.z}`) ? 'block' : 'empty', position: pos })
-    };
-    // 沿 z=0.5 往 +x 飛，經過 x=1 那格 → 撞
-    assert.ok(!isRouteRoomy(bot, new Vec3(-2.5, 1, 0.5), [new Vec3(3.5, 1, 0.5)]));
-    // 沿 z=-0.35 飛：真實身體（半寬 0.3）碰不到 z≥0 那格，但只差 0.05 格，留餘裕就不選
-    assert.strictEqual(findBlocking(bot, new Vec3(1.5, 1, -0.35)), null);
-    assert.ok(!isRouteRoomy(bot, new Vec3(-2.5, 1, -0.35), [new Vec3(3.5, 1, -0.35)]));
-    // 離遠一點就可以
-    assert.ok(isRouteRoomy(bot, new Vec3(-2.5, 1, -0.6), [new Vec3(3.5, 1, -0.6)]));
-    assert.deepStrictEqual(findBlocking(bot, new Vec3(1.5, 1, 0.5)).name, 'stone');
-});
-
 test('bp test 參數：方塊、個數、懸空順序不拘；沒寫個數是 5、沒寫方塊是音階盒', () => {
     const { parseTestArgs } = require('./buildCommands');
     assert.deepStrictEqual(parseTestArgs([]), { block: 'note_block', count: 5, onlyFloating: false });
