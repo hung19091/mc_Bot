@@ -1,6 +1,8 @@
 // 定點擊殺：站在怪物塔的擊殺點，攻擊打得到的指定怪物，直到任務系統叫停。
 // 不追怪：怪物塔會把怪送到面前，離開擊殺點反而危險。被推開就踏回去，和骨粉定點一樣。
-// 只打明確指定的怪物：殭屍化豬布林、終界使者這類被打會整群反擊，不能「看到敵對就打」。
+// 優先打明確指定的怪物。超過 5 秒沒看到目標，就先清掉打得到的雜怪（其他敵對生物），
+// 讓目標怪有空間、有名額生成（實測：雜魚擠成一坨，沉屍一直沒生成）；目標一出現馬上改打目標。
+// 殭屍化豬布林、終界使者這類被打會整群反擊、或打不贏的（伏守者、凋零…）不算雜怪，永遠不主動打。
 const { sleep, errorMessage, haltBot } = require('../core/utils');
 const { stepOnto, isOnBlock } = require('./movement');
 
@@ -8,6 +10,7 @@ const ATTACK_CONFIG = {
     reach: 3,               // 預設攻擊距離（從眼睛到怪物身體中心），原版玩家約 3 格，太遠可能被當成作弊
     cooldownMs: 650,        // 兩次攻擊的間隔：劍的攻擊冷卻約 0.6 秒，太快傷害會大打折扣
     waitMs: 500,            // 範圍內沒有目標時，隔多久再找
+    clearAfterMs: 5000,     // 超過這麼久沒看到目標，就先清打得到的雜怪
     reportEveryMs: 30000
 };
 
@@ -16,6 +19,21 @@ const WEAPONS = [
     'netherite_sword', 'diamond_sword', 'iron_sword', 'stone_sword', 'golden_sword', 'wooden_sword',
     'netherite_axe', 'diamond_axe', 'iron_axe', 'stone_axe', 'golden_axe', 'wooden_axe'
 ];
+
+// 雜怪：這些分類的生物，加上下面幾種；NEVER_CLEAR 裡的永遠不主動打
+const JUNK_TYPES = new Set(['hostile']);
+const EXTRA_JUNK = new Set(['ghast', 'magma_cube', 'phantom', 'slime']);
+const NEVER_CLEAR = new Set([
+    'zombified_piglin', 'piglin', 'piglin_brute', 'enderman', // 被打會整群反擊
+    'warden', 'wither', 'elder_guardian', 'ender_dragon', 'giant', // 打不贏或不該碰
+    'iron_golem', 'snow_golem', 'allay', 'shulker'
+]);
+
+/** 是不是可以順手清掉的雜怪（不含要打的目標）。 */
+function isJunkMob(entity, targetNames) {
+    if (!entity || !entity.name || targetNames.has(entity.name) || NEVER_CLEAR.has(entity.name)) return false;
+    return JUNK_TYPES.has(entity.type) || EXTRA_JUNK.has(entity.name);
+}
 
 let generation = 0;
 let running = false;
@@ -65,12 +83,15 @@ function stopAttackLoop() {
 
 async function attackLoop(bot, { names, radius, standAt }, isActive) {
     let hits = 0;
+    let junkHits = 0;
     let lastReportAt = Date.now();
     let offReported = false;
+    let lastTargetAt = Date.now(); // 最後一次看到目標的時間
+    let clearing = false;
 
     while (isActive()) {
         if (Date.now() - lastReportAt >= ATTACK_CONFIG.reportEveryMs) {
-            console.log(`📊 [定點擊殺] 已攻擊 ${hits} 次`);
+            console.log(`📊 [定點擊殺] 已攻擊目標 ${hits} 次、雜怪 ${junkHits} 次｜附近：${describeNearby(bot, names, radius)}`);
             lastReportAt = Date.now();
         }
 
@@ -86,7 +107,20 @@ async function attackLoop(bot, { names, radius, standAt }, isActive) {
         }
         offReported = false;
 
-        const target = findAttackTarget(bot, names, radius);
+        let target = findAttackTarget(bot, names, radius);
+        let isJunk = false;
+        if (target) {
+            lastTargetAt = Date.now();
+            if (clearing) console.log(`🎯 [定點擊殺] ${target.name} 出現了，改打目標`);
+            clearing = false;
+        } else if (Date.now() - lastTargetAt >= ATTACK_CONFIG.clearAfterMs) {
+            target = findAttackTarget(bot, names, radius, (entity) => isJunkMob(entity, names));
+            isJunk = Boolean(target);
+            if (target && !clearing) {
+                console.log(`🧹 [定點擊殺] ${ATTACK_CONFIG.clearAfterMs / 1000} 秒沒看到目標，先清雜怪：${describeNearby(bot, names, radius)}`);
+                clearing = true;
+            }
+        }
         if (!target) {
             await sleep(ATTACK_CONFIG.waitMs);
             continue;
@@ -96,7 +130,8 @@ async function attackLoop(bot, { names, radius, standAt }, isActive) {
             await equipWeapon(bot);
             await bot.lookAt(target.position.offset(0, target.height * 0.6, 0), true);
             bot.attack(target);
-            hits += 1;
+            if (isJunk) junkHits += 1;
+            else hits += 1;
         } catch (err) {
             if (!isActive()) return;
             console.log(`⚠️ [定點擊殺] 攻擊 ${target.name} 失敗：${errorMessage(err)}`);
@@ -105,13 +140,38 @@ async function attackLoop(bot, { names, radius, standAt }, isActive) {
     }
 }
 
-/** 打得到的指定怪物裡最近的一隻（距離從眼睛算到怪物身體中心）。 */
-function findAttackTarget(bot, names, radius) {
+/** 從眼睛到怪物身體中心的距離。 */
+function eyeDistance(bot, entity) {
+    const eye = bot.entity.position.offset(0, bot.entity.eyeHeight ?? 1.62, 0);
+    return eye.distanceTo(entity.position.offset(0, (entity.height ?? 1.8) / 2, 0));
+}
+
+/** 附近 8 格內的生物統計（打得到的標 *），例如「husk×2*、zombie×5*、skeleton×1」。 */
+function describeNearby(bot, names, radius) {
+    const counts = new Map();
+    for (const entity of Object.values(bot.entities)) {
+        if (!entity || entity === bot.entity || !entity.name || entity.type === 'player' || entity.type === 'object' || entity.type === 'projectile' || entity.type === 'other') continue;
+        const distance = eyeDistance(bot, entity);
+        if (distance > 8) continue;
+        const entry = counts.get(entity.name) || { count: 0, reachable: 0 };
+        entry.count += 1;
+        if (distance <= radius) entry.reachable += 1;
+        counts.set(entity.name, entry);
+    }
+    if (counts.size === 0) return '沒有生物';
+    return [...counts].map(([name, { count, reachable }]) => `${names.has(name) ? '🎯' : ''}${name}×${count}${reachable ? `（打得到 ${reachable}）` : ''}`).join('、');
+}
+
+/**
+ * 打得到的怪物裡最近的一隻（距離從眼睛算到怪物身體中心）。
+ * 預設找指定的目標；給 match 就改用它挑（例如雜怪）。
+ */
+function findAttackTarget(bot, names, radius, match = (entity) => names.has(entity.name)) {
     const eye = bot.entity.position.offset(0, bot.entity.eyeHeight ?? 1.62, 0);
     let best = null;
     let bestDistance = Infinity;
     for (const entity of Object.values(bot.entities)) {
-        if (!entity || entity === bot.entity || !names.has(entity.name)) continue;
+        if (!entity || entity === bot.entity || !match(entity)) continue;
         const distance = eye.distanceTo(entity.position.offset(0, (entity.height ?? 1.8) / 2, 0));
         if (distance <= radius && distance < bestDistance) {
             best = entity;
@@ -134,4 +194,4 @@ async function equipWeapon(bot) {
     }
 }
 
-module.exports = { startAttackLoop, stopAttackLoop, resolveAttackTargets, findAttackTarget };
+module.exports = { startAttackLoop, stopAttackLoop, resolveAttackTargets, findAttackTarget, isJunkMob, describeNearby, ATTACK_CONFIG };
