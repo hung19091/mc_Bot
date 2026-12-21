@@ -32,7 +32,7 @@ const state = {
     removeDeathRecovery: null,
     removeSkipWatcher: null,
     removeStuckWatcher: null,
-    stuck: null,        // 卡住了：{ key, label, progress, total, minutes }，由 handleActiveTask 跳過任務
+    stuck: null,        // 卡住了：{ key, label, progress, total, minutes, action }，由 handleActiveTask 重來或跳過任務
     abandonedKey: null  // 卡住但跳不掉的任務：任務換掉之前不再重跑步驟
 };
 
@@ -152,22 +152,27 @@ function installToolWatcher(bot, isActive) {
 }
 
 /**
- * 卡住判斷：同一個任務（任務名稱＋目標）的進度 stuckMs 內都沒變就算卡住，同一段卡住只回報一次。
- * 進度一變、或換了任務就重新計時。
+ * 卡住判斷：同一個任務（任務名稱＋目標）的進度 stuckMs 內都沒變，先回報 'restart'（從第一步重來）；
+ * 重來之後再 stuckMs 還是沒變，回報 'skip'（跳過任務）。進度一變、或換了任務就重新計時。
+ * 斷線重連、任務模式重開不會歸零（tracker 放在模組層）；但沒在看的空檔（超過 gapMs 沒更新，例如斷線很久）不算進去。
  * @param {number} stuckMs
+ * @param {number} [gapMs]
  */
-function createStuckTracker(stuckMs) {
-    let current = null; // { key, progress, since, reported }
+function createStuckTracker(stuckMs, gapMs = 2 * 60 * 1000) {
+    let current = null; // { key, progress, since, lastSeen, strikes }
     return {
-        /** 回傳 true 代表這次剛判定為卡住。 */
+        /** 回傳 'restart' / 'skip' 代表這次剛判定為卡住，否則 null。 */
         update(key, progress, now = Date.now()) {
             if (!current || current.key !== key || current.progress !== progress) {
-                current = { key, progress, since: now, reported: false };
-                return false;
+                current = { key, progress, since: now, lastSeen: now, strikes: 0 };
+                return null;
             }
-            if (current.reported || now - current.since < stuckMs) return false;
-            current.reported = true;
-            return true;
+            const gap = now - current.lastSeen;
+            if (gap > gapMs) current.since += gap; // 沒在看的空檔不算
+            current.lastSeen = now;
+            if (current.strikes >= 2 || now - current.since < stuckMs * (current.strikes + 1)) return null;
+            current.strikes += 1;
+            return current.strikes === 1 ? 'restart' : 'skip';
         },
         reset() {
             current = null;
@@ -178,6 +183,9 @@ function createStuckTracker(stuckMs) {
     };
 }
 
+// 放在模組層：斷線重連後任務模式重開，同一個任務、同一個進度會接著算，不會從 0 重新計時
+const stuckTracker = createStuckTracker(TASK_CONFIG.stuckMs);
+
 const taskKey = (info) => `${info.taskName}|${info.targetName}`;
 
 /**
@@ -186,7 +194,7 @@ const taskKey = (info) => `${info.taskName}|${info.targetName}`;
  * 回傳移除監聽的函式。
  */
 function installStuckWatcher(bot, isActive) {
-    const tracker = createStuckTracker(TASK_CONFIG.stuckMs);
+    const tracker = stuckTracker;
     const timer = setInterval(() => {
         if (!isActive()) return;
         const info = readTask(bot);
@@ -201,9 +209,10 @@ function installStuckWatcher(bot, isActive) {
             tracker.reset();
             return;
         }
-        if (!tracker.update(key, info.progress)) return;
-        state.stuck = { key, label: describeTask(info), progress: info.progress, total: info.total, minutes: tracker.minutes() };
-        console.log(`🧊 [任務] ${state.stuck.label} 進度 ${state.stuck.minutes} 分鐘都沒動，判定卡住，準備跳過`);
+        const action = tracker.update(key, info.progress);
+        if (!action) return;
+        state.stuck = { key, label: describeTask(info), progress: info.progress, total: info.total, minutes: tracker.minutes(), action };
+        console.log(`🧊 [任務] ${state.stuck.label} 進度 ${state.stuck.minutes} 分鐘都沒動，判定卡住，${action === 'restart' ? '從第一步重來' : '重來過還是卡住，準備跳過'}`);
         state.restartRequested = true; // 中斷這次嘗試
         stopWorkers();
     }, TASK_CONFIG.stuckCheckMs);
@@ -217,8 +226,8 @@ function recentProblems(limit = 2) {
 }
 
 /**
- * 卡住了：停下工作、還借來的東西，送 /qskip 跳過並私訊主人。跳不掉（次數用完）就回家待命，
- * 這個任務換掉之前不再重跑步驟。
+ * 卡住了：停下工作、還借來的東西。第一次（action 'restart'）從第一步重來；
+ * 重來後還是卡住（'skip'）才送 /qskip 跳過並私訊主人。跳不掉（次數用完）就回家待命，這個任務換掉之前不再重跑步驟。
  */
 async function handleStuck(bot, borrowed, isActive, notices) {
     const stuck = state.stuck;
@@ -233,6 +242,11 @@ async function handleStuck(bot, borrowed, isActive, notices) {
     const progress = stuck.total ? `${stuck.progress} / ${stuck.total}` : `${stuck.progress}`;
     const problems = recentProblems();
     const detail = problems.length > 0 ? ` 最近的問題：${problems.join(' ｜ ')}` : '';
+    if (stuck.action === 'restart') {
+        notifyMaster(bot, `🧊 ${stuck.label} 卡住 ${stuck.minutes} 分鐘（進度停在 ${progress}），從第一步重來；再 ${TASK_CONFIG.stuckMs / 60000} 分鐘沒動就跳過。${detail}`);
+        console.log('🔁 [任務] 卡住，從第一步重新開始');
+        return; // 回到 runLoop，下一輪重跑這條規則的步驟
+    }
     state.abandonedKey = stuck.key; // 跳過成功就換任務了；跳不掉也不再重跑
 
     if (Date.now() < state.skipBlockedUntil) {

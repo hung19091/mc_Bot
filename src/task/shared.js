@@ -12,7 +12,7 @@ const TASK_CONFIG = {
     acceptVerifyMs: 6000,          // 點地板後等側邊欄出現任務的時間
     acceptRetryCooldownMs: 60000,  // 連續接不到時，隔多久再試
     stepFailCooldownMs: 60000,     // 步驟失敗（例如走不到）後，隔多久重來
-    stuckMs: 20 * 60 * 1000,       // 同一個任務進度這麼久都沒動，就當成卡住：跳過任務並私訊主人
+    stuckMs: 20 * 60 * 1000,       // 同一個任務進度這麼久都沒動就當成卡住：先從第一步重來，再這麼久還沒動才跳過
     stuckCheckMs: 30000,           // 多久檢查一次有沒有卡住
     skipCooldownMs: 20000,
     skipExhaustedRetryMs: 10 * 60 * 1000, // 伺服器說跳過次數用完，隔這麼久再試 /qskip
