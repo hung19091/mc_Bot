@@ -108,7 +108,10 @@ module.exports = [
     {
         match: '破壞 玄武岩',
         steps: [
-            { cmd: '/warp Renwei123_4', wait: 5 }
+            { cmd: '/warp Renwei123_4', wait: 5 },
+            { goto: [-8589, 100, 2230], face: [90, 9.8] },
+            { goto: [-8624, 100, 2228], face: [92.8, 12.7] },
+            { goto: [-8623, 100, 2218], face: [-90, 32.3] }
         ]
     },
     {
