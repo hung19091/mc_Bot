@@ -75,25 +75,21 @@ test('harvest 指定的工具（剪刀）壞了：從第一步重來，交給 ta
     remove();
 });
 
-test('卡住判斷：20 分鐘沒動先從第一步重來，再 20 分鐘還沒動才跳過；進度一變或換任務就重新計時', () => {
+test('卡住判斷：同一個任務進度 20 分鐘沒動才算卡住，只回報一次；進度一變或換任務就重新計時', () => {
     const { createStuckTracker } = require('./taskManager');
     const MIN = 60000;
     const tracker = createStuckTracker(20 * MIN, 2 * MIN);
-    const watch = (key, progress, from, to) => { // 每 30 秒看一次，回傳期間的判定
-        const results = [];
-        for (let t = from; t <= to; t += MIN / 2) {
-            const action = tracker.update(key, progress, t);
-            if (action) results.push([action, t / MIN]);
-        }
-        return results;
+    const watch = (key, progress, from, to) => { // 每 30 秒看一次，回傳判定為卡住的時間（分鐘）
+        const hits = [];
+        for (let t = from; t <= to; t += MIN / 2) if (tracker.update(key, progress, t)) hits.push(t / MIN);
+        return hits;
     };
     assert.deepStrictEqual(watch('屍殼', 16, 0, 19.5 * MIN), []);
-    assert.deepStrictEqual(watch('屍殼', 16, 20 * MIN, 39.5 * MIN), [['restart', 20]]); // 20 分鐘沒動：重來
-    assert.deepStrictEqual(watch('屍殼', 16, 40 * MIN, 60 * MIN), [['skip', 40]]);      // 重來後再 20 分鐘：跳過
-    assert.deepStrictEqual(watch('屍殼', 16, 60.5 * MIN, 80 * MIN), []);                 // 之後不再回報
-    assert.strictEqual(tracker.update('屍殼', 17, 81 * MIN), null);                      // 進度動了，重新計時
-    assert.deepStrictEqual(watch('屍殼', 17, 81.5 * MIN, 101 * MIN), [['restart', 101]]);
-    assert.strictEqual(tracker.update('終界石', 4, 102 * MIN), null);                    // 換任務，重新計時
+    assert.deepStrictEqual(watch('屍殼', 16, 20 * MIN, 60 * MIN), [20]); // 20 分鐘沒動；同一段只回報一次
+    assert.strictEqual(tracker.update('屍殼', 17, 61 * MIN), false);     // 進度動了，重新計時
+    assert.deepStrictEqual(watch('屍殼', 17, 61.5 * MIN, 81 * MIN), [81]);
+    assert.strictEqual(tracker.update('終界石', 4, 82 * MIN), false);    // 換任務，重新計時
+    assert.strictEqual(tracker.minutes(90 * MIN), 8);
 });
 
 test('卡住判斷：斷線的空檔不算，重連後同一個任務接著算', () => {
@@ -102,9 +98,9 @@ test('卡住判斷：斷線的空檔不算，重連後同一個任務接著算',
     const tracker = createStuckTracker(20 * MIN, 2 * MIN);
     for (let t = 0; t <= 15 * MIN; t += MIN / 2) tracker.update('屍殼', 16, t);
     // 斷線 60 分鐘（沒在看），重連後再 5 分鐘就滿 20 分鐘
-    assert.strictEqual(tracker.update('屍殼', 16, 75 * MIN), null);
-    let action = null;
-    for (let t = 75.5 * MIN; t <= 80 * MIN && !action; t += MIN / 2) action = tracker.update('屍殼', 16, t);
-    assert.strictEqual(action, 'restart');
+    assert.strictEqual(tracker.update('屍殼', 16, 75 * MIN), false);
+    let hit = false;
+    for (let t = 75.5 * MIN; t <= 80 * MIN && !hit; t += MIN / 2) hit = tracker.update('屍殼', 16, t);
+    assert.strictEqual(hit, true);
     assert.strictEqual(tracker.minutes(80 * MIN), 20);
 });

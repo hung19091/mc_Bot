@@ -27,10 +27,37 @@ function formatLogLine(text, { error = false, date = new Date() } = {}) {
 let installed = false;
 const RECENT_MAX = 300;
 const recent = []; // 最近幾百行（不含時間），給卡住回報這類功能挑出最近的警告
+const recentTimed = []; // 同樣幾百行，含時間（跟記錄檔一樣的格式），給另外存一份的事件記錄用
 
 /** 最近印過、符合條件的幾行（新的在後），最多 limit 行。沒安裝記錄檔時是空的。 */
 function recentLines(filter = () => true, limit = 5) {
     return recent.filter(filter).slice(-limit);
+}
+
+/** 最近 limit 行，含時間（跟記錄檔一樣）。沒安裝記錄檔時是空的。 */
+function recentLogLines(limit = RECENT_MAX) {
+    return recentTimed.slice(-limit);
+}
+
+/**
+ * 另外存一份事件記錄（例如任務卡住）：logs/資料夾/日期_時分秒_名稱.txt。回傳檔案路徑，寫不進去回傳 null。
+ * @param {string} folder 子資料夾，例如「卡住」
+ * @param {string} name 檔名後段（會去掉不能當檔名的字）
+ * @param {string} content
+ */
+function writeEventLog(folder, name, content, { dir = LOG_CONFIG.dir, date = new Date() } = {}) {
+    try {
+        const stamp = `${logFileName(date).replace('.txt', '')}_${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+        const safeName = String(name).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60);
+        const target = path.join(dir, folder);
+        fs.mkdirSync(target, { recursive: true });
+        const file = path.join(target, `${stamp}_${safeName}.txt`);
+        fs.writeFileSync(file, content, 'utf8');
+        return file;
+    } catch (err) {
+        console.log(`⚠️ [記錄檔] 事件記錄寫入失敗：${err.message}`);
+        return null;
+    }
 }
 
 /**
@@ -65,9 +92,12 @@ function installLogFile({ dir = LOG_CONFIG.dir } = {}) {
                 const lines = pending.split(/\r?\n/);
                 pending = lines.pop();
                 for (const line of lines) {
-                    append(formatLogLine(line, { error }));
+                    const formatted = formatLogLine(line, { error });
+                    append(formatted);
                     recent.push(line.replace(ANSI_PATTERN, ''));
+                    recentTimed.push(formatted);
                     if (recent.length > RECENT_MAX) recent.shift();
+                    if (recentTimed.length > RECENT_MAX) recentTimed.shift();
                 }
             } catch {
                 // 記錄失敗不能影響小黑窗
@@ -97,4 +127,4 @@ function installLogFile({ dir = LOG_CONFIG.dir } = {}) {
     return dir;
 }
 
-module.exports = { LOG_CONFIG, logFileName, formatLogLine, installLogFile, recentLines };
+module.exports = { LOG_CONFIG, logFileName, formatLogLine, installLogFile, recentLines, recentLogLines, writeEventLog };
