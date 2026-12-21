@@ -7,7 +7,9 @@ const { sleep, errorMessage, haltBot } = require('../core/utils');
 const { stepOnto, isOnBlock } = require('./movement');
 
 const ATTACK_CONFIG = {
-    reach: 3,               // 預設攻擊距離（從眼睛到怪物身體中心），原版玩家約 3 格，太遠可能被當成作弊
+    // 預設攻擊距離：從眼睛量到怪物碰撞箱最近的一點（跟原版一樣的量法）。原版玩家最遠 3 格，
+    // 留 0.1 格給「量完到真的揮下去」之間怪物移動；伺服器（1.20.5 起）容許到 3＋1 格，防作弊插件通常抓 3 格多一點
+    reach: 2.9,
     cooldownMs: 650,        // 兩次攻擊的間隔：劍的攻擊冷卻約 0.6 秒，太快傷害會大打折扣
     waitMs: 500,            // 範圍內沒有目標時，隔多久再找
     clearAfterMs: 5000,     // 超過這麼久沒看到目標，就先清打得到的雜怪
@@ -140,10 +142,20 @@ async function attackLoop(bot, { names, radius, standAt }, isActive) {
     }
 }
 
-/** 從眼睛到怪物身體中心的距離。 */
+/**
+ * 從眼睛到怪物碰撞箱最近一點的距離（原版判斷攻擊距離的量法）。
+ * 碰撞箱：腳底中心往兩側各 width/2、往上 height；沒有寬度資料就當 0.6 格。
+ */
 function eyeDistance(bot, entity) {
     const eye = bot.entity.position.offset(0, bot.entity.eyeHeight ?? 1.62, 0);
-    return eye.distanceTo(entity.position.offset(0, (entity.height ?? 1.8) / 2, 0));
+    const half = (entity.width ?? 0.6) / 2;
+    const height = entity.height ?? 1.8;
+    const { x, y, z } = entity.position;
+    const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
+    const dx = eye.x - clamp(eye.x, x - half, x + half);
+    const dy = eye.y - clamp(eye.y, y, y + height);
+    const dz = eye.z - clamp(eye.z, z - half, z + half);
+    return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }
 
 /** 附近 8 格內的生物統計（打得到的標 *），例如「husk×2*、zombie×5*、skeleton×1」。 */
@@ -163,16 +175,15 @@ function describeNearby(bot, names, radius) {
 }
 
 /**
- * 打得到的怪物裡最近的一隻（距離從眼睛算到怪物身體中心）。
+ * 打得到的怪物裡最近的一隻（距離從眼睛算到怪物碰撞箱最近的一點）。
  * 預設找指定的目標；給 match 就改用它挑（例如雜怪）。
  */
 function findAttackTarget(bot, names, radius, match = (entity) => names.has(entity.name)) {
-    const eye = bot.entity.position.offset(0, bot.entity.eyeHeight ?? 1.62, 0);
     let best = null;
     let bestDistance = Infinity;
     for (const entity of Object.values(bot.entities)) {
         if (!entity || entity === bot.entity || !match(entity)) continue;
-        const distance = eye.distanceTo(entity.position.offset(0, (entity.height ?? 1.8) / 2, 0));
+        const distance = eyeDistance(bot, entity);
         if (distance <= radius && distance < bestDistance) {
             best = entity;
             bestDistance = distance;
@@ -194,4 +205,4 @@ async function equipWeapon(bot) {
     }
 }
 
-module.exports = { startAttackLoop, stopAttackLoop, resolveAttackTargets, findAttackTarget, isJunkMob, describeNearby, ATTACK_CONFIG };
+module.exports = { startAttackLoop, stopAttackLoop, resolveAttackTargets, findAttackTarget, isJunkMob, describeNearby, eyeDistance, ATTACK_CONFIG };

@@ -55,3 +55,15 @@ test('findAttackTarget 給 match 就改挑雜怪；describeNearby 標出目標�
     assert.strictEqual(findAttackTarget(bot, names, 3, (entity) => isJunkMob(entity, names)), bot.entities[2]);
     assert.strictEqual(describeNearby(bot, names, 3), 'zombie×2（打得到 1）、zombified_piglin×1（打得到 1）、🎯drowned×1');
 });
+
+test('eyeDistance：量到碰撞箱最近的一點（原版量法），比量到身體中心多打得到約半個身寬', () => {
+    const { eyeDistance, ATTACK_CONFIG } = require('./attack');
+    const bot = { entity: { position: new Vec3(0.5, 64, 0.5), eyeHeight: 1.62 } };
+    const husk = (x, y = 64) => ({ name: 'husk', width: 0.6, height: 1.95, position: new Vec3(x, y, 0.5) });
+    // 同一層：眼睛高度在屍殼身體範圍內，只差水平距離扣掉半個身寬
+    assert.ok(Math.abs(eyeDistance(bot, husk(3.65)) - 2.85) < 1e-9);
+    assert.ok(eyeDistance(bot, husk(3.65)) <= ATTACK_CONFIG.reach);  // 中心 3.15 格，以前量中心打不到
+    assert.ok(eyeDistance(bot, husk(3.75)) > ATTACK_CONFIG.reach);   // 邊緣 2.95 格：超過原版 3 格前的安全邊
+    // 低一層：要算上高度差（眼睛 65.62，屍殼頭頂 64.95）
+    assert.ok(Math.abs(eyeDistance(bot, husk(0.5, 63)) - (65.62 - 64.95)) < 1e-9);
+});
