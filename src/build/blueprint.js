@@ -1,0 +1,66 @@
+// 藍圖 = .litematic 的內容 + Litematica 擺放設定 → 每一格的世界座標與方塊。
+const path = require('path');
+const { Vec3 } = require('vec3');
+const { readLitematic, forEachBlock } = require('./litematic');
+const { AIR_NAMES, toWorldPos, listPlacements, pickPlacement } = require('./placement');
+
+const posKey = (x, y, z) => `${x},${y},${z}`;
+
+/**
+ * 依擺放設定把藍圖展開成世界座標。只記非空氣的格子。
+ * @returns {{blocks: Map<string, {pos: Vec3, name: string, props: Object}>, min: Vec3, max: Vec3}}
+ */
+function expandBlueprint(schematic, placement) {
+    const blocks = new Map();
+    let min = null;
+    let max = null;
+    for (const region of schematic.regions) {
+        const sub = placement.subs.find((s) => s.name === region.name)
+            || { pos: region.position, rotation: 'NONE', mirror: 'NONE', enabled: true };
+        if (!sub.enabled) continue;
+        forEachBlock(region, (x, y, z, state) => {
+            const w = toWorldPos({ x, y, z }, region, placement, sub);
+            min = min ? new Vec3(Math.min(min.x, w.x), Math.min(min.y, w.y), Math.min(min.z, w.z)) : new Vec3(w.x, w.y, w.z);
+            max = max ? new Vec3(Math.max(max.x, w.x), Math.max(max.y, w.y), Math.max(max.z, w.z)) : new Vec3(w.x, w.y, w.z);
+            if (AIR_NAMES.has(state.name)) return;
+            blocks.set(posKey(w.x, w.y, w.z), { pos: new Vec3(w.x, w.y, w.z), name: state.name, props: state.props });
+        });
+    }
+    return { blocks, min, max };
+}
+
+/**
+ * 讀 Litematica 設定挑出投影，再讀藍圖檔展開。
+ * @param {{configDir: string, world: string, keyword?: string}} options
+ */
+async function loadBlueprint({ configDir, world, keyword = '' }) {
+    const { placement, reason } = pickPlacement(listPlacements(configDir, world), keyword);
+    if (!placement) throw new Error(reason);
+    const schematic = await readLitematic(placement.schematic);
+    const { blocks, min, max } = expandBlueprint(schematic, placement);
+    const counts = {};
+    for (const block of blocks.values()) counts[block.name] = (counts[block.name] || 0) + 1;
+    return {
+        file: path.basename(placement.schematic),
+        placement,
+        dimension: placement.dimension,
+        blocks,
+        min,
+        max,
+        counts,
+        /** 藍圖在這格要放什麼；空氣或藍圖外回傳 null */
+        at(x, y, z) {
+            return blocks.get(posKey(x, y, z)) || null;
+        }
+    };
+}
+
+function describeBlueprint(bp) {
+    const { origin, rotation, mirror, savedAt } = bp.placement;
+    const time = savedAt.toLocaleString('zh-TW', { hour12: false });
+    return `${bp.file}｜${bp.dimension}｜原點 (${origin.join(', ')})｜旋轉 ${rotation}｜鏡像 ${mirror}`
+        + `｜範圍 (${bp.min.x}, ${bp.min.y}, ${bp.min.z}) ~ (${bp.max.x}, ${bp.max.y}, ${bp.max.z})`
+        + `｜${bp.blocks.size} 格方塊、音階盒 ${bp.counts.note_block || 0} 個｜設定檔存於 ${time}`;
+}
+
+module.exports = { loadBlueprint, expandBlueprint, describeBlueprint, posKey };
