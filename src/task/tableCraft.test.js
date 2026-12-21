@@ -78,13 +78,15 @@ function createServer({ grid, start, end, recipe, stacks, windowId }) {
         window.slots = packet.items.map(copy);
         window.selectedItem = copy(packet.carried);
     });
-    // 伺服器回的封包照順序、延遲一點送達；每處理一下點擊就回一份當下的完整快照（版本號對不上時就是這樣）
-    let sendAt = Date.now();
+    // 伺服器回的封包照順序、延遲一點送達；每處理一下點擊就回一份當下的完整快照（版本號對不上時就是這樣）。
+    // 同一段點擊的回應排在一起、一次照順序送出：不能每個封包各排一個計時器，
+    // Windows 的計時器誤差約 15 毫秒，封包之間的空檔會比測試的「安靜 5 毫秒」長，BOT 就拿到點到一半的內容（測試隨機失敗）
+    let queue = [];
+    const flush = () => { const packets = queue; queue = []; for (const p of packets) client.emit('window_items', p); };
     const sendSnapshot = () => {
         server.stateId += 1;
-        const packet = { windowId: window.id, stateId: server.stateId, items: slots.map(copy), carried: copy(server.selectedItem) };
-        sendAt = Math.max(sendAt, Date.now()) + 2;
-        setTimeout(() => client.emit('window_items', packet), sendAt - Date.now());
+        queue.push({ windowId: window.id, stateId: server.stateId, items: slots.map(copy), carried: copy(server.selectedItem) });
+        if (queue.length === 1) setTimeout(flush, 2);
     };
     client.write = (name, packet) => {
         if (name !== 'window_click') return;
