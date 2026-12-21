@@ -17,6 +17,24 @@ module.exports = {
     SUPPLY_SIGN_KEYWORD: '裝備區',
     TASK_SUPPLY_SIGN_KEYWORD: '釣竿飼料區', // 任務 take 步驟預設去拿東西的箱子（釣竿、飼料）
 
+    // 建築模式（私訊 bp）：照 Litematica 投影蓋，程式在 src/build
+    BUILD: {
+        // Litematica 設定資料夾（遊戲的 .minecraft/config/litematica），裡面記著投影擺在哪
+        LITEMATICA_CONFIG_DIR: 'H:\\GAME\\minecraft-正服\\啟動器\\PrismLauncher-Windows-MinGW-w64-Portable-10.0.2\\instances\\1.21.11\\minecraft\\config\\litematica',
+        LITEMATICA_WORLD: 'jp.mcfallout.net', // Litematica 設定檔名裡的伺服器名稱（litematica_這段_dim_….json）
+        // 材料站：warp 過去 BOT 會站在 standY，找 markerY 那層的樣品方塊，同一個 x、z 的 boxY 是放那種材料的界伏盒
+        MATERIAL_STATION: { warp: '/warp HIRO_QQX', standY: 46, markerY: 40, boxY: 45 },
+        // 從材料站回到藍圖那裡的指令，依序送出，wait 是送出後等幾秒；空的話要主人用 /tpahere 帶 BOT 過去
+        // 例：[{ cmd: '/warp 某個傳送點', wait: 7 }, { cmd: '/homes 某個home', wait: 5 }]
+        SITE_COMMANDS: [
+            { cmd: '/ts 97', wait: 10 },         // 切換到分流 97（換分流比一般傳送久，多等一點）
+            { cmd: '/homes HIRO_NAGA', wait: 7 } // 藍圖就在這個 home 旁邊
+        ],
+        // 到工地後確保領地安全模式開著（不生怪）。/csafe 是開關切換：回覆含 offText 代表剛被關掉，會再送一次
+        SAFE_MODE: { cmd: '/csafe', keyword: '安全模式', onText: '已開啟', offText: '已關閉', replyWaitMs: 4000 },
+        TEST_COUNT: 5 // bp test 沒寫個數時做幾個
+    },
+
     // 小黑窗顯示哪些聊天訊息：
     //   'all'     全部（確認訊息格式時用，公頻多時會洗版）
     //   'related' 只顯示含主人 ID 或 BOT 名稱的訊息

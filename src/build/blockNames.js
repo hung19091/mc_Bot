@@ -1,0 +1,50 @@
+// 建築模式認得的方塊：中文名稱 ↔ 方塊 ID，以及放的時候要注意什麼。
+// 目前只支援「放下去就好」的方塊（沒有方向，或只有原木那種軸向）和音階盒。
+
+// 簡單方塊：中文名稱（第一個是回報用的）
+const SIMPLE_BLOCKS = {
+    stone: ['石頭', '石'],
+    cobblestone: ['鵝卵石', '圓石'],
+    glass: ['玻璃'],
+    oak_planks: ['橡木材', '木板', '橡木板'],
+    clay: ['黏土'],
+    hay_block: ['乾草', '乾草捆', '稻草'],
+    sand: ['沙子', '沙'],
+    dirt: ['泥土', '土'],
+    blue_wool: ['藍色羊毛']
+};
+
+const NOTE_BLOCK = 'note_block';
+const NOTE_ALIASES = ['音階盒', '音符盒', 'note', 'noteblock'];
+
+// 底下是空氣會掉下去的方塊
+const GRAVITY_BLOCKS = new Set(['sand', 'red_sand', 'gravel']);
+
+/**
+ * 私訊打的名稱 → 方塊 ID；認不得回傳 null。英文 ID 也可以（例如 sand、minecraft:sand）。
+ * @param {string} word
+ */
+function resolveBlockName(word) {
+    const text = String(word).trim().toLowerCase().replace(/^minecraft:/, '');
+    if (text === NOTE_BLOCK || NOTE_ALIASES.includes(text)) return NOTE_BLOCK;
+    if (SIMPLE_BLOCKS[text]) return text;
+    for (const [id, aliases] of Object.entries(SIMPLE_BLOCKS)) {
+        if (aliases.includes(text)) return id;
+    }
+    return null;
+}
+
+function displayName(id) {
+    if (id === NOTE_BLOCK) return '音階盒';
+    return SIMPLE_BLOCKS[id] ? SIMPLE_BLOCKS[id][0] : id;
+}
+
+function isGravityBlock(id) {
+    return GRAVITY_BLOCKS.has(id) || id.endsWith('_concrete_powder');
+}
+
+function supportedText() {
+    return ['音階盒', ...Object.values(SIMPLE_BLOCKS).map((aliases) => aliases[0])].join('、');
+}
+
+module.exports = { resolveBlockName, displayName, isGravityBlock, supportedText, NOTE_BLOCK, SIMPLE_BLOCKS };

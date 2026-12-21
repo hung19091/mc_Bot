@@ -1,0 +1,108 @@
+// 每種方塊「列出要做的格子」和「做一格」的方法。測試模式和全部蓋共用。
+const { surveyNoteBlocks, describeNoteSurvey, isAirBelow } = require('./survey');
+const { endHover, getWithinReach } = require('./hover');
+const { placeNoteBlock, tuneNoteBlock, readNote } = require('./noteBlock');
+const { surveySimpleBlocks, describeSimpleSurvey, placeSimpleBlock, describeStateProblem } = require('./simpleBlock');
+const { NOTE_BLOCK, displayName, isGravityBlock } = require('./blockNames');
+const { pause } = require('./site');
+
+function travelText(reach) {
+    return reach.walked ? '（走過去）' : '';
+}
+
+/**
+ * 做一個音階盒。飛行有時間限制，所以只在「放」的時候飛：飛到正上方 → 放下去 → 關掉飛行落在它上面 → 站著調音。
+ * @returns {Promise<{ok: boolean, text?: string, reason?: string}>}
+ */
+async function buildOneNote(bot, target, isActive) {
+    let method = '';
+    let moveText = '';
+    if (target.action === 'place') {
+        const reach = await getWithinReach(bot, target.pos, isActive);
+        if (!reach.ok) return reach;
+        moveText = travelText(reach);
+        const placed = await placeNoteBlock(bot, target.pos);
+        if (reach.flying) await endHover(bot);
+        if (!placed.ok) return placed;
+        method = placed.method === 'air' ? ' 隔空放' : ' 點底下放';
+    }
+    if (!isActive()) return { ok: false, reason: '已停止' };
+
+    // 調音：落地後搆不到（沒落在它上面）才再過去
+    const reach = await getWithinReach(bot, target.pos, isActive);
+    if (!reach.ok) return reach;
+    moveText = moveText || travelText(reach);
+    let tuned;
+    try {
+        tuned = await tuneNoteBlock(bot, target.pos, target.props.note, isActive);
+    } finally {
+        if (reach.flying) await endHover(bot);
+    }
+    if (!tuned.ok) return tuned;
+    const now = readNote(bot, target.pos);
+    const floating = isAirBelow(bot, target.pos);
+    const instrumentOk = now && now.instrument === target.props.instrument;
+    const instrumentText = floating ? '（懸空，底下蓋好後樂器會自動變對）' : instrumentOk ? '' : `（⚠️ 樂器是 ${now && now.instrument}）`;
+    return {
+        ok: true,
+        text: `${method || ' 重調'}、按 ${tuned.clicks} 下${reach.flying ? '（在空中調）' : ''}${moveText}${instrumentText}`
+    };
+}
+
+/**
+ * 放一個簡單方塊：搆不到就飛過去（優先正上方），放完關掉飛行落地；不能飛就走過去。
+ * @returns {Promise<{ok: boolean, text?: string, reason?: string}>}
+ */
+async function buildOneSimple(bot, target, isActive) {
+    const reach = await getWithinReach(bot, target.pos, isActive);
+    if (!reach.ok) return reach;
+    let placed;
+    try {
+        placed = await placeSimpleBlock(bot, target);
+    } finally {
+        if (reach.flying) await endHover(bot);
+    }
+    if (!placed.ok) return placed;
+    // 會掉的方塊放完再看一次還在不在
+    if (isGravityBlock(target.name)) await pause(500, isActive);
+    const block = bot.blockAt(target.pos);
+    if (!block || block.name !== target.name) return { ok: false, reason: `放了但現在那格是 ${block ? block.name : '沒載入'}（掉下去了？）` };
+    return { ok: true, text: `${placed.method === 'air' ? ' 隔空放' : ' 點旁邊放'}${travelText(reach)}${describeStateProblem(bot, target)}` };
+}
+
+/**
+ * 依現場比對列出要做的格子。
+ * @returns {{summary: string, pool: any[], placeLeft: number, done: number, total: number, label: Function, buildOne: Function}}
+ *   placeLeft：還要放幾個（要用材料的）；done：已經正確的個數
+ */
+function planJob(bot, bp, { block, onlyFloating = false }) {
+    if (block === NOTE_BLOCK) {
+        const notes = surveyNoteBlocks(bot, bp);
+        const places = onlyFloating ? notes.floating : [...notes.placeable, ...notes.floating];
+        return {
+            summary: describeNoteSurvey(notes),
+            pool: [
+                ...(onlyFloating ? [] : notes.retune.map((t) => ({ ...t, action: 'tune' }))),
+                ...places.map((t) => ({ ...t, action: 'place' }))
+            ],
+            placeLeft: places.length,
+            done: notes.ok.length,
+            total: notes.total,
+            label: (t) => `(${t.pos.x}, ${t.pos.y}, ${t.pos.z}) ${t.props.instrument} ${t.props.note}`,
+            buildOne: buildOneNote
+        };
+    }
+    const survey = surveySimpleBlocks(bot, bp, block);
+    const places = onlyFloating ? survey.floating : [...survey.placeable, ...survey.floating];
+    return {
+        summary: describeSimpleSurvey(survey, displayName(block)),
+        pool: places.map((t) => ({ ...t, action: 'place' })),
+        placeLeft: places.length,
+        done: survey.ok.length,
+        total: survey.total,
+        label: (t) => `(${t.pos.x}, ${t.pos.y}, ${t.pos.z}) ${displayName(block)}`,
+        buildOne: buildOneSimple
+    };
+}
+
+module.exports = { planJob, buildOneNote, buildOneSimple };
