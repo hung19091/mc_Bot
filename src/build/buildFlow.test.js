@@ -2,6 +2,7 @@
 // 都用假的 bot（只模擬用得到的方法），不連伺服器。
 const test = require('node:test');
 const assert = require('node:assert');
+const { EventEmitter } = require('node:events');
 const { Vec3 } = require('vec3');
 const config = require('../../config');
 const noteBlock = require('./noteBlock');
@@ -159,43 +160,104 @@ test('簡單方塊：乾草捆依軸向點對應的面；隔空放沒反應改�
 
 // ---------- 材料站 ----------
 
-function stationBot({ y = 46, boxItems = 100 } = {}) {
-    const bot = worldBot({ '3,45,7': { name: 'blue_shulker_box', boundingBox: 'block' } }, []);
+/**
+ * 假材料站：boxes 是卸盒機裡排隊的界伏盒（每盒幾個音階盒），第一盒在 (3, 45, 7)。
+ * 一盒被拿空就消失，nextBoxDelayMs 後彈出下一盒；沒有下一盒那格就是空氣。
+ */
+function stationBot({ y = 46, boxes = [100], nextBoxDelayMs = 5 } = {}) {
+    const bot = worldBot({}, []);
     bot.entity.position = new Vec3(0, y, 0);
     bot.findBlocks = () => [new Vec3(3, 40, 7)];
-    bot.boxItems = boxItems;
+    bot.boxes = [...boxes];
+    bot.opened = 0;
+    const setBox = () => {
+        if (bot.boxes.length > 0) bot.world['3,45,7'] = { name: 'blue_shulker_box', boundingBox: 'block' };
+        else delete bot.world['3,45,7'];
+    };
+    setBox();
+    bot.window = () => ({
+        containerItems: () => (bot.boxes[0] > 0 ? [{ name: 'note_block', count: bot.boxes[0] }] : []),
+        withdraw: async (id, meta, count) => {
+            bot.items.push({ name: 'note_block', count });
+            bot.boxes[0] -= count;
+            if (bot.boxes[0] === 0) {
+                bot.boxes.shift();
+                delete bot.world['3,45,7'];
+                setTimeout(setBox, nextBoxDelayMs);
+            }
+        }
+    });
     return bot;
 }
 
-test('材料站：傳送後找樣品、開界伏盒拿需要的數量', async () => {
-    const restoreConfig = override(config, { TELEPORT_WAIT_MS: 1 });
-    const restoreChest = override(signChest, {
-        runChestTransaction: async (bot, box, { work, isDone }) => {
-            assert.strictEqual(box.name, 'blue_shulker_box');
-            const window = {
-                containerItems: () => [{ name: 'note_block', count: bot.boxItems }],
-                withdraw: async (id, meta, count) => { bot.items.push({ name: 'note_block', count }); bot.boxItems -= count; }
-            };
-            const abort = await work(window, 1);
-            if (abort) return { ok: false, reason: abort };
-            return { ok: isDone() };
+function withStation(fn) {
+    return async () => {
+        const restores = [
+            override(config, { TELEPORT_WAIT_MS: 1 }),
+            override(materials.STATION_CONFIG, { nextBoxWaitMs: 30 }),
+            override(signChest, {
+                runChestTransaction: async (bot, box, { work, isDone }) => {
+                    assert.ok(box.name.endsWith('shulker_box'));
+                    bot.opened += 1;
+                    const abort = await work(bot.window(), 1);
+                    if (abort) return { ok: false, reason: abort };
+                    return { ok: isDone() };
+                }
+            })
+        ];
+        try {
+            await fn();
+        } finally {
+            restores.reverse().forEach((r) => r());
         }
-    });
-    try {
-        const bot = stationBot();
-        assert.deepStrictEqual(await materials.fetchMaterial(bot, 'note_block', 70, () => true), { ok: true, got: 70 });
-        assert.deepStrictEqual(bot.chats, [config.BUILD.MATERIAL_STATION.warp]);
-        assert.strictEqual(materials.countItem(bot, 'note_block'), 70);
+    };
+}
 
-        const empty = stationBot({ boxItems: 0 });
-        const result = await materials.fetchMaterial(empty, 'note_block', 10, () => true);
-        assert.strictEqual(result.ok, false);
-        assert.match(result.reason, /空了/);
+test('材料站：傳送後找樣品、開界伏盒拿需要的數量；盒子還有貨就直接走', withStation(async () => {
+    const bot = stationBot({ boxes: [100] });
+    const result = await materials.fetchMaterial(bot, 'note_block', 70, () => true);
+    assert.deepStrictEqual(result, { ok: true, got: 70, restock: null });
+    assert.deepStrictEqual(bot.chats, [config.BUILD.MATERIAL_STATION.warp]);
+    assert.strictEqual(bot.opened, 1);
+}));
+
+test('材料站：一盒拿空就等卸盒機彈出下一盒，不夠繼續拿', withStation(async () => {
+    const bot = stationBot({ boxes: [100, 100] });
+    const result = await materials.fetchMaterial(bot, 'note_block', 150, () => true);
+    assert.deepStrictEqual(result, { ok: true, got: 150, restock: null });
+    assert.strictEqual(bot.opened, 2);
+    assert.deepStrictEqual(bot.boxes, [50]);
+}));
+
+test('材料站：剛好拿空也要等新盒子彈出才走，但不用再打開檢查；一彈出就走，不用等滿 5 秒', withStation(async () => {
+    const restore = override(materials.STATION_CONFIG, { nextBoxWaitMs: 2000 });
+    try {
+        const bot = stationBot({ boxes: [70, 64], nextBoxDelayMs: 20 });
+        const started = Date.now();
+        const result = await materials.fetchMaterial(bot, 'note_block', 70, () => true);
+        assert.deepStrictEqual(result, { ok: true, got: 70, restock: null });
+        assert.strictEqual(bot.opened, 1);
+        assert.ok(bot.world['3,45,7'], '新盒子已經彈出');
+        assert.ok(Date.now() - started < 1000, '新盒子一出現就走');
     } finally {
-        restoreChest();
-        restoreConfig();
+        restore();
     }
-});
+}));
+
+test('材料站：拿空後沒彈出新盒子 → 請主人補貨，但已經拿到的照樣算成功', withStation(async () => {
+    const bot = stationBot({ boxes: [100] });
+    const result = await materials.fetchMaterial(bot, 'note_block', 150, () => true);
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(result.got, 100);
+    assert.match(result.restock, /沒有彈出新的界伏盒.*請補貨/);
+}));
+
+test('材料站：一開始盒子就是空的 → 沒拿到，請主人補貨', withStation(async () => {
+    const bot = stationBot({ boxes: [0] });
+    const result = await materials.fetchMaterial(bot, 'note_block', 10, () => true);
+    assert.strictEqual(result.ok, false);
+    assert.match(result.reason, /是空的.*請補貨/);
+}));
 
 test('材料站：傳送後高度不對就不找；背包空間算法', async () => {
     const restoreConfig = override(config, { TELEPORT_WAIT_MS: 1 });
@@ -345,9 +407,10 @@ async function runBuildToEnd(bot) {
 }
 
 function buildBot() {
-    const bot = worldBot();
+    const bot = Object.assign(new EventEmitter(), worldBot());
     bot.entity.position = new Vec3(0, 2, 0);
     bot.physics = { gravity: 0.08 };
+    bot.health = 20;
     return bot;
 }
 
@@ -391,6 +454,47 @@ test('全部蓋：拿不到材料就停下回報', async () => {
     }
 });
 
+test('全部蓋：材料站沒貨了先私訊補貨，身上的蓋完才停', async () => {
+    const { s: site_, remaining, restore } = fakeBuildSite({ cells: [1, 2, 3, 4, 5] });
+    let trips = 0;
+    const restoreFetch = override(materials, {
+        fetchMaterial: async () => {
+            trips += 1;
+            if (trips === 1) {
+                site_.inventory += 3;
+                return { ok: true, got: 3, restock: '材料站的 note_block 等了 5 秒沒有彈出新的界伏盒，請補貨' };
+            }
+            return { ok: false, got: 0, reason: '材料站的 note_block 界伏盒是空的，請補貨', restock: '材料站的 note_block 界伏盒是空的，請補貨' };
+        }
+    });
+    try {
+        const replies = await runBuildToEnd(buildBot());
+        assert.deepStrictEqual([...remaining], [4, 5]); // 拿到的 3 個都蓋了
+        assert.ok(replies.some((t) => t.startsWith('📦') && t.includes('請補貨') && t.includes('先拿去蓋')));
+        assert.ok(replies.some((t) => t.includes('拿不到材料')));
+    } finally {
+        restoreFetch();
+        restore();
+    }
+});
+
+test('戴南瓜：頭上空著、背包有南瓜才戴', async () => {
+    const equipped = [];
+    const bot = {
+        inventory: { slots: [], items: () => [{ name: 'dirt' }, { name: 'carved_pumpkin' }] },
+        equip: async (item, where) => equipped.push(`${item.name}@${where}`)
+    };
+    await buildMode.wearPumpkin(bot);
+    assert.deepStrictEqual(equipped, ['carved_pumpkin@head']);
+
+    bot.inventory.slots[5] = { name: 'carved_pumpkin' };
+    await buildMode.wearPumpkin(bot);
+    assert.strictEqual(equipped.length, 1); // 已經戴著就不動
+
+    const none = { inventory: { slots: [], items: () => [] }, equip: async () => assert.fail('沒有南瓜不該戴') };
+    await buildMode.wearPumpkin(none);
+});
+
 test('全部蓋：bp stop 之後不再做下一格', async () => {
     const { s, restore } = fakeBuildSite({ cells: [1, 2, 3, 4, 5, 6], perTrip: 10 });
     const planJob = jobs.planJob;
@@ -406,6 +510,84 @@ test('全部蓋：bp stop 之後不再做下一格', async () => {
     } finally {
         jobs.planJob = planJob;
         restore();
+    }
+});
+
+test('全部蓋：被打死就中斷這一輪，重生後重新拿材料、傳送、接著蓋；做到一半那格不算失敗', async () => {
+    const restoreConfig = override(buildMode.BUILD_CONFIG, { afterRespawnMs: 0 });
+    const { s, remaining, restore } = fakeBuildSite({ cells: [1, 2, 3, 4], perTrip: 10 });
+    const bot = buildBot();
+    const planJob = jobs.planJob;
+    let killed = false;
+    jobs.planJob = (...args) => {
+        const job = planJob(...args);
+        const buildOne = job.buildOne;
+        job.buildOne = async (b, t, active) => {
+            if (t.pos.x === 3 && !killed) {
+                killed = true;
+                s.inventory = 0; // 死掉東西掉光
+                bot.emit('death');
+                return { ok: false, reason: '被打了' };
+            }
+            return buildOne(b, t, active);
+        };
+        return job;
+    };
+    try {
+        const replies = await runBuildToEnd(bot);
+        assert.deepStrictEqual([...remaining], []);
+        assert.ok(replies.some((t) => t.includes('被打死了，重生後重新 build')));
+        assert.ok(replies.some((t) => t.includes('被打死了') && t.startsWith('📊')));
+        assert.strictEqual(s.fetches, 2);            // 重生後材料掉光，再拿一次
+        assert.ok(!replies.some((t) => t.startsWith('⚠️ 跳過')));  // 被打死時做到一半的那格沒被記成失敗
+        assert.strictEqual(bot.listenerCount('death'), 0); // 結束後不留監聽
+    } finally {
+        jobs.planJob = planJob;
+        restore();
+        restoreConfig();
+    }
+});
+
+test('全部蓋：短時間被打死太多次就停下', async () => {
+    const restoreConfig = override(buildMode.BUILD_CONFIG, { afterRespawnMs: 0, maxDeaths: 2 });
+    const { restore } = fakeBuildSite({ cells: [1, 2, 3], perTrip: 10 });
+    const bot = buildBot();
+    const planJob = jobs.planJob;
+    jobs.planJob = (...args) => ({ ...planJob(...args), buildOne: async () => { bot.emit('death'); return { ok: false, reason: '被打了' }; } });
+    try {
+        const replies = await runBuildToEnd(bot);
+        assert.ok(replies.some((t) => t.includes('被打死 2 次') && t.includes('太危險')));
+    } finally {
+        jobs.planJob = planJob;
+        restore();
+        restoreConfig();
+    }
+});
+
+test('全部蓋：程式出錯就等一下自動重新 build', async () => {
+    const restoreConfig = override(buildMode.BUILD_CONFIG, { crashRestartMs: 10 });
+    const { remaining, restore } = fakeBuildSite({ cells: [1, 2], perTrip: 10 });
+    const planJob = jobs.planJob;
+    let thrown = false;
+    jobs.planJob = (...args) => {
+        if (!thrown) {
+            thrown = true;
+            throw new Error('讀不到區塊');
+        }
+        return planJob(...args);
+    };
+    try {
+        const replies = [];
+        buildMode.startBuild(buildBot(), { block: 'note_block' }, (text) => replies.push(text));
+        const deadline = Date.now() + 3000;
+        while (!replies.some((t) => t.includes('能做的都做完了')) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+        assert.ok(replies.some((t) => t.includes('出錯') && t.includes('秒後重新 build') && t.includes('讀不到區塊')));
+        assert.deepStrictEqual([...remaining], []);
+    } finally {
+        buildMode.stopBuild();
+        jobs.planJob = planJob;
+        restore();
+        restoreConfig();
     }
 });
 
