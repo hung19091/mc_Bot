@@ -8,13 +8,14 @@ const { pathfinder, Movements } = require('mineflayer-pathfinder');
 const config = require('./config');
 const fsm = require('./src/mining/fsm');
 const taskManager = require('./src/task/taskManager');
-const { handleChatMessage, announceTaskReload } = require('./src/commands/masterCommands');
+const { handleChatMessage, announceTaskReload, replyMaster } = require('./src/commands/masterCommands');
 const { reloadTaskRules, watchTaskRules } = require('./src/task/taskRules');
 const { installSidebarTracker } = require('./src/core/scoreboard');
 const { chatToText } = require('./src/core/windowText');
 const { installFlightTracker } = require('./src/task/flight');
 const { installPlayerInputSync } = require('./src/core/playerInput');
 const { notifyMaster } = require('./src/core/utils');
+const buildMode = require('./src/build/buildMode');
 
 // 1.20.4 的「震動」粒子（幽匿感測器）封包格式和 minecraft-protocol 對不上，每個都會印一行
 // 「Chunk size is … partial packet … world_particles」。粒子只是視覺效果，對 BOT 沒影響，只擋這一種；
@@ -35,6 +36,8 @@ let hasLoggedIn = false;
 let resumeLoopAfterReconnect = false;
 // 斷線時若任務模式正在跑，重連後自動恢復
 let resumeTaskAfterReconnect = false;
+// 斷線時若建築模式正在全部蓋，重連後接著蓋（每一輪都重新比對現場，從哪裡斷都能接）
+let resumeBuildAfterReconnect = null;
 
 /**
  * 建立 bot 實例並安裝插件與事件；斷線重連時會再呼叫一次。
@@ -74,6 +77,17 @@ function installBotEventHandlers(bot) {
           if (bot.entity) notifyMaster(bot, 'にゃっはろー！自動開始任務模式（私訊 task 或 stop 可關閉）。');
         }, 3000);
       }
+      return;
+    }
+
+    if (resumeBuildAfterReconnect) {
+      const job = resumeBuildAfterReconnect;
+      resumeBuildAfterReconnect = null;
+      console.log('🏗️ [系統] 重連成功，接著蓋。');
+      // 等一下再開始，剛登入時區塊、背包都還沒送完
+      setTimeout(() => {
+        if (bot.entity) buildMode.startBuild(bot, job.options, (text) => replyMaster(bot, text));
+      }, config.TELEPORT_WAIT_MS);
       return;
     }
 
@@ -119,6 +133,10 @@ function installBotEventHandlers(bot) {
       resumeLoopAfterReconnect = true;
       fsm.stopLoop();
     }
+    // 建築模式：全部蓋的話重連後接著蓋；測試只跑一次，斷了就算了
+    const buildJob = buildMode.currentJob();
+    if (buildJob && buildJob.kind === 'build') resumeBuildAfterReconnect = buildJob;
+    buildMode.stopBuild();
     scheduleReconnect();
   });
 }

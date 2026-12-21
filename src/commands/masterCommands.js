@@ -1,4 +1,4 @@
-// 主人私訊指令的處理：go、stop、storage、throw、board、task、here、reload、sethome、test、warp、payme、notify。
+// 主人私訊指令的處理：go、stop、storage、throw、board、task、here、reload、sethome、test、warp、payme、notify、bp。
 // 指令格式的解析在 chatCommands.js；新增指令時兩邊都要加。
 const config = require('../../config');
 const fsm = require('../mining/fsm');
@@ -14,8 +14,10 @@ const { getTaskRules } = require('../task/taskRules');
 const { positionText } = require('../task/shared');
 const store = require('../task/store'); // 用 store.storeAtBase 呼叫，測試才換得掉
 const { readTask } = require('../task/shared');
+const buildMode = require('../build/buildMode');
+const { handleBuildCommand } = require('../build/buildCommands');
 
-const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）、payme 數字（執行 /pay 主人 數字，轉帳給主人）、notify [on|off]（開關 BOT 主動私訊你，預設關閉）';
+const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）、payme 數字（執行 /pay 主人 數字，轉帳給主人）、notify [on|off]（開關 BOT 主動私訊你，預設關閉）、bp（建築模式，單打 bp 看用法）';
 
 function replyMaster(bot, text) {
   bot.chat(`/m ${config.MY_MASTER_ID} ${text}`);
@@ -50,11 +52,20 @@ function dumpSidebar(bot) {
 // storage 指令（沒在挖土時）回基地存倉的編號：主人又下了別的指令就換號，存到一半的那次停下、不接回任務
 let storeRun = 0;
 
-/** 挖土和任務互斥：切到其他工作前先關掉任務模式（含試跑），也取消進行中的 storage 存倉。 */
+/** 挖土、任務、建築互斥：切到其他工作前先關掉任務模式（含試跑）與建築模式，也取消進行中的 storage 存倉。 */
 function stopTaskMode() {
   storeRun += 1;
   if (taskManager.isTaskLoopRunning()) taskManager.stopTaskLoop();
   testRun.stopTaskTest();
+  buildMode.stopBuild();
+}
+
+/** 建築模式開工前：停掉挖土、任務（含試跑）、存倉，不動建築模式自己。 */
+function stopModesForBuild() {
+  storeRun += 1;
+  if (taskManager.isTaskLoopRunning()) taskManager.stopTaskLoop();
+  testRun.stopTaskTest();
+  if (fsm.state.isLoopRunning) fsm.stopLoop();
 }
 
 /**
@@ -219,6 +230,7 @@ function toggleTaskMode(bot) {
     return;
   }
   if (fsm.state.isLoopRunning) fsm.stopLoop();
+  buildMode.stopBuild();
   storeRun += 1; // 存倉到一半就改成直接進任務模式
   taskManager.startTaskLoop(bot);
   replyMaster(bot, '收到，進入任務模式：自動接任務、做完回報並回家待命。再私訊 task 或 stop 可關閉。');
@@ -360,6 +372,11 @@ function handleChatMessage(bot, msg, position) {
 
     case 'payme':
       payMaster(bot, parsed.args).catch((err) => console.error('❌ [payme]', err));
+      return;
+
+    case 'bp':
+      handleBuildCommand(bot, parsed.args, { reply: (text) => replyMaster(bot, text), stopOtherModes: stopModesForBuild })
+        .catch((err) => console.error('❌ [bp]', err));
       return;
 
     case 'sethome':

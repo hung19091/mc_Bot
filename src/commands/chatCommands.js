@@ -19,6 +19,8 @@ const WARP_PATTERN = /^wp(?:\s+(\S+))?$/i;
 const PAY_PATTERN = /^payme(?:\s+(\S+))?$/i;
 // 主動私訊開關：「notify」切換、「notify on」「notify off」直接指定
 const NOTIFY_PATTERN = /^notify(?:\s+(on|off))?$/i;
+// 建築模式：「bp」「bp load 關鍵字」「bp test 5」…，子指令交給 src/build/buildCommands.js
+const BUILD_PATTERN = /^bp(?:\s+(.*))?$/i;
 
 /**
  * 解析私訊；不是主人送的、或不是已知指令時回傳 null。
@@ -26,7 +28,7 @@ const NOTIFY_PATTERN = /^notify(?:\s+(on|off))?$/i;
  * @param {string} position messagestr 的位置（chat / system / game_info）
  * @param {string} masterId
  * @returns {{command: string|null, text: string, args: string}|null}
- *   command 為 null 代表是主人私訊但不是已知指令；args 是指令後面的參數（sethome、test、wp、payme 用）
+ *   command 為 null 代表是主人私訊但不是已知指令；args 是指令後面的參數（sethome、test、wp、payme、bp 用）
  */
 function parseMasterMessage(msg, position, masterId) {
     if (position !== 'system' || OWN_MESSAGE_PATTERN.test(msg)) {
@@ -47,6 +49,8 @@ function parseMasterMessage(msg, position, masterId) {
     if (pay) return { command: 'payme', text, args: pay[1] || '' };
     const notify = NOTIFY_PATTERN.exec(text);
     if (notify) return { command: 'notify', text, args: (notify[1] || '').toLowerCase() };
+    const build = BUILD_PATTERN.exec(text);
+    if (build) return { command: 'bp', text, args: (build[1] || '').trim() };
     const testRun = TEST_PATTERN.exec(text);
     if (testRun) return { command: 'test', text, args: testRun[1].trim() };
     const command = text.toLowerCase();

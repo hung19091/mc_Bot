@@ -86,3 +86,11 @@ test('notify 指令：單打 notify 切換，notify on / off 直接指定', () =
     assert.deepEqual(parse('Notify off'), { command: 'notify', text: 'Notify off', args: 'off' });
     assert.equal(parse('notify maybe').command, null);
 });
+
+test('bp 建築指令：子指令整段當參數；bpx 不算', () => {
+    const parse = (text) => parseMasterMessage(`[HIRO_QQX -> 你] ${text}`, 'system', MASTER);
+    assert.deepEqual(parse('bp'), { command: 'bp', text: 'bp', args: '' });
+    assert.deepEqual(parse('bp test 5'), { command: 'bp', text: 'bp test 5', args: 'test 5' });
+    assert.deepEqual(parse('BP load 小麥'), { command: 'bp', text: 'BP load 小麥', args: 'load 小麥' });
+    assert.equal(parse('bpx').command, null);
+});
