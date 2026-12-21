@@ -110,13 +110,13 @@ async function runStepList(bot, steps, isActive, borrowed, { test = false } = {}
             let count = step.count;
             if (count === 'task') {
                 // 試跑時側邊欄沒有這個任務，直接拿固定數量
-                count = test ? TEST_TASK_COUNT : countForTask(bot, step.take);
+                count = test ? TEST_TASK_COUNT : countForTask(bot, step.take, readTask(bot), step.per);
                 if (test) console.log(`🧪 [試跑] take 的 count 寫 task，試跑直接拿 ${count} 個 ${step.take.join('、')}`);
             }
-            if (count === 0) continue; // 身上的已經夠任務用了
+            // 身上的已經夠任務用了：不開箱，但一樣記下箱子，結束後把剩的還回去
             const record = await takeFromChest(bot, {
                 names: step.take, chest: step.chest, sign: step.sign, count,
-                first: step.first, optional: step.optional, skipIfHave: step.skipIfHave, via: step.via, warp: lastCmd
+                first: step.first, optional: step.optional, skipIfHave: step.skipIfHave || count === 0, via: step.via, warp: lastCmd
             }, isActive);
             if (record) borrowed.push(record);
         } else if (step.fish) {
@@ -141,20 +141,24 @@ const TEST_TASK_COUNT = 256; // 試跑時 count: 'task' 拿的數量
 /**
  * take 的 count: 'task'：照側邊欄任務還差多少來拿（例如「合成物品時消耗 鵝卵石 0 / 256」就是 256），
  * 扣掉身上已經有的，再補成整組（多拿的任務結束會還回箱子）。身上已經夠了回傳 0。
+ * per：任務每 1 個進度要用幾個（例如繁殖一胎餵 2 個小麥，再留失敗的備量寫 4），沒寫就是 1。
  * @returns {number}
  */
-function countForTask(bot, names, info = readTask(bot)) {
+function countForTask(bot, names, info = readTask(bot), per = 1) {
     if (!info || info.progress == null || info.total == null) {
         throw new Error('take 的 count 寫 task，但讀不到側邊欄的任務進度（例如 0 / 256）');
     }
     const owned = bot.inventory.items().filter((item) => names.includes(item.name)).reduce((sum, item) => sum + item.count, 0);
-    const need = info.total - info.progress - owned;
+    const remaining = info.total - info.progress;
+    const want = Math.ceil(remaining * per);
+    const wantText = per === 1 ? '' : `（每個 ${per} 個，要 ${want} 個）`;
+    const need = want - owned;
     if (need <= 0) {
-        console.log(`🎒 [拿取] 任務還差 ${info.total - info.progress}，身上已經有 ${owned} 個 ${names.join('、')}，不用拿`);
+        console.log(`🎒 [拿取] 任務還差 ${remaining}${wantText}，身上已經有 ${owned} 個 ${names.join('、')}，不用拿`);
         return 0;
     }
     const count = Math.ceil(need / STACK_SIZE) * STACK_SIZE;
-    console.log(`🎒 [拿取] 任務還差 ${info.total - info.progress}，身上有 ${owned}，拿 ${count} 個 ${names.join('、')}（補成整組，多的結束後還回去）`);
+    console.log(`🎒 [拿取] 任務還差 ${remaining}${wantText}，身上有 ${owned}，拿 ${count} 個 ${names.join('、')}（補成整組，多的結束後還回去）`);
     return count;
 }
 
