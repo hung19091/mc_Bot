@@ -121,6 +121,8 @@ async function takeFromChest(bot, { names, chest: chestPos, sign, count, first =
         console.log(`ℹ️ [拿取] ${text}，不拿，繼續任務`);
         return null;
     }
+    // 拿了哪些看身上實際多了什麼：拿到一半背包滿了（destination full）會丟錯誤，但其實已經拿到一部分
+    for (const name of names) if (countItems(bot, name) > before.get(name)) taken.add(name);
     const { x, y, z } = chestBlock.position;
     return { chest: [x, y, z], sign, names: [...taken], warp };
 }

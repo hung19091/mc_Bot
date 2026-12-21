@@ -229,3 +229,21 @@ test('找不到告示牌時附上 BOT 位置；上次找到過就算距離，太
     assert.match(reason, /上次找到的告示牌在 \(3, 65, 0\)，相距 25 格/);
     assert.match(reason, /高度差 25 格/);
 });
+
+
+test('take：拿到一半背包滿了（destination full）還是記得拿了什麼，結束後還得回去', async () => {
+    const { bot, inventory } = createBot({ chestItems: [{ name: 'wheat', type: 7, count: 1664 }] });
+    const chest = await bot.openChest();
+    bot.openChest = async () => ({
+        ...chest,
+        async withdraw() {
+            inventory.push({ name: 'wheat', type: 7, count: 1400 }); // 背包裝到滿就停
+            throw new Error('destination full');
+        }
+    });
+    const record = await takeFromChest(bot, { names: ['wheat'] }, () => true);
+    assert.deepStrictEqual(record.names, ['wheat']);
+    bot.openChest = async () => chest;
+    assert.deepStrictEqual(await returnToChests(bot, [record], () => true), []);
+    assert.ok(!inventory.some((item) => item.name === 'wheat'));
+});

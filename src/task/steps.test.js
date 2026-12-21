@@ -43,3 +43,11 @@ test('試跑時 take 的 count: task 不讀側邊欄，直接拿 256 個', async
     assert.deepStrictEqual(withdrawn, [256]);
     await assert.rejects(runSteps(bot, steps, () => true), /讀不到側邊欄/); // 正式跑還是要讀側邊欄
 });
+
+test('countForTask per：繁殖每隻算 4 個小麥，24 隻要 96 → 拿 128；身上夠了不拿', () => {
+    const { countForTask } = require('./steps');
+    const bot = (owned) => ({ inventory: { items: () => (owned ? [{ name: 'wheat', count: owned }] : []) } });
+    assert.strictEqual(countForTask(bot(0), ['wheat'], { progress: 0, total: 24 }, 4), 128);
+    assert.strictEqual(countForTask(bot(0), ['wheat'], { progress: 20, total: 24 }, 4), 64);
+    assert.strictEqual(countForTask(bot(100), ['wheat'], { progress: 0, total: 24 }, 4), 0);
+});

@@ -4,7 +4,7 @@ const path = require('path');
 const { resolveBreedingAnimals, BREEDING_FOODS } = require('./breeding');
 
 const TASKS_PATH = path.resolve(__dirname, '../../tasks.js');
-const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via', 'stay', 'fixed', 'maxDepth', 'craft', 'store', 'rtp', 'dig', 'path', 'rightClick', 'tool', 'whenFull', 'away', 'back']);
+const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via', 'per', 'stay', 'fixed', 'maxDepth', 'craft', 'store', 'rtp', 'dig', 'path', 'rightClick', 'tool', 'whenFull', 'away', 'back']);
 const WATCH_DEBOUNCE_MS = 500; // 編輯器存檔常連發好幾個事件，等安靜下來再讀
 
 let currentRules = [];
@@ -174,6 +174,10 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
                 }
                 if (step.count !== undefined && step.count !== 'task' && !(Number.isInteger(step.count) && step.count > 0)) {
                     errors.push(`${stepLabel} count 要是正整數，或寫 'task'（照任務還差多少來拿）`);
+                }
+                if (step.per !== undefined) {
+                    if (step.count !== 'task') errors.push(`${stepLabel} per 要搭配 count: 'task'`);
+                    if (!(typeof step.per === 'number' && step.per > 0)) errors.push(`${stepLabel} per 要是大於 0 的數字（任務每 1 個進度要用幾個）`);
                 }
             }
             if (step.store !== undefined && step.store !== true) errors.push(`${stepLabel} store 要寫 true`);
