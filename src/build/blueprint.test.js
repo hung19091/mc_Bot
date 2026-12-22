@@ -101,7 +101,7 @@ test('挑投影：沒關鍵字選開著的那個；多個符合要求指定', ()
     assert.strictEqual(pickPlacement(list).placement, list[1]);
     assert.strictEqual(pickPlacement(list, 'FARM').placement, list[0]);
     assert.match(pickPlacement(list, 'xyz').reason, /找不到/);
-    assert.match(pickPlacement([list[1], { ...list[1] }]).reason, /2 個投影符合/);
+    assert.match(pickPlacement([{ ...list[1], origin: [0, 0, 0] }, { ...list[1], origin: [5, 0, 0] }]).reason, /2 個投影符合/); // 同一份擺兩處
     assert.strictEqual(dimensionFromFile('x/litematica_jp.mcfallout.net_dim_minecraft_the_end.json', 'jp.mcfallout.net'), 'the_end');
     assert.strictEqual(dimensionFromFile('x/litematica_jp.mcfallout.net.json', 'jp.mcfallout.net'), null);
 });
@@ -174,4 +174,88 @@ test('懸空的音階盒：底下沒蓋時樂器暫時不對不算錯，只看�
     assert.deepStrictEqual(s.retune.map((t) => t.pos.x), [1]);
     assert.deepStrictEqual(s.noBase.map((t) => t.pos.x), [2]);
     assert.strictEqual(s.wrongInstrument.length, 0);
+});
+
+// ---------- 拿掉音階盒的藍圖副本 ----------
+
+const { writeStrippedSchematic, originalSchematic, strippedFileName } = require('./litematicEdit');
+
+/** 寫一個測試用的 .litematic：palette 是方塊種類（可帶屬性），cells 是每格的種類編號。 */
+function writeTestSchematic(file, palette, cells, size) {
+    const bits = bitsForPalette(palette.length);
+    const root = nbt.comp({
+        Version: nbt.int(6),
+        Metadata: nbt.comp({ Name: nbt.string('測試'), Author: nbt.string('HIRO'), TotalBlocks: nbt.int(cells.filter((c) => palette[c].Name !== 'minecraft:air').length) }),
+        Regions: nbt.comp({
+            R: nbt.comp({
+                Position: nbt.comp({ x: nbt.int(0), y: nbt.int(0), z: nbt.int(0) }),
+                Size: nbt.comp({ x: nbt.int(size.x), y: nbt.int(size.y), z: nbt.int(size.z) }),
+                BlockStatePalette: {
+                    type: 'list',
+                    value: {
+                        type: 'compound',
+                        value: palette.map((p) => ({
+                            Name: nbt.string(p.Name),
+                            ...(p.Properties ? { Properties: nbt.comp(Object.fromEntries(Object.entries(p.Properties).map(([k, v]) => [k, nbt.string(v)]))) } : {})
+                        }))
+                    }
+                },
+                BlockStates: { type: 'longArray', value: packValues(cells, bits) },
+                TileEntities: { type: 'list', value: { type: 'end', value: [] } }
+            })
+        })
+    }, '');
+    fs.writeFileSync(file, zlib.gzipSync(nbt.writeUncompressed(root)));
+}
+
+test('藍圖副本：音階盒改成空氣，其他方塊、位置原封不動；種類變少時重新打包', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strip-'));
+    const file = path.join(dir, 'song_box.litematic');
+    // 5 種 → 3 bit；拿掉 2 種音階盒後剩 3 種 → 2 bit。100 格讓格子跨 long
+    const palette = [
+        { Name: 'minecraft:air' },
+        { Name: 'minecraft:note_block', Properties: { instrument: 'hat', note: '3', powered: 'false' } },
+        { Name: 'minecraft:stone' },
+        { Name: 'minecraft:note_block', Properties: { instrument: 'harp', note: '7', powered: 'false' } },
+        { Name: 'minecraft:redstone_wire', Properties: { power: '0' } }
+    ];
+    const size = { x: 5, y: 4, z: 5 };
+    const cells = Array.from({ length: 100 }, (_, i) => (i * 7 + 3) % 5);
+    writeTestSchematic(file, palette, cells, size);
+
+    const result = await writeStrippedSchematic(file, ['note_block']);
+    assert.strictEqual(result.output, path.join(dir, 'song_box_no_note_block.litematic'));
+    assert.strictEqual(result.output, strippedFileName(file, ['note_block']));
+    assert.strictEqual(result.removed, cells.filter((c) => c === 1 || c === 3).length);
+
+    const before = await readLitematic(file);
+    const after = await readLitematic(result.output);
+    assert.deepStrictEqual(after.regions[0].palette.map((p) => p.name), ['air', 'stone', 'redstone_wire']);
+    assert.strictEqual(after.regions[0].bits, 2);
+    const list = (s) => { const out = []; forEachBlock(s.regions[0], (x, y, z, st) => out.push(st)); return out; };
+    const a = list(before);
+    const b = list(after);
+    assert.strictEqual(b.length, a.length);
+    a.forEach((state, i) => {
+        if (state.name === 'note_block') assert.strictEqual(b[i].name, 'air');
+        else assert.deepStrictEqual(b[i], state);
+    });
+    assert.match(after.name, /不含 note_block/);
+});
+
+test('藍圖副本：BOT 讀到副本的投影會改讀原檔；原檔和副本擺在同一處算同一個投影', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strip-'));
+    const original = path.join(dir, 'my_song_no_x.litematic'); // 原檔名本身就有 _no_ 也找得到
+    fs.writeFileSync(original, '');
+    const copy = path.join(dir, 'my_song_no_x_no_note_block.litematic');
+    assert.strictEqual(originalSchematic(copy), original);
+    assert.strictEqual(originalSchematic(path.join(dir, 'other_no_note_block.litematic')), null); // 原檔不存在
+    assert.strictEqual(originalSchematic(original), null);
+
+    const base = { dimension: 'the_end', origin: [1, 2, 3], rotation: 'NONE', mirror: 'NONE', subs: [] };
+    const both = [{ ...base, schematic: original, enabled: true }, { ...base, schematic: copy, enabled: true }];
+    assert.strictEqual(pickPlacement(both).placement, both[0]);
+    assert.strictEqual(pickPlacement(both, 'my_song').placement, both[0]);
+    const moved = [both[0], { ...both[1], origin: [9, 9, 9] }];
+    assert.match(pickPlacement(moved).reason, /2 個投影符合/); // 擺在不同地方還是要問
 });

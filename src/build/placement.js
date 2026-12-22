@@ -4,6 +4,7 @@
 // 注意：Litematica 只在離開伺服器或換維度時才寫入這個檔案，在遊戲裡移動投影後要先離開一次，BOT 才讀得到新位置。
 const fs = require('fs');
 const path = require('path');
+const { originalSchematic } = require('./litematicEdit');
 
 const AIR_NAMES = new Set(['air', 'cave_air', 'void_air']);
 
@@ -100,6 +101,9 @@ function pickPlacement(placements, keyword = '') {
         const enabled = candidates.filter((p) => p.enabled);
         if (enabled.length > 0) candidates = enabled;
     }
+    // 原檔和「拿掉音階盒的副本」擺在同一個位置：對 BOT 來說是同一份藍圖（副本會改讀原檔）
+    const target = (p) => [originalSchematic(p.schematic) || p.schematic, p.dimension, (p.origin || []).join(','), p.rotation, p.mirror].join('|');
+    if (candidates.length > 1 && new Set(candidates.map(target)).size === 1) candidates = [candidates[0]];
     if (candidates.length === 1) return { placement: candidates[0] };
     const names = placements.map((p) => `${fileName(p)}${p.enabled ? '' : '(關)'}@${p.dimension}`).join('、') || '沒有';
     if (candidates.length === 0) {

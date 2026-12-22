@@ -3,6 +3,7 @@ const path = require('path');
 const { Vec3 } = require('vec3');
 const { readLitematic, forEachBlock } = require('./litematic');
 const { AIR_NAMES, toWorldPos, listPlacements, pickPlacement } = require('./placement');
+const { originalSchematic } = require('./litematicEdit');
 
 const posKey = (x, y, z) => `${x},${y},${z}`;
 
@@ -36,12 +37,16 @@ function expandBlueprint(schematic, placement) {
 async function loadBlueprint({ configDir, world, keyword = '' }) {
     const { placement, reason } = pickPlacement(listPlacements(configDir, world), keyword);
     if (!placement) throw new Error(reason);
-    const schematic = await readLitematic(placement.schematic);
+    // 主人在遊戲裡投影的是「拿掉音階盒的副本」時，BOT 讀原檔（位置照投影），音階盒才知道要蓋在哪
+    const original = originalSchematic(placement.schematic);
+    const schematicFile = original || placement.schematic;
+    const schematic = await readLitematic(schematicFile);
     const { blocks, min, max } = expandBlueprint(schematic, placement);
     const counts = {};
     for (const block of blocks.values()) counts[block.name] = (counts[block.name] || 0) + 1;
     return {
-        file: path.basename(placement.schematic),
+        file: path.basename(schematicFile),
+        projected: original ? path.basename(placement.schematic) : null, // 遊戲裡投影的副本檔名
         placement,
         dimension: placement.dimension,
         blocks,
@@ -58,7 +63,8 @@ async function loadBlueprint({ configDir, world, keyword = '' }) {
 function describeBlueprint(bp) {
     const { origin, rotation, mirror, savedAt } = bp.placement;
     const time = savedAt.toLocaleString('zh-TW', { hour12: false });
-    return `${bp.file}｜${bp.dimension}｜原點 (${origin.join(', ')})｜旋轉 ${rotation}｜鏡像 ${mirror}`
+    const projected = bp.projected ? `（遊戲裡投影的是 ${bp.projected}，BOT 照原檔蓋）` : '';
+    return `${bp.file}${projected}｜${bp.dimension}｜原點 (${origin.join(', ')})｜旋轉 ${rotation}｜鏡像 ${mirror}`
         + `｜範圍 (${bp.min.x}, ${bp.min.y}, ${bp.min.z}) ~ (${bp.max.x}, ${bp.max.y}, ${bp.max.z})`
         + `｜${bp.blocks.size} 格方塊、音階盒 ${bp.counts.note_block || 0} 個｜設定檔存於 ${time}`;
 }
