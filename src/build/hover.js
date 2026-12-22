@@ -4,8 +4,10 @@
 // 路線在 airRoute.js 一格一格找（會從藍圖上方繞過去），這裡另外寫「懸停」，不改 flight.js，任務模式不受影響。
 const { Vec3 } = require('vec3');
 const { goals: { Goal } } = require('mineflayer-pathfinder');
-const { canFly, isSpaceClear, flightTick } = require('../task/flight');
+const { canFly, isSpaceClear } = require('../task/flight');
 const { planAirRoute } = require('./airRoute');
+const { stepToward } = require('./flyStep');
+const spectator = require('./spectator');
 const { planAndWalk } = require('../task/movement');
 const { waitForCondition } = require('../core/utils');
 
@@ -25,6 +27,10 @@ const HALF_WIDTH = 0.3;
 const HEIGHT = 1.8;
 
 const hoverState = new WeakMap(); // bot → { gravity }
+
+function fmt(pos) {
+    return `(${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(2)})`;
+}
 
 function setFlying(bot, flying) {
     bot._client.write('abilities', { flags: flying ? FLAG_FLYING : 0 });
@@ -70,11 +76,16 @@ class GoalReachCell extends Goal {
 
 /**
  * 讓 cell 進入手搆得到的範圍：站著就搆得到就不動；不然起飛飛過去（浮在空中，要自己 endHover 落地）；
- * 伺服器不准飛（例如飛行時間用完）或飛不過去，就改用走的。
+ * 飛不過去（被擋住）就 /cgm 觀察者模式穿牆過去；都不行（例如飛行時間用完）才用走的。
  * @param {{topY?: number}} [nav] topY：藍圖最高的方塊 y，飛遠一點時從它上方 2 格繞過去
- * @returns {Promise<{ok: boolean, flying: boolean, reason?: string}>}
+ * @returns {Promise<{ok: boolean, flying: boolean, walked?: boolean, spectated?: boolean, reason?: string}>}
  */
 async function getWithinReach(bot, cell, isActive, nav = {}) {
+    if (spectator.isSpectator(bot)) {
+        // 例如上次切回來失敗、斷線重連後還在觀察者模式：觀察者模式放不了方塊
+        const left = await spectator.leave(bot, isActive);
+        if (!left.ok) return { ok: false, flying: false, reason: left.reason };
+    }
     if (canReachFrom(bot.entity.position, cell)) return { ok: true, flying: false };
     let flyReason = '伺服器現在不准飛';
     if (beginHover(bot)) {
@@ -85,9 +96,60 @@ async function getWithinReach(bot, cell, isActive, nav = {}) {
         if (!isActive()) return { ok: false, flying: false, reason: '已停止' };
         if (canReachFrom(bot.entity.position, cell)) return { ok: true, flying: false };
     }
+    let spectateReason = '';
+    if (spectator.available(bot)) {
+        const ghost = await spectateNear(bot, cell, isActive);
+        if (ghost.ok) return ghost;
+        if (!isActive()) return { ok: false, flying: false, reason: '已停止' };
+        spectateReason = `，${spectator.command()} 也不行（${ghost.reason}）`;
+    }
     const walk = await planAndWalk(bot, new GoalReachCell(cell), isActive);
     if (walk.ok && canReachFrom(bot.entity.position, cell)) return { ok: true, flying: false, walked: true };
-    return { ok: false, flying: false, reason: `飛不過去（${flyReason}），走也走不到（${walk.reason || '走完還是搆不到'}）` };
+    return { ok: false, flying: false, reason: `飛不過去（${flyReason}）${spectateReason}，走也走不到（${walk.reason || '走完還是搆不到'}）` };
+}
+
+/** 站在 feet 時腳下是實心方塊（不用飛就站得住）。 */
+function hasFloor(bot, feet) {
+    const below = bot.blockAt(feet.offset(0, -1, 0).floored());
+    return Boolean(below) && below.boundingBox === 'block';
+}
+
+/**
+ * /cgm 觀察者模式穿牆飛到 cell 旁邊：挑身體塞得下又搆得到的位置，優先「站得住」的（切回來不用再飛），
+ * 再來是正上方、離 BOT 近的。到了確認安全才切回來；落腳點懸空就切回來馬上懸停。
+ * @returns {Promise<{ok: boolean, flying: boolean, spectated?: boolean, reason?: string}>}
+ */
+async function spectateNear(bot, cell, isActive) {
+    const here = bot.entity.position.clone();
+    const spots = hoverSpots(bot, cell).map((spot) => ({ ...spot, standing: hasFloor(bot, spot.feet) }));
+    if (spots.length === 0) return { ok: false, flying: false, reason: `${cell} 旁邊沒有身體塞得下又搆得到的位置` };
+    const score = (spot) => (spot.standing ? 0 : 100) + spot.penalty + spot.feet.distanceTo(here);
+    spots.sort((a, b) => score(a) - score(b));
+    const spot = spots[0];
+
+    const since = Date.now();
+    if (!await spectator.enter(bot, isActive)) return { ok: false, flying: false, reason: '切不到觀察者模式' };
+    const moved = await spectator.moveThrough(bot, spot.feet, isActive);
+    const left = await spectator.leave(bot, isActive);
+    const seconds = ((Date.now() - since) / 1000).toFixed(1);
+    console.log(`👻 [建築] ${spectator.command()} 穿牆：${fmt(here)} → ${fmt(bot.entity.position)}，用了 ${seconds} 秒${moved.ok ? '' : `（${moved.reason}）`}`);
+    if (!left.ok) return { ok: false, flying: false, reason: left.reason };
+    if (!isActive()) return { ok: false, flying: false, reason: '已停止' };
+    if (!moved.ok) return { ok: false, flying: false, reason: moved.reason };
+    if (left.movedBack) return { ok: false, flying: false, reason: '切回來後被傳回別的地方' };
+
+    if (!spot.standing && beginHover(bot)) {
+        if (canReachFrom(bot.entity.position, cell)) return { ok: true, flying: true, spectated: true };
+        await endHover(bot);
+        return { ok: false, flying: false, reason: '穿牆過去後還是搆不到' };
+    }
+    if (!spot.standing) {
+        // 不能飛：會掉下去，掉完看看還搆不搆得到
+        await waitForCondition(() => bot.entity.onGround || bot.entity.isInWater, HOVER_CONFIG.landTimeoutMs);
+    }
+    return canReachFrom(bot.entity.position, cell)
+        ? { ok: true, flying: false, spectated: true }
+        : { ok: false, flying: false, reason: '穿牆過去後還是搆不到' };
 }
 
 /** 站在 feet（腳的位置）時身體會不會擋住 cell 那一格（擋住就放不下方塊）。 */
@@ -143,20 +205,21 @@ async function flyRoute(bot, route, isActive) {
     let ticks = 0;
     try {
         for (const point of route) {
-            while (bot.entity.position.distanceTo(point) > HOVER_CONFIG.arriveDistance || velocity.norm() > HOVER_CONFIG.arriveDistance) {
+            let arrived = bot.entity.position.distanceTo(point) <= HOVER_CONFIG.arriveDistance;
+            while (!arrived) {
                 if (!isActive()) return { ok: false, reason: '已停止' };
                 if (interrupted) return { ok: false, retry: true, reason: interrupted };
                 if (!canFly(bot)) return { ok: false, reason: '伺服器收回飛行權限' };
                 if (++ticks > HOVER_CONFIG.maxTicks) return { ok: false, reason: '飛太久還沒到' };
-                const step = flightTick(bot.entity.position, velocity, point);
-                const next = bot.entity.position.plus(step.move);
-                if (!isSpaceClear(bot, next)) {
-                    const block = findBlocking(bot, next);
-                    return { ok: false, retry: true, reason: `飛到 ${next.floored()} 會撞到${block ? ` ${block.name} ${block.pos}` : '方塊'}` };
+                const step = stepToward(bot.entity.position, velocity, point);
+                if (!isSpaceClear(bot, step.next)) {
+                    const block = findBlocking(bot, step.next);
+                    return { ok: false, retry: true, reason: `從 ${fmt(bot.entity.position)} 飛到 ${fmt(step.next)} 會撞到${block ? ` ${block.name} ${block.pos}` : '方塊'}` };
                 }
                 velocity = step.velocity;
+                arrived = step.arrived;
                 bot.entity.velocity.set(0, 0, 0);
-                bot.entity.position = next;
+                bot.entity.position = step.next;
                 await new Promise((resolve) => bot.once('physicsTick', resolve));
             }
         }
@@ -191,4 +254,4 @@ async function hoverNear(bot, cell, isActive, nav = {}) {
     return last || { ok: false, reason: `${cell} 旁邊沒有身體塞得下又搆得到的位置` };
 }
 
-module.exports = { GoalReachCell, beginHover, endHover, hoverNear, getWithinReach, canReachFrom, bodyOverlapsCell, hoverSpots, findBlocking, HOVER_CONFIG };
+module.exports = { GoalReachCell, beginHover, endHover, hoverNear, getWithinReach, spectateNear, hasFloor, canReachFrom, bodyOverlapsCell, hoverSpots, findBlocking, HOVER_CONFIG };

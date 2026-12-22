@@ -14,6 +14,7 @@ const { endHover, bodyOverlapsCell } = require('./hover');
 const { displayName } = require('./blockNames');
 const site = require('./site');
 const jobs = require('./jobs');
+const spectator = require('./spectator');
 
 const countItem = (bot, name) => materials.countItem(bot, name);
 
@@ -314,6 +315,16 @@ async function runBuild(bot, options, isActive, reply) {
 
     /** 一輪；回傳 false 代表整個全部蓋結束。 */
     async function buildRound(round) {
+        // 0. 上次 /cgm 沒切回來（斷線重連、被打死）就先切回來：觀察者模式拿不了材料、放不了方塊
+        if (spectator.isSpectator(bot)) {
+            const left = await spectator.leave(bot, isActive);
+            if (!isActive()) return false;
+            if (!left.ok) {
+                reply(`❌ 第 ${round} 輪切不出觀察者模式，停止：${left.reason}`);
+                return false;
+            }
+        }
+
         // 1. 材料
         if (placeLeft > 0 && countItem(bot, block) === 0) {
             const wanted = Number.isFinite(placeLeft) ? placeLeft : BUILD_CONFIG.fullInventory;

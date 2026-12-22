@@ -7,6 +7,7 @@ const { NOTE_BLOCK, displayName, isGravityBlock } = require('./blockNames');
 const { pause } = require('./site');
 
 function travelText(reach) {
+    if (reach.spectated) return '（/cgm 穿牆過去）';
     return reach.walked ? '（走過去）' : '';
 }
 

@@ -32,6 +32,8 @@ module.exports = {
         ],
         // 到工地後確保領地安全模式開著（不生怪）。/csafe 是開關切換：回覆含 offText 代表剛被關掉，會再送一次
         SAFE_MODE: { cmd: '/csafe', keyword: '安全模式', onText: '已開啟', offText: '已關閉', replyWaitMs: 4000 },
+        // 飛不過去時切觀察者模式穿牆的指令（開關切換；一樣消耗飛行時間，只在卡住時用）
+        SPECTATOR_CMD: '/cgm',
         TEST_COUNT: 5 // bp test 沒寫個數時做幾個
     },
 
