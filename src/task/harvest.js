@@ -38,7 +38,7 @@ const HARVEST_CONFIG = {
     rtpMovedDistance: 8     // 位置移動超過這麼遠才算傳送成功
 };
 
-// dig 遇到身上沒有挖得動的工具（例如稿子挖壞了）時對 bot 發出這個事件並停下；
+// dig 遇到身上沒有挖得動的工具（例如鎬子挖壞了）時對 bot 發出這個事件並停下；
 // 任務模式收到會回基地補給、從第一步重來，試跑收到會回報失敗。
 const NEED_TOOL_EVENT = 'taskNeedsTool';
 
@@ -192,7 +192,7 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: sta
             if (!current || !ids.includes(current.type)) continue; // 已經被別人採走或連帶掉落
             if (requireTool && !hasHarvestTool(bot, current)) {
                 haltBot(bot);
-                console.log(`🪓 [${label}] 身上沒有挖得動 ${current.name} 的工具（稿子壞了？），停止挖掘`);
+                console.log(`🪓 [${label}] 身上沒有挖得動 ${current.name} 的工具（鎬子壞了？），停止挖掘`);
                 bot.emit(NEED_TOOL_EVENT, { block: current.name });
                 stopHarvestLoop();
                 return;
@@ -318,7 +318,7 @@ function isUnderFeet(bot, block) {
 
 /**
  * 身上有沒有能「採到」這個方塊的工具：方塊沒限定工具（harvestTools 為空）就算有。
- * 例如地獄石、終界石要稿子，徒手挖得掉但不會掉東西，也慢很多。
+ * 例如地獄石、終界石要鎬子，徒手挖得掉但不會掉東西，也慢很多。
  */
 function hasHarvestTool(bot, block) {
     const tools = block.harvestTools;

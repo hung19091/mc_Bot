@@ -34,7 +34,7 @@ test('moveOffhandToInventory：左手的玄武岩移到背包空格（伺服器�
     assert.strictEqual(bot.inventory.selectedItem, null);
 });
 
-test('moveOffhandToInventory：左手空的不動；核心物資（稿子、牛排…）也移回背包，補給檢查和挑工具才看得到', async () => {
+test('moveOffhandToInventory：左手空的不動；核心物資（鎬子、牛排…）也移回背包，補給檢查和挑工具才看得到', async () => {
     assert.strictEqual(await moveOffhandToInventory(createBot(null)), true);
     const bot = createBot({ name: 'iron_pickaxe', count: 1 });
     assert.strictEqual(await moveOffhandToInventory(bot), true);

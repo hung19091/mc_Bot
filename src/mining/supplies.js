@@ -39,7 +39,7 @@ async function withdrawFromChest(chest, matcher, wantedCount, label) {
     return amount;
 }
 
-/** 這次補給要幾格空位：缺的鏟子、稿子各 1 格；牛排放不進現有的那疊就再 1 格。 */
+/** 這次補給要幾格空位：缺的鏟子、鎬子各 1 格；牛排放不進現有的那疊就再 1 格。 */
 function slotsNeededForSupplies(bot) {
     let slots = (hasItem(bot, 'shovel') ? 0 : 1) + (hasItem(bot, 'pickaxe') ? 0 : 1);
     const steaks = bot.inventory.items().filter((item) => item.name === 'cooked_beef');

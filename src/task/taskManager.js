@@ -36,7 +36,7 @@ const state = {
     abandonedKey: null  // 卡住但跳不掉的任務：任務換掉之前不再重跑步驟
 };
 
-// 補給後還是很快又缺工具（箱子裡的稿子挖不動、一直壞），就停下來讓主人處理
+// 補給後還是很快又缺工具（箱子裡的鎬子挖不動、一直壞），就停下來讓主人處理
 const RESUPPLY_MIN_INTERVAL_MS = 5 * 60 * 1000;
 
 // 伺服器回「[任務] 您沒有任務跳過次數了！」時的關鍵字
@@ -137,7 +137,7 @@ function installToolWatcher(bot, isActive) {
     const onNeedTool = ({ block, tool }) => {
         if (!isActive()) return;
         if (tool) {
-            // harvest 指定的工具（例如剪刀）壞了：不用補稿子，從第一步重來，開頭的 take 步驟會再去借一把
+            // harvest 指定的工具（例如剪刀）壞了：不用補鎬子，從第一步重來，開頭的 take 步驟會再去借一把
             console.log(`✂️ [任務] ${tool} 壞了（採 ${block} 要用），從第一步重新開始（take 步驟會再去借）`);
             state.resupplyRequested = { tool };
         } else {
@@ -526,7 +526,7 @@ async function restartAfterDeath(bot, borrowed, isActive, notices) {
 }
 
 /**
- * 工具壞了：回基地從裝備區補稿子（和挖土模式同一套補給）。補不到、或補完很快又缺，就關掉任務模式並私訊主人。
+ * 工具壞了：回基地從裝備區補鎬子（和挖土模式同一套補給）。補不到、或補完很快又缺，就關掉任務模式並私訊主人。
  * @returns {Promise<boolean>} 補好了可以重來
  */
 async function resupplyTools(bot, isActive, request = true) {
@@ -543,7 +543,7 @@ async function resupplyTools(bot, isActive, request = true) {
     }
     if (request.tool) return true; // 從第一步重來時 take 步驟會去借
     if (tooSoon) {
-        const text = `🪓 剛補給完工具，${RESUPPLY_MIN_INTERVAL_MS / 60000} 分鐘內又挖不動了（裝備區的稿子可能挖不動這種方塊），已關閉任務模式，請檢查。`;
+        const text = `🪓 剛補給完工具，${RESUPPLY_MIN_INTERVAL_MS / 60000} 分鐘內又挖不動了（裝備區的鎬子可能挖不動這種方塊），已關閉任務模式，請檢查。`;
         console.log(`📨 [任務] ${text}`);
         notifyMaster(bot, text);
         stopTaskLoop();
@@ -552,7 +552,7 @@ async function resupplyTools(bot, isActive, request = true) {
     const supplied = await checkAndSupply(bot, { isCancelled: () => !isActive() });
     if (!isActive()) return false;
     if (!supplied) {
-        const text = '🪓 挖掘工具壞了，但回裝備區補不到稿子（原因見上一則私訊），已關閉任務模式，處理好後再私訊 task。';
+        const text = '🪓 挖掘工具壞了，但回裝備區補不到鎬子（原因見上一則私訊），已關閉任務模式，處理好後再私訊 task。';
         console.log(`📨 [任務] ${text}`);
         notifyMaster(bot, text);
         stopTaskLoop();

@@ -85,7 +85,7 @@ async function runTaskTest(bot, rule, seconds, reply) {
     } finally {
         bot.removeListener(NEED_TOOL_EVENT, onNeedTool);
     }
-    if (!failure && needTool) failure = `身上沒有挖得動 ${needTool} 的工具（任務模式會回基地補稿子再重來）`;
+    if (!failure && needTool) failure = `身上沒有挖得動 ${needTool} 的工具（任務模式會回基地補鎬子再重來）`;
 
     stopWorkers();
     haltBot(bot);

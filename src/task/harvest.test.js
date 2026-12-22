@@ -197,7 +197,7 @@ test('hasFruit：甜莓叢 age 2 以上、螢光莓藤 berries=true 才有果實
     for (const b of states) assert.strictEqual(hasFruit(b, registry), String(b.getProperties().berries) === 'true');
 });
 
-test('hasHarvestTool：地獄石要稿子才採得到，沒限定工具的方塊一律算有', () => {
+test('hasHarvestTool：地獄石要鎬子才採得到，沒限定工具的方塊一律算有', () => {
     const { hasHarvestTool } = require('./harvest');
     const netherrack = Block.fromStateId(registry.blocksByName.netherrack.minStateId, 0);
     const potatoes = blockAtAge('potatoes', 7);
