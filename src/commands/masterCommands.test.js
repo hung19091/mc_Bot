@@ -130,3 +130,81 @@ test('notify：預設關閉，主動私訊不送；私訊 notify 切換，回覆
     assert.match(chats.pop(), /已關閉主動私訊/); // 關閉的回覆照樣送
     setMasterNotify(false);
 });
+
+// ---------- 全部蓋結束後：回基地，等一下自動開始任務模式 ----------
+
+function withAfterBuild(fn) {
+    return async () => {
+        const config = require('../../config');
+        const saved = config.BUILD.AFTER_BUILD;
+        config.BUILD.AFTER_BUILD = { warpBase: true, taskDelayMs: 30 };
+        const s = stubs();
+        try {
+            await fn(s, config);
+        } finally {
+            config.BUILD.AFTER_BUILD = saved;
+            s.restore();
+        }
+    };
+}
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('全部蓋結束：回基地，等一下自動開始任務模式', withAfterBuild(async ({ calls, chats, bot }, config) => {
+    const { afterBuildEnded } = require('./masterCommands');
+    afterBuildEnded(bot, 'build');
+    assert.strictEqual(chats[0], config.WARP_BASE_COMMAND);
+    assert.ok(chats.some((t) => t.includes('秒後自動開始任務模式')));
+    assert.deepStrictEqual(calls, []); // 還在待機
+    await wait(80);
+    assert.deepStrictEqual(calls, ['startTask']);
+}));
+
+test('全部蓋結束：測試（bp test）結束不回基地；待機中主人下指令就取消，查詢類指令不取消', withAfterBuild(async ({ calls, chats, bot }) => {
+    const { afterBuildEnded, handleChatMessage } = require('./masterCommands');
+    afterBuildEnded(bot, 'test');
+    assert.deepStrictEqual(chats, []);
+
+    const pm = (text) => handleChatMessage(bot, `[HIRO_QQX -> 你] ${text}`, 'system');
+    afterBuildEnded(bot, 'build');
+    pm('board');      // 查詢：不取消
+    pm('bp status');  // 查詢：不取消
+    await wait(80);
+    assert.deepStrictEqual(calls, ['startTask']);
+
+    calls.length = 0;
+    taskManager.stopTaskLoop();
+    calls.length = 0;
+    afterBuildEnded(bot, 'build');
+    pm('stop');       // 主人要它停：取消
+    await wait(80);
+    assert.ok(!calls.includes('startTask'));
+}));
+
+test('全部蓋結束：建築模式自己結束才通知；bp stop 停下的不通知', async () => {
+    const buildMode = require('../build/buildMode');
+    const events = [];
+    buildMode.onJobEnded((e) => events.push(e.kind));
+    buildMode.useBlueprint({ file: 't', dimension: 'the_end', placement: { origin: [0, 0, 0] }, counts: {}, blocks: new Map() });
+    const bot = { entity: { position: { x: 0, y: 0, z: 0 } }, on() { }, removeListener() { }, chat() { } };
+    const config = require('../../config');
+    const savedAfter = config.BUILD.AFTER_BUILD;
+    config.BUILD.AFTER_BUILD = null; // 這裡只測通知，不排「自動開始任務模式」
+    try {
+        buildMode.startBuild(bot, { all: true }, () => { }); // 藍圖裡沒有會放的方塊 → 自己結束
+        await wait(20);
+        assert.deepStrictEqual(events, ['build']);
+
+        buildMode.useBlueprint(null);
+        const savedDir = config.BUILD.LITEMATICA_CONFIG_DIR;
+        config.BUILD.LITEMATICA_CONFIG_DIR = __dirname; // 讀藍圖要等一下也沒關係：馬上 stop
+        buildMode.startBuild(bot, { all: true }, () => { });
+        buildMode.stopBuild();
+        await wait(20);
+        config.BUILD.LITEMATICA_CONFIG_DIR = savedDir;
+        assert.deepStrictEqual(events, ['build']); // stop 的那次沒通知
+    } finally {
+        buildMode.useBlueprint(null);
+        config.BUILD.AFTER_BUILD = savedAfter;
+    }
+});

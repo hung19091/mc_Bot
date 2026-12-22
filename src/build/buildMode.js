@@ -47,6 +47,17 @@ const state = {
     crashes: []      // 全部蓋出錯自動重來的時間
 };
 
+const endedListeners = [];
+
+/**
+ * 工作自己結束時通知（蓋完、出錯、缺料停下…）。主人 stop、斷線（stopBuild）和出錯後要自動重來的不通知。
+ * 建築模式不認識任務模式：結束後要做什麼由 commands 註冊。
+ * @param {(event: {bot: any, kind: 'test'|'build', options: any}) => void} listener
+ */
+function onJobEnded(listener) {
+    endedListeners.push(listener);
+}
+
 function isBuildRunning() {
     return state.running;
 }
@@ -118,7 +129,16 @@ function startJob(bot, kind, options, reply) {
             state.running = false;
             state.bot = null;
             console.log('🏗️ [建築] 建築模式結束。');
-            if (!restart) return;
+            if (!restart) {
+                for (const listener of endedListeners) {
+                    try {
+                        listener({ bot, kind, options });
+                    } catch (err) {
+                        console.error('❌ [建築] 結束後的處理出錯：', err);
+                    }
+                }
+                return;
+            }
             setTimeout(() => {
                 // 這段時間主人下了別的指令（generation 變了）或斷線，就不重來
                 if (state.generation === generation && !state.running && bot.entity) startJob(bot, kind, options, reply);
@@ -595,6 +615,7 @@ function finishBuild(reply, name, job, failures) {
 module.exports = {
     BUILD_CONFIG,
     isBuildRunning,
+    onJobEnded,
     currentJob,
     startTest,
     startBuild,

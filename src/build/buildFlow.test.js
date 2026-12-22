@@ -17,6 +17,9 @@ const { handleBuildCommand } = require('./buildCommands');
 
 const key = (p) => `${p.x},${p.y},${p.z}`;
 
+// 這裡的全部蓋都是假的：結束後不要排「回基地、自動開始任務模式」（那個在 masterCommands.test.js 測）
+config.BUILD.AFTER_BUILD = null;
+
 /** 暫時改掉物件上的幾個值，回傳還原函式。 */
 function override(target, values) {
     const saved = {};

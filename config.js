@@ -34,6 +34,8 @@ module.exports = {
         SAFE_MODE: { cmd: '/csafe', keyword: '安全模式', onText: '已開啟', offText: '已關閉', replyWaitMs: 4000 },
         // 飛不過去時切觀察者模式穿牆的指令（開關切換；一樣消耗飛行時間，只在卡住時用）
         SPECTATOR_CMD: '/cgm',
+        // 全部蓋自己結束後（蓋完、出錯、缺料停下…，主人 stop 的不算）：先 WARP_BASE_COMMAND 回基地，等 taskDelayMs 自動開始任務模式
+        AFTER_BUILD: { warpBase: true, taskDelayMs: 60 * 1000 },
         TEST_COUNT: 5 // bp test 沒寫個數時做幾個
     },
 

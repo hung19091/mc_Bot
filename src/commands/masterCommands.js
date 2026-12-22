@@ -53,6 +53,52 @@ function dumpSidebar(bot) {
 // storage 指令（沒在挖土時）回基地存倉的編號：主人又下了別的指令就換號，存到一半的那次停下、不接回任務
 let storeRun = 0;
 
+// 全部蓋結束後「回基地、等一下自動開始任務模式」的計時器；主人下了會動到工作的指令就取消
+let afterBuildTimer = null;
+// 不會動到工作的指令（查詢、設定），不取消上面的計時器
+const PASSIVE_COMMANDS = new Set(['board', 'here', 'notify', 'reload', 'payme', 'sethome']);
+
+function cancelAfterBuild(reason) {
+  if (!afterBuildTimer) return;
+  clearTimeout(afterBuildTimer);
+  afterBuildTimer = null;
+  console.log(`⏹️ [建築] 取消「自動開始任務模式」：${reason}`);
+}
+
+/**
+ * 全部蓋自己結束（蓋完、出錯、缺料停下…）：回基地，等一下自動開始任務模式。
+ * 測試（bp test）結束不動，讓主人驗收；主人 stop、斷線不會走到這裡（建築模式不通知）。
+ * @param {import('mineflayer').Bot} bot
+ */
+function afterBuildEnded(bot, kind) {
+  const settings = config.BUILD.AFTER_BUILD;
+  if (kind !== 'build' || !settings || !bot.entity) return;
+  cancelAfterBuild('又結束了一次');
+  if (settings.warpBase) {
+    console.log(`🏠 [建築] 全部蓋結束，回基地：${config.WARP_BASE_COMMAND}`);
+    bot.chat(config.WARP_BASE_COMMAND);
+  }
+  const seconds = Math.round(settings.taskDelayMs / 1000);
+  replyMaster(bot, `🏠 建築模式結束${settings.warpBase ? '，回基地' : ''}，${seconds} 秒後自動開始任務模式（這段時間私訊 stop 或其他指令就取消）。`);
+  const storeAtSchedule = storeRun;
+  afterBuildTimer = setTimeout(() => {
+    afterBuildTimer = null;
+    if (!bot.entity) return;
+    const busy = taskManager.isTaskLoopRunning() || fsm.state.isLoopRunning || buildMode.isBuildRunning() || storeRun !== storeAtSchedule;
+    if (busy) {
+      console.log('⏹️ [建築] 已經在做別的事，不自動開始任務模式');
+      return;
+    }
+    console.log('📋 [建築] 建築模式結束後待機完畢，自動開始任務模式');
+    taskManager.startTaskLoop(bot);
+    replyMaster(bot, '📋 自動開始任務模式（私訊 task 或 stop 可關閉）。');
+  }, settings.taskDelayMs);
+  if (afterBuildTimer.unref) afterBuildTimer.unref(); // 不因為這個計時器讓程式關不掉
+  if (typeof bot.once === 'function') bot.once('end', () => cancelAfterBuild('斷線'));
+}
+
+buildMode.onJobEnded(({ bot, kind }) => afterBuildEnded(bot, kind));
+
 /** 挖土、任務、建築互斥：切到其他工作前先關掉任務模式（含試跑）與建築模式，也取消進行中的 storage 存倉。 */
 function stopTaskMode() {
   storeRun += 1;
@@ -312,6 +358,10 @@ function handleChatMessage(bot, msg, position) {
   if (!parsed) return;
 
   console.log(`📨 [指令] 主人私訊：${parsed.text}`);
+  // 主人下了會動到工作的指令（bp status 只是查詢），就不自動開始任務模式
+  if (!PASSIVE_COMMANDS.has(parsed.command) && !(parsed.command === 'bp' && /^status\b/i.test(String(parsed.args || '').trim()))) {
+    cancelAfterBuild(`主人私訊 ${parsed.text}`);
+  }
 
   switch (parsed.command) {
     case 'go':
@@ -391,4 +441,4 @@ function handleChatMessage(bot, msg, position) {
   }
 }
 
-module.exports = { handleChatMessage, replyMaster, announceTaskReload, storeNow, payMaster, PAY_CONFIG };
+module.exports = { handleChatMessage, replyMaster, announceTaskReload, storeNow, payMaster, PAY_CONFIG, afterBuildEnded, cancelAfterBuild };
