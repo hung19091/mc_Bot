@@ -112,23 +112,59 @@ test('材料站：紅石用地上的紅石粉找（地板上面那層也算）�
     assert.match(findMaterialBox(bot, 'note_block').reason, /找不到/);
 });
 
-test('bp build：只支援音階盒；bp 音階盒 等於全部蓋', async () => {
+test('bp build：沒寫或「全部」蓋 BOT 會放的全部；可以指定一種或好幾種；打錯不開工', async () => {
     const buildMode = require('./buildMode');
-    const { handleBuildCommand } = require('./buildCommands');
+    const { handleBuildCommand, parseBuildArgs } = require('./buildCommands');
+    assert.deepStrictEqual(parseBuildArgs([]), { all: true });
+    assert.deepStrictEqual(parseBuildArgs(['全部']), { all: true });
+    assert.deepStrictEqual(parseBuildArgs(['音階盒']), { block: 'note_block' });
+    assert.deepStrictEqual(parseBuildArgs(['石頭', '玻璃', '石']), { blocks: ['stone', 'glass'] });
+    assert.match(parseBuildArgs(['紅石']).error, /不認得「紅石」/);
+
     const saved = buildMode.startBuild;
     const started = [];
-    buildMode.startBuild = (bot, options) => { started.push(options.block); return true; };
+    buildMode.startBuild = (bot, options) => { started.push(options); return true; };
     try {
         const replies = [];
         const hooks = { reply: (t) => replies.push(t), stopOtherModes: () => replies.push('stopOthers') };
-        await handleBuildCommand({}, 'build 沙子', hooks);
+        await handleBuildCommand({}, 'build 紅石', hooks);
         assert.deepStrictEqual(started, []);
-        assert.match(replies.pop(), /只支援音階盒/);
+        assert.match(replies.pop(), /不認得/);
         await handleBuildCommand({}, '音階盒', hooks);
         await handleBuildCommand({}, 'build', hooks);
-        assert.deepStrictEqual(started, ['note_block', 'note_block']);
+        await handleBuildCommand({}, '全部', hooks);
+        await handleBuildCommand({}, 'build 沙子 泥土', hooks);
+        assert.deepStrictEqual(started, [{ block: 'note_block' }, { all: true }, { all: true }, { blocks: ['sand', 'dirt'] }]);
         assert.ok(replies.includes('stopOthers'));
+        await handleBuildCommand({}, '亂打', hooks);
+        assert.match(replies.pop(), /bp 指令/);
     } finally {
         buildMode.startBuild = saved;
     }
+});
+
+test('全部蓋要做哪些：全部 = 藍圖裡 BOT 會放的（音階盒第一，其他照數量），不會放的列給主人', () => {
+    const { resolveBuildBlocks } = require('./buildMode');
+    const bp = { counts: { stone: 50, note_block: 10, repeater: 7, glass: 80, redstone_wire: 30 } };
+    assert.deepStrictEqual(resolveBuildBlocks(bp, { all: true }), {
+        blocks: ['note_block', 'glass', 'stone'],
+        unsupported: ['repeater', 'redstone_wire'],
+        absent: []
+    });
+    assert.deepStrictEqual(resolveBuildBlocks(bp, { blocks: ['stone', 'sand'] }), { blocks: ['stone'], unsupported: [], absent: ['sand'] });
+});
+
+test('分配背包：空格輪流一組一組給還缺的材料，不超過還要放的數量', () => {
+    const { allocateMaterials } = require('./buildMode');
+    const bot = {
+        items: [{ name: 'stone', count: 10 }],
+        inventory: { items: () => bot.items, emptySlotCount: () => 5 },
+        registry: { itemsByName: {} }
+    };
+    // 石頭還要 30（身上 10 → 再拿 20，一組）、玻璃要很多、泥土要 3
+    assert.deepStrictEqual(allocateMaterials(bot, [{ block: 'stone', need: 30 }, { block: 'glass', need: 1000 }, { block: 'dirt', need: 3 }]), [
+        { block: 'stone', count: 20 },
+        { block: 'glass', count: 192 }, // 剩下 3 格都給玻璃
+        { block: 'dirt', count: 3 }
+    ]);
 });

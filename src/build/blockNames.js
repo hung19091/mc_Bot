@@ -43,8 +43,20 @@ function isGravityBlock(id) {
     return GRAVITY_BLOCKS.has(id) || id.endsWith('_concrete_powder');
 }
 
+/** BOT 會不會放這種方塊（全部蓋時，不會的列給主人自己蓋）。 */
+function isBuildable(id) {
+    return id === NOTE_BLOCK || Object.prototype.hasOwnProperty.call(SIMPLE_BLOCKS, id);
+}
+
+/** 主人打「全部」：全部蓋藍圖裡 BOT 會放的所有方塊。 */
+const ALL_WORDS = ['全部', '全', 'all'];
+
+function isAllWord(word) {
+    return ALL_WORDS.includes(String(word).trim().toLowerCase());
+}
+
 function supportedText() {
     return ['音階盒', ...Object.values(SIMPLE_BLOCKS).map((aliases) => aliases[0])].join('、');
 }
 
-module.exports = { resolveBlockName, displayName, isGravityBlock, supportedText, NOTE_BLOCK, SIMPLE_BLOCKS };
+module.exports = { resolveBlockName, displayName, isGravityBlock, isBuildable, isAllWord, supportedText, NOTE_BLOCK, SIMPLE_BLOCKS };

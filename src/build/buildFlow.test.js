@@ -511,6 +511,111 @@ test('全部蓋：材料站沒貨了先私訊補貨，身上的蓋完才停', as
     }
 });
 
+/**
+ * 假工地（好幾種材料）：cells 是 [x, y, 方塊]；stock 是材料站每種材料還有幾個（沒寫 = 沒貨），每趟最多拿 count。
+ */
+function fakeMultiSite({ cells, stock, counts }) {
+    const remaining = new Map(cells.map(([x, y, block]) => [`${x},${y}`, { x, y, block }]));
+    const s = { inv: {}, trips: [], order: [] };
+    const restores = [
+        override(materials, {
+            countItem: (bot, name) => s.inv[name] || 0,
+            fetchMaterial: async (bot, name, count, active, { warp } = {}) => {
+                if (warp !== false) s.trips.push([]);
+                s.trips[s.trips.length - 1].push(name);
+                const got = Math.min(count, stock[name] || 0);
+                stock[name] = (stock[name] || 0) - got;
+                s.inv[name] = (s.inv[name] || 0) + got;
+                return got > 0 ? { ok: true, got } : { ok: false, got: 0, reason: `材料站的 ${name} 界伏盒是空的，請補貨` };
+            }
+        }),
+        override(site, { arriveAtSite: async () => ({ ok: true }), isAtSite: () => true }),
+        override(jobs, {
+            planJob: (bot, bp, { block }) => {
+                const mine = [...remaining.values()].filter((c) => c.block === block);
+                return {
+                    summary: `${block} 剩 ${mine.length}`,
+                    pool: mine.map((c) => ({ pos: new Vec3(c.x, c.y, 0), action: 'place' })),
+                    placeLeft: mine.length,
+                    done: 0,
+                    total: mine.length,
+                    label: (t) => `${block}(${t.pos.x},${t.pos.y})`,
+                    buildOne: async (b, t) => {
+                        s.inv[block] -= 1;
+                        remaining.delete(`${t.pos.x},${t.pos.y}`);
+                        s.order.push(`${block}(${t.pos.x},${t.pos.y})`);
+                        return { ok: true, text: '' };
+                    }
+                };
+            }
+        })
+    ];
+    const bp = fakeBlueprint([]);
+    bp.counts = counts;
+    buildMode.useBlueprint(bp);
+    return { s, remaining, restore: () => { restores.forEach((r) => r()); buildMode.useBlueprint(null); } };
+}
+
+async function runOptionsToEnd(bot, options) {
+    const replies = [];
+    buildMode.startBuild(bot, options, (text) => replies.push(text));
+    const deadline = Date.now() + 3000;
+    while (buildMode.isBuildRunning() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+    assert.ok(!buildMode.isBuildRunning(), '全部蓋應該自己結束');
+    return replies;
+}
+
+test('全部蓋全部方塊：缺貨的材料先跳過、蓋其他的；補貨後接著蓋；只剩缺貨的就停下列出來', async () => {
+    const stock = { stone: 100, note_block: 0 };
+    const { s, remaining, restore } = fakeMultiSite({
+        cells: [[1, 1, 'stone'], [2, 1, 'stone'], [3, 1, 'note_block'], [4, 1, 'note_block']],
+        stock,
+        counts: { stone: 2, note_block: 2, repeater: 5 }
+    });
+    const restoreFetch = override(materials, {
+        fetchMaterial: (() => {
+            const inner = materials.fetchMaterial;
+            return async (...args) => {
+                // 第二趟去之前主人補了 1 個音階盒
+                if (s.trips.length === 1 && args[4] && args[4].warp !== false) stock.note_block = 1;
+                return inner(...args);
+            };
+        })()
+    });
+    try {
+        const replies = await runOptionsToEnd(buildBot(), { all: true });
+        assert.ok(replies.some((t) => t.includes('還不會放') && t.includes('repeater 5')));
+        // 第一趟：音階盒沒貨 → 私訊、跳過，先蓋石頭
+        assert.deepStrictEqual(s.trips[0], ['note_block', 'stone']); // 一趟拿兩種，只傳送一次
+        assert.ok(replies.some((t) => t.includes('音階盒缺貨') && t.includes('先跳過')));
+        assert.deepStrictEqual(s.order.slice(0, 2), ['stone(1,1)', 'stone(2,1)']);
+        // 第二趟：補了 1 個 → 蓋 1 個；第三趟又沒了 → 只剩缺貨的，停下列出來
+        assert.ok(replies.some((t) => t.includes('音階盒補貨了')));
+        assert.deepStrictEqual([...remaining.values()].map((c) => c.block), ['note_block']);
+        assert.ok(replies.some((t) => t.includes('拿不到材料') && t.includes('停止')));
+        assert.ok(replies.some((t) => t.includes('其他能蓋的都蓋好了') && t.includes('缺：音階盒')));
+    } finally {
+        restoreFetch();
+        restore();
+    }
+});
+
+test('全部蓋：同一直排先蓋下面再蓋上面，其他照遠近', async () => {
+    const { s, restore } = fakeMultiSite({
+        cells: [[0, 3, 'stone'], [0, 2, 'stone'], [0, 1, 'stone'], [5, 1, 'stone']],
+        stock: { stone: 100 },
+        counts: { stone: 4 }
+    });
+    try {
+        const bot = buildBot();
+        bot.entity.position = new Vec3(0.5, 4, 3); // 在那一排的上面
+        await runOptionsToEnd(bot, { all: true });
+        assert.deepStrictEqual(s.order, ['stone(0,1)', 'stone(0,2)', 'stone(0,3)', 'stone(5,1)']);
+    } finally {
+        restore();
+    }
+});
+
 test('戴南瓜：頭上空著、背包有南瓜才戴', async () => {
     const equipped = [];
     const bot = {

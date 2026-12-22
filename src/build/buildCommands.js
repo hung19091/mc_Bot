@@ -3,19 +3,19 @@
 //   bp check          只看不動：現場跟藍圖比對（吻合度、音階盒各種狀況）
 //   bp test [方塊] [個數] [懸空]  測試模式：只做一種方塊（沒寫是音階盒），做完個數（預設 config.BUILD.TEST_COUNT）就停；
 //                                 加「懸空」只做底下還沒蓋的。例：bp test、bp test 沙子 1、bp test 5 懸空
-//   bp build [方塊]   全部蓋：一輪一輪拿材料、蓋到藍圖裡這種方塊全部完成（目前只支援音階盒）。bp 音階盒 也可以
+//   bp build [方塊…]  全部蓋：一輪一輪拿材料、蓋到藍圖裡這些方塊全部完成。
+//                     沒寫方塊、或寫「全部」：藍圖裡 BOT 會放的全部；缺貨的材料先跳過、蓋其他的。
+//                     例：bp build、bp 全部、bp build 音階盒、bp 音階盒、bp build 石頭 玻璃
 //   bp status         目前進度
 //   bp stop           停止建築模式（stop 也會停）
 const config = require('../../config');
 const buildMode = require('./buildMode');
 const { describeBlueprint } = require('./blueprint');
 const { errorMessage } = require('../core/utils');
-const { resolveBlockName, supportedText, displayName, NOTE_BLOCK } = require('./blockNames');
+const { resolveBlockName, supportedText, NOTE_BLOCK, isAllWord } = require('./blockNames');
 
 const USAGE = 'bp 指令：bp load [關鍵字]（讀 Litematica 投影）、bp check（比對現場，不動手）、bp test [方塊] [個數] [懸空]（只做一種方塊，沒寫是音階盒，例：bp test 沙子 1）、'
-    + 'bp build 音階盒（全部蓋，也可以打 bp 音階盒）、bp status（進度）、bp stop';
-// 全部蓋目前支援的方塊（普通方塊主人自己蓋，BOT 專攻要調音的音階盒）
-const BUILD_BLOCKS = new Set([NOTE_BLOCK]);
+    + 'bp build [方塊…]（全部蓋；沒寫或寫「全部」是 BOT 會放的全部，例：bp 全部、bp 音階盒、bp build 石頭 玻璃）、bp status（進度）、bp stop';
 const MAX_TEST_COUNT = 64;
 
 const FLOATING_WORDS = ['懸空', 'air', 'float'];
@@ -46,14 +46,27 @@ function parseTestArgs(words) {
     return { block: block || NOTE_BLOCK, count, onlyFloating };
 }
 
-/** 開始全部蓋 block（解析不到的名稱、還不支援的方塊回覆主人）。 */
-function startFullBuild(bot, block, typed, { reply, stopOtherModes }) {
-    if (!block) {
-        reply(`不認得「${typed}」。全部蓋目前只支援音階盒。`);
-        return;
+/**
+ * 全部蓋後面的方塊名稱 → 選項。沒寫或「全部」→ { all: true }；一種 → { block }；好幾種 → { blocks }。
+ * @returns {{all?: boolean, block?: string, blocks?: string[], error?: string}}
+ */
+function parseBuildArgs(words) {
+    const list = words.filter(Boolean);
+    if (list.length === 0 || (list.length === 1 && isAllWord(list[0]))) return { all: true };
+    const blocks = [];
+    for (const word of list) {
+        const id = resolveBlockName(word);
+        if (!id) return { error: `不認得「${word}」。全部蓋可以用：全部、${supportedText()}` };
+        if (!blocks.includes(id)) blocks.push(id);
     }
-    if (!BUILD_BLOCKS.has(block)) {
-        reply(`全部蓋目前只支援音階盒（${displayName(block)}可以用 bp test ${displayName(block)} 個數 測試）。`);
+    return blocks.length === 1 ? { block: blocks[0] } : { blocks };
+}
+
+/** 開始全部蓋（名稱打錯回覆主人）。 */
+function startFullBuild(bot, words, { reply, stopOtherModes }) {
+    const options = parseBuildArgs(words);
+    if (options.error) {
+        reply(options.error);
         return;
     }
     if (buildMode.isBuildRunning()) {
@@ -61,7 +74,7 @@ function startFullBuild(bot, block, typed, { reply, stopOtherModes }) {
         return;
     }
     stopOtherModes();
-    buildMode.startBuild(bot, { block }, reply);
+    buildMode.startBuild(bot, options, reply);
 }
 
 /**
@@ -105,11 +118,9 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
                 buildMode.startTest(bot, parsed, reply);
                 return;
             }
-            case 'build': {
-                const block = rest.length > 0 ? resolveBlockName(rest.join('')) : NOTE_BLOCK;
-                startFullBuild(bot, block, rest.join(' '), { reply, stopOtherModes });
+            case 'build':
+                startFullBuild(bot, rest, { reply, stopOtherModes });
                 return;
-            }
             case 'status': {
                 const progress = buildMode.getProgress();
                 reply(buildMode.isBuildRunning() ? `🏗️ 建築模式進行中：${progress}` : `建築模式沒在跑。${progress ? `上次：${progress}` : ''}`);
@@ -120,10 +131,10 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
                 reply('收到，已停止建築模式。');
                 return;
             default: {
-                // bp 音階盒：直接當成全部蓋
-                const block = sub ? resolveBlockName(sub) : null;
-                if (block && rest.length === 0) {
-                    startFullBuild(bot, block, sub, { reply, stopOtherModes });
+                // bp 音階盒、bp 全部、bp 石頭 玻璃：直接當成全部蓋
+                const words = [sub, ...rest];
+                if (sub && (isAllWord(sub) || resolveBlockName(sub)) && !parseBuildArgs(words).error) {
+                    startFullBuild(bot, words, { reply, stopOtherModes });
                     return;
                 }
                 reply(USAGE);
@@ -135,4 +146,4 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
     }
 }
 
-module.exports = { handleBuildCommand, parseTestArgs, USAGE };
+module.exports = { handleBuildCommand, parseTestArgs, parseBuildArgs, USAGE };

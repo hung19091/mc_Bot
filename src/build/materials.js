@@ -149,18 +149,24 @@ async function waitForNextBox(bot, boxPos, isActive) {
  * 去材料站拿 count 個 name（背包放不下就拿到滿）。
  * 卸盒機：一盒拿空後會彈出下一盒（新盒子保證有貨），所以拿空時原地等最多 nextBoxWaitMs，看到新盒子彈出就通過，
  * 材料還不夠才打開新盒子繼續拿；等不到就回傳 restock，請主人補貨。已經拿到一些的話仍算成功，先拿去蓋。
- * @returns {Promise<{ok: boolean, got: number, reason?: string, restock?: string}>}
+ * 一趟拿好幾種材料時，第二種起傳 { warp: false }（已經在材料站了，不用再傳送）。
+ * @returns {Promise<{ok: boolean, got: number, reason?: string, restock?: string, atStation?: boolean}>}
+ *   atStation：false 代表根本沒到材料站（傳送失敗、已停止），這趟其他材料也不用拿了
  */
-async function fetchMaterial(bot, name, count, isActive) {
+async function fetchMaterial(bot, name, count, isActive, { warp: doWarp = true } = {}) {
     const { warp, standY } = station();
     const before = countItem(bot, name);
     const goalTotal = before + count;
-    console.log(`📦 [建築] 去材料站拿 ${name} × ${count}（身上 ${before}）：${warp}`);
-    bot.chat(warp);
-    await waitForCondition(() => !isActive(), config.TELEPORT_WAIT_MS, () => false, 200);
-    if (!isActive()) return { ok: false, got: 0, reason: '已停止' };
+    if (doWarp) {
+        console.log(`📦 [建築] 去材料站拿 ${name} × ${count}（身上 ${before}）：${warp}`);
+        bot.chat(warp);
+        await waitForCondition(() => !isActive(), config.TELEPORT_WAIT_MS, () => false, 200);
+    } else {
+        console.log(`📦 [建築] 接著拿 ${name} × ${count}（身上 ${before}）`);
+    }
+    if (!isActive()) return { ok: false, got: 0, reason: '已停止', atStation: false };
     if (Math.abs(bot.entity.position.y - standY) > STATION_CONFIG.teleportCheckY) {
-        return { ok: false, got: 0, reason: `傳送後在 Y=${Math.floor(bot.entity.position.y)}，不是材料站的 Y=${standY}（${warp} 沒成功？）` };
+        return { ok: false, got: 0, atStation: false, reason: `傳送後在 Y=${Math.floor(bot.entity.position.y)}，不是材料站的 Y=${standY}（${warp} 沒成功？）` };
     }
 
     const found = findMaterialBox(bot, name);

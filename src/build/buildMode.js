@@ -3,7 +3,8 @@
 //
 // 兩種做法：
 //   測試（bp test）：做指定個數就停，讓主人驗收
-//   全部蓋（bp build）：一輪一輪做到藍圖裡這種方塊全部完成：拿滿材料 → 到工地 → 蓋到材料用完 → 回去拿……
+//   全部蓋（bp build）：一輪一輪做到藍圖裡這些方塊全部完成（可以好幾種一起）：拿材料 → 到工地 → 蓋到身上的材料都用完 → 回去拿……
+//                      缺貨的材料先跳過、蓋其他的，每趟回材料站都再試一次
 // 每一輪都重新比對現場，所以斷線、死掉、主人幫忙蓋了一些，都能直接接著做。
 const config = require('../../config');
 const { haltBot, errorMessage, waitForCondition } = require('../core/utils');
@@ -11,7 +12,7 @@ const { loadBlueprint, describeBlueprint, posKey } = require('./blueprint');
 // materials、site、jobs 用模組物件呼叫（materials.fetchMaterial…），測試才換得掉
 const materials = require('./materials');
 const { endHover, bodyOverlapsCell } = require('./hover');
-const { displayName } = require('./blockNames');
+const { displayName, isBuildable, NOTE_BLOCK } = require('./blockNames');
 const site = require('./site');
 const jobs = require('./jobs');
 const spectator = require('./spectator');
@@ -93,7 +94,7 @@ function startJob(bot, kind, options, reply) {
     state.progress = '剛開始';
     const generation = ++state.generation;
     const isActive = () => state.running && state.generation === generation && Boolean(bot.entity);
-    const what = kind === 'test' ? `測試${displayName(options.block)} ${options.count} 個` : `全部蓋${displayName(options.block)}`;
+    const what = kind === 'test' ? `測試${displayName(options.block)} ${options.count} 個` : `全部蓋${options.all ? '全部方塊' : (options.blocks || [options.block]).map(displayName).join('、')}`;
     console.log(`🏗️ [建築] 建築模式啟動：${what}${options.onlyFloating ? '（只做懸空的）' : ''}`);
     const run = kind === 'test' ? runTest : runBuild;
     let restart = false;
@@ -266,27 +267,104 @@ async function runTest(bot, options, isActive, reply) {
 }
 
 /**
- * 全部蓋：一輪一輪做到完成。
- *   1. 還有要放的、身上又沒材料了，就去材料站拿滿（第一輪不知道還差多少，也先拿滿）
+ * 這次全部蓋要做哪些方塊。options.all：藍圖裡 BOT 會放的全部（音階盒排第一，其他照數量多到少）；
+ * 不然是 options.blocks（或單一的 options.block）裡藍圖有的。
+ * @returns {{blocks: string[], unsupported: string[], absent: string[]}}
+ *   unsupported：藍圖裡有、但 BOT 不會放的（主人自己蓋）；absent：指定了但藍圖裡沒有的
+ */
+function resolveBuildBlocks(bp, options) {
+    if (options.all) {
+        const blocks = Object.keys(bp.counts).filter(isBuildable)
+            .sort((a, b) => ((b === NOTE_BLOCK) - (a === NOTE_BLOCK)) || (bp.counts[b] - bp.counts[a]));
+        return { blocks, unsupported: Object.keys(bp.counts).filter((b) => !isBuildable(b)), absent: [] };
+    }
+    const wanted = options.blocks || [options.block];
+    return { blocks: wanted.filter((b) => bp.counts[b]), unsupported: [], absent: wanted.filter((b) => !bp.counts[b]) };
+}
+
+function buildName(options, blocks) {
+    if (options.all) return '全部方塊';
+    return blocks.map(displayName).join('、');
+}
+
+/**
+ * 背包空格平均分給還缺的材料（一次給一組，輪流給），回傳這趟每種要拿幾個。
+ * @param {{block: string, need: number}[]} needs need：還要放幾個（不知道就 Infinity）
+ */
+function allocateMaterials(bot, needs) {
+    let slots = bot.inventory.emptySlotCount();
+    const stackSize = (b) => (bot.registry.itemsByName[b] && bot.registry.itemsByName[b].stackSize) || 64;
+    const plan = needs.map(({ block, need }) => {
+        const short = Math.max(0, need - countItem(bot, block));
+        return { block, short, stacks: Math.ceil(short / stackSize(block)), count: 0 };
+    });
+    while (slots > 0 && plan.some((p) => p.stacks > 0)) {
+        for (const p of plan) {
+            if (slots === 0) break;
+            if (p.stacks <= 0) continue;
+            p.stacks -= 1;
+            p.count += stackSize(p.block);
+            slots -= 1;
+        }
+    }
+    return plan.filter((p) => p.count > 0).map((p) => ({ block: p.block, count: Math.min(p.count, p.short) }));
+}
+
+/**
+ * 從 pool 挑下一個：BOT 正站在裡面的格子排最後；同一直排下面還沒蓋的先不蓋上面（由下往上，免得懸空、沙子掉、把下面封住）；
+ * 剩下的挑最近的。
+ */
+function takeNext(bot, pool) {
+    const here = bot.entity.position;
+    const pending = new Set(pool.filter((t) => t.action === 'place').map((t) => posKey(t.pos.x, t.pos.y, t.pos.z)));
+    let best = -1;
+    let bestScore = null;
+    pool.forEach((t, i) => {
+        const inside = bodyOverlapsCell(here, t.pos) ? 1 : 0;
+        const waiting = pending.has(posKey(t.pos.x, t.pos.y - 1, t.pos.z)) ? 1 : 0;
+        const score = [inside, waiting, t.pos.distanceTo(here)];
+        if (!bestScore || score[0] < bestScore[0] || (score[0] === bestScore[0] && (score[1] < bestScore[1] || (score[1] === bestScore[1] && score[2] < bestScore[2])))) {
+            best = i;
+            bestScore = score;
+        }
+    });
+    return pool.splice(best, 1)[0];
+}
+
+/**
+ * 全部蓋：一輪一輪做到完成（可以同時蓋好幾種材料）。
+ *   1. 剩下要做的格子，身上的材料一個都做不了（或剛開始身上什麼都沒有），就去材料站一趟：背包平均分給還缺的材料；
+ *      拿不到的材料（沒貨、沒有樣品）私訊主人、先跳過，下一趟再試；一種都沒拿到就停下
  *   2. 到工地（第一輪和傳送後確認安全模式）、比對現場
- *   3. 由近到遠做；材料用完、離開工地（死掉、被傳走）就結束這一輪
+ *   3. 只做身上有材料的格子，由下往上、由近到遠；某種材料用完就跳過那種，全部做不了就結束這一輪
  *   4. 回報進度，下一輪
  * 同一格失敗 maxFailuresPerCell 次就跳過，全部做完後列出來。
  * 被打死：這一輪中斷，重生後從 1 重新開始（材料掉了會再去拿、傳送後再確認安全模式）。
  */
 async function runBuild(bot, options, isActive, reply) {
-    const { block } = options;
-    const name = displayName(block);
     const bp = state.blueprint || await reloadBlueprint();
-    if (!bp.counts[block]) {
-        reply(`藍圖 ${bp.file} 裡沒有${name}。`);
+    const { blocks, unsupported, absent } = resolveBuildBlocks(bp, options);
+    const name = buildName(options, blocks);
+    if (blocks.length === 0) {
+        reply(options.all ? `藍圖 ${bp.file} 裡沒有 BOT 會放的方塊。` : `藍圖 ${bp.file} 裡沒有${absent.map(displayName).join('、')}。`);
         return;
     }
+    const multi = blocks.length > 1;
     reply(`🏗️ 開始全部蓋${name}：${bp.file}，原點 (${bp.placement.origin.join(', ')}) ${bp.dimension}。私訊 bp status 看進度、bp stop 停止。`);
+    if (multi) reply(`要蓋：${blocks.map((b) => `${displayName(b)} ${bp.counts[b]}`).join('、')}`);
+    if (unsupported.length > 0) {
+        const list = unsupported.sort((a, b) => bp.counts[b] - bp.counts[a]).map((b) => `${b} ${bp.counts[b]}`);
+        reply(`🙋 BOT 還不會放、要你蓋的：${list.join('、')}`);
+    }
+    if (absent.length > 0) reply(`藍圖裡沒有${absent.map(displayName).join('、')}，略過。`);
 
     const failures = new Map(); // 格子 → { count, reason, label }
     const isSkipped = (t) => (failures.get(posKey(t.pos.x, t.pos.y, t.pos.z)) || { count: 0 }).count >= BUILD_CONFIG.maxFailuresPerCell;
-    let placeLeft = Infinity; // 上一輪比對時還要放幾個（決定拿多少材料）
+    const missing = new Map(); // 缺貨的材料 → 原因（拿到了就刪掉）
+    const carried = () => blocks.reduce((sum, b) => sum + countItem(bot, b), 0);
+    const workable = (t) => t.action !== 'place' || countItem(bot, t.block) > 0;
+    // 上一輪結束時還沒做的格子（決定要不要去拿材料、拿哪些）；還沒比對過是 null
+    let remaining = null;
     let firstRound = true;
     let idleRounds = 0;
     let doneTotal = 0;
@@ -313,6 +391,57 @@ async function runBuild(bot, options, isActive, reply) {
         deaths.remove();
     }
 
+    /** 比對現場，列出所有材料要做的格子（每格標上 block）。 */
+    function planAll() {
+        const parts = blocks.map((block) => ({ block, job: jobs.planJob(bot, bp, { ...options, block }) }));
+        const byBlock = new Map(parts.map((p) => [p.block, p.job]));
+        return {
+            summary: parts.map((p) => (multi ? `【${displayName(p.block)}】${p.job.summary}` : p.job.summary)).join(' '),
+            pool: parts.flatMap((p) => p.job.pool.map((t) => ({ ...t, block: p.block }))).filter((t) => !isSkipped(t)),
+            done: parts.reduce((sum, p) => sum + p.job.done, 0),
+            total: parts.reduce((sum, p) => sum + p.job.total, 0),
+            label: (t) => byBlock.get(t.block).label(t),
+            buildOne: (b, t, active) => byBlock.get(t.block).buildOne(b, t, active)
+        };
+    }
+
+    /**
+     * 去材料站一趟。
+     * @returns {Promise<{ok: boolean, reason?: string}>} ok：拿到東西了（或身上本來就有能做的）
+     */
+    async function restock(round) {
+        const needs = remaining
+            ? blocks.map((block) => ({ block, need: remaining.filter((t) => t.block === block && t.action === 'place').length })).filter((n) => n.need > 0)
+            : blocks.map((block) => ({ block, need: multi ? bp.counts[block] : Infinity }));
+        const wants = allocateMaterials(bot, needs);
+        if (wants.length === 0) return { ok: false, reason: '背包沒有空位放材料' };
+        const shortText = wants.map((w) => `${displayName(w.block)} ${w.count}`).join('、');
+        reply(multi ? `去材料站拿：${shortText}` : `身上${name} ${countItem(bot, blocks[0])} 個，去材料站拿。`);
+        const reasons = [];
+        let warp = true;
+        for (const { block, count } of wants) {
+            const got = await materials.fetchMaterial(bot, block, count, isActive, { warp });
+            if (!isActive()) return { ok: false, reason: '已停止' };
+            if (got.atStation === false) return { ok: false, reason: got.reason };
+            warp = false;
+            const have = countItem(bot, block);
+            if (got.got > 0) {
+                if (missing.has(block)) reply(`📦 ${displayName(block)}補貨了，接著蓋。`);
+                missing.delete(block);
+                // 材料站快沒貨了：私訊主人補貨（不受 notify 開關影響）；身上的先拿去蓋
+                if (got.restock) reply(`📦 ${got.restock}（身上有 ${have} 個，先拿去蓋）`);
+                continue;
+            }
+            const reason = got.reason || got.restock || '沒拿到';
+            reasons.push(multi ? `${displayName(block)}：${reason}` : reason);
+            if (multi && !missing.has(block)) reply(`📦 ${displayName(block)}缺貨（${reason}），先跳過，蓋其他的。`);
+            missing.set(block, reason);
+        }
+        const canWork = remaining ? remaining.some(workable) : carried() > 0;
+        if (!canWork) return { ok: false, reason: reasons.join('｜') || '沒拿到材料' };
+        return { ok: true };
+    }
+
     /** 一輪；回傳 false 代表整個全部蓋結束。 */
     async function buildRound(round) {
         // 0. 上次 /cgm 沒切回來（斷線重連、被打死）就先切回來：觀察者模式拿不了材料、放不了方塊
@@ -325,14 +454,15 @@ async function runBuild(bot, options, isActive, reply) {
             }
         }
 
-        // 1. 材料
-        if (placeLeft > 0 && countItem(bot, block) === 0) {
-            const wanted = Number.isFinite(placeLeft) ? placeLeft : BUILD_CONFIG.fullInventory;
-            const material = await ensureMaterial(bot, block, wanted, isActive, reply);
+        // 1. 材料：剩下的格子身上的材料都做不了（剛開始：身上什麼都沒有）才去拿
+        const needTrip = remaining ? remaining.length > 0 && !remaining.some(workable) : carried() === 0;
+        if (needTrip) {
+            const material = await restock(round);
             if (!isActive()) return false;
             if (deaths.died()) return true; // 去拿材料的路上被打死，重來
             if (!material.ok) {
                 reply(`❌ 第 ${round} 輪拿不到材料，停止：${material.reason}`);
+                if (multi && missing.size > 0) reply(`其他能蓋的都蓋好了。缺：${[...missing.keys()].map(displayName).join('、')}，補貨後再 bp build。`);
                 return false;
             }
         }
@@ -348,18 +478,17 @@ async function runBuild(bot, options, isActive, reply) {
         }
         firstRound = false;
 
-        const job = jobs.planJob(bot, bp, options);
-        const pool = job.pool.filter((t) => !isSkipped(t));
-        placeLeft = pool.filter((t) => t.action === 'place').length;
+        const job = planAll();
         console.log(`🔍 [建築] 第 ${round} 輪：${job.summary}`);
-        if (pool.length === 0) {
+        if (job.pool.length === 0) {
             finishBuild(reply, name, job, failures);
             return false;
         }
+        const pool = job.pool.filter(workable);
 
-        // 3. 由近到遠做
+        // 3. 由下往上、由近到遠做（身上沒有的材料先跳過）
         let doneThisRound = 0;
-        let endReason = '這輪能做的都做完了';
+        let endReason = pool.length > 0 ? '這輪能做的都做完了' : '身上的材料都用不上';
         try {
             while (pool.length > 0) {
                 if (!isActive()) return false;
@@ -371,10 +500,13 @@ async function runBuild(bot, options, isActive, reply) {
                     endReason = `我不在工地了（離藍圖 ${Math.round(site.distanceToSite(bot, bp))} 格，死掉或被傳走？）`;
                     break;
                 }
-                const target = takeNearest(bot, pool);
-                if (target.action === 'place' && countItem(bot, block) === 0) {
-                    endReason = `${name}用完了`;
-                    break;
+                const target = takeNext(bot, pool);
+                if (!workable(target)) {
+                    // 這種材料用完了：同種的都先拿掉，繼續做其他材料
+                    console.log(`📦 [建築] ${displayName(target.block)}用完了${multi ? '，先做其他材料' : ''}`);
+                    for (let i = pool.length - 1; i >= 0; i--) if (pool[i].block === target.block && pool[i].action === 'place') pool.splice(i, 1);
+                    endReason = multi ? '身上的材料用完了' : `${name}用完了`;
+                    continue;
                 }
                 const label = job.label(target);
                 const result = await job.buildOne(bot, target, isActive);
@@ -392,10 +524,9 @@ async function runBuild(bot, options, isActive, reply) {
                 }
                 doneThisRound += 1;
                 doneTotal += 1;
-                if (target.action === 'place') placeLeft = Math.max(0, placeLeft - 1);
                 console.log(`🧱 [建築] ✅ ${label}${result.text}`);
                 if (doneTotal % BUILD_CONFIG.progressLogEvery === 0) {
-                    setProgress(`第 ${round} 輪進行中：這次開工已做 ${doneTotal} 個，這輪大約還要放 ${placeLeft} 個，身上剩 ${countItem(bot, block)} 個`);
+                    setProgress(`第 ${round} 輪進行中：這次開工已做 ${doneTotal} 個，這輪還能做 ${pool.length} 個，身上材料剩 ${carried()} 個`);
                 }
             }
         } finally {
@@ -403,12 +534,15 @@ async function runBuild(bot, options, isActive, reply) {
         }
 
         // 4. 回報這一輪（重新比對：主人可能也在蓋）
-        const after = jobs.planJob(bot, bp, options);
+        const after = planAll();
+        remaining = after.pool;
+        const placeLeft = remaining.filter((t) => t.action === 'place').length;
         const skippedCount = [...failures.values()].filter((f) => f.count >= BUILD_CONFIG.maxFailuresPerCell).length;
+        const missingText = missing.size > 0 ? `，缺貨先跳過：${[...missing.keys()].map(displayName).join('、')}` : '';
         setProgress(`第 ${round} 輪結束（${endReason}）：這輪做了 ${doneThisRound} 個，${name}正確 ${after.done}/${after.total}，`
-            + `還要放 ${after.placeLeft} 個，跳過 ${skippedCount} 個，身上剩 ${countItem(bot, block)} 個`);
+            + `還要放 ${placeLeft} 個，跳過 ${skippedCount} 個，身上${multi ? '材料' : ''}剩 ${carried()} 個${missingText}`);
         reply(`📊 ${state.progress}`);
-        placeLeft = after.pool.filter((t) => t.action === 'place' && !isSkipped(t)).length;
+        if (multi) console.log(`🔍 [建築] ${after.summary}`);
 
         idleRounds = doneThisRound > 0 ? 0 : idleRounds + 1;
         if (idleRounds >= BUILD_CONFIG.maxIdleRounds && !deaths.died()) {
@@ -446,6 +580,8 @@ module.exports = {
     useBlueprint,
     getProgress,
     wearPumpkin,
+    allocateMaterials,
+    resolveBuildBlocks,
     inspect: (...args) => site.inspect(...args),
     describeInspect: (...args) => site.describeInspect(...args),
     isAtSite: (...args) => site.isAtSite(...args),
