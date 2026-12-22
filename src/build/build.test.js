@@ -119,7 +119,8 @@ test('bp build：沒寫或「全部」蓋 BOT 會放的全部；可以指定一�
     assert.deepStrictEqual(parseBuildArgs(['全部']), { all: true });
     assert.deepStrictEqual(parseBuildArgs(['音階盒']), { block: 'note_block' });
     assert.deepStrictEqual(parseBuildArgs(['石頭', '玻璃', '石']), { blocks: ['stone', 'glass'] });
-    assert.match(parseBuildArgs(['紅石']).error, /不認得「紅石」/);
+    assert.match(parseBuildArgs(['比較器']).error, /不認得「比較器」/);
+    assert.deepStrictEqual(parseBuildArgs(['紅石粉', '中繼器']), { blocks: ['redstone_wire', 'repeater'] });
 
     const saved = buildMode.startBuild;
     const started = [];
@@ -127,7 +128,7 @@ test('bp build：沒寫或「全部」蓋 BOT 會放的全部；可以指定一�
     try {
         const replies = [];
         const hooks = { reply: (t) => replies.push(t), stopOtherModes: () => replies.push('stopOthers') };
-        await handleBuildCommand({}, 'build 紅石', hooks);
+        await handleBuildCommand({}, 'build 比較器', hooks);
         assert.deepStrictEqual(started, []);
         assert.match(replies.pop(), /不認得/);
         await handleBuildCommand({}, '音階盒', hooks);
@@ -145,10 +146,10 @@ test('bp build：沒寫或「全部」蓋 BOT 會放的全部；可以指定一�
 
 test('全部蓋要做哪些：全部 = 藍圖裡 BOT 會放的（音階盒第一，其他照數量），不會放的列給主人', () => {
     const { resolveBuildBlocks } = require('./buildMode');
-    const bp = { counts: { stone: 50, note_block: 10, repeater: 7, glass: 80, redstone_wire: 30 } };
+    const bp = { counts: { stone: 50, note_block: 10, comparator: 7, glass: 80, redstone_wire: 30, rail: 9 } };
     assert.deepStrictEqual(resolveBuildBlocks(bp, { all: true }), {
-        blocks: ['note_block', 'glass', 'stone'],
-        unsupported: ['repeater', 'redstone_wire'],
+        blocks: ['note_block', 'glass', 'stone', 'redstone_wire'],
+        unsupported: ['comparator', 'rail'],
         absent: []
     });
     assert.deepStrictEqual(resolveBuildBlocks(bp, { blocks: ['stone', 'sand'] }), { blocks: ['stone'], unsupported: [], absent: ['sand'] });

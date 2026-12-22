@@ -570,7 +570,7 @@ test('全部蓋全部方塊：缺貨的材料先跳過、蓋其他的；補貨�
     const { s, remaining, restore } = fakeMultiSite({
         cells: [[1, 1, 'stone'], [2, 1, 'stone'], [3, 1, 'note_block'], [4, 1, 'note_block']],
         stock,
-        counts: { stone: 2, note_block: 2, repeater: 5 }
+        counts: { stone: 2, note_block: 2, comparator: 5 }
     });
     const restoreFetch = override(materials, {
         fetchMaterial: (() => {
@@ -584,7 +584,7 @@ test('全部蓋全部方塊：缺貨的材料先跳過、蓋其他的；補貨�
     });
     try {
         const replies = await runOptionsToEnd(buildBot(), { all: true });
-        assert.ok(replies.some((t) => t.includes('還不會放') && t.includes('repeater 5')));
+        assert.ok(replies.some((t) => t.includes('還不會放') && t.includes('comparator 5')));
         // 第一趟：音階盒沒貨 → 私訊、跳過，先蓋石頭
         assert.deepStrictEqual(s.trips[0], ['note_block', 'stone']); // 一趟拿兩種，只傳送一次
         assert.ok(replies.some((t) => t.includes('音階盒缺貨') && t.includes('先跳過')));

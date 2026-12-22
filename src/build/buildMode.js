@@ -12,12 +12,13 @@ const { loadBlueprint, describeBlueprint, posKey } = require('./blueprint');
 // materials、site、jobs 用模組物件呼叫（materials.fetchMaterial…），測試才換得掉
 const materials = require('./materials');
 const { endHover, bodyOverlapsCell } = require('./hover');
-const { displayName, isBuildable, NOTE_BLOCK } = require('./blockNames');
+const { displayName, isBuildable, itemForBlock, NOTE_BLOCK } = require('./blockNames');
 const site = require('./site');
 const jobs = require('./jobs');
 const spectator = require('./spectator');
 
-const countItem = (bot, name) => materials.countItem(bot, name);
+// 傳方塊名稱就好：紅石粉在身上是 redstone 物品，這裡會換算
+const countItem = (bot, block) => materials.countItem(bot, itemForBlock(block));
 
 const BUILD_CONFIG = {
     maxFailuresPerCell: 2,    // 同一格失敗這麼多次就跳過，最後列給主人
@@ -186,7 +187,7 @@ async function ensureMaterial(bot, block, wanted, isActive, reply) {
     const have = countItem(bot, block);
     if (have >= wanted) return { ok: true };
     reply(`身上${displayName(block)} ${have} 個，去材料站拿。`);
-    const got = await materials.fetchMaterial(bot, block, wanted - have, isActive);
+    const got = await materials.fetchMaterial(bot, itemForBlock(block), wanted - have, isActive);
     if (!isActive()) return { ok: false, reason: '已停止' };
     // 材料站沒貨了：私訊主人補貨（不受 notify 開關影響）；身上還有就先拿去蓋，用完才停
     if (got.restock) reply(`📦 ${got.restock}（身上有 ${countItem(bot, block)} 個${countItem(bot, block) > 0 ? '，先拿去蓋' : ''}）`);
@@ -293,7 +294,7 @@ function buildName(options, blocks) {
  */
 function allocateMaterials(bot, needs) {
     let slots = bot.inventory.emptySlotCount();
-    const stackSize = (b) => (bot.registry.itemsByName[b] && bot.registry.itemsByName[b].stackSize) || 64;
+    const stackSize = (b) => (bot.registry.itemsByName[itemForBlock(b)] && bot.registry.itemsByName[itemForBlock(b)].stackSize) || 64;
     const plan = needs.map(({ block, need }) => {
         const short = Math.max(0, need - countItem(bot, block));
         return { block, short, stacks: Math.ceil(short / stackSize(block)), count: 0 };
@@ -420,7 +421,7 @@ async function runBuild(bot, options, isActive, reply) {
         const reasons = [];
         let warp = true;
         for (const { block, count } of wants) {
-            const got = await materials.fetchMaterial(bot, block, count, isActive, { warp });
+            const got = await materials.fetchMaterial(bot, itemForBlock(block), count, isActive, { warp });
             if (!isActive()) return { ok: false, reason: '已停止' };
             if (got.atStation === false) return { ok: false, reason: got.reason };
             warp = false;

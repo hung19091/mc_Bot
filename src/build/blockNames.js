@@ -14,6 +14,12 @@ const SIMPLE_BLOCKS = {
     blue_wool: ['藍色羊毛']
 };
 
+// 紅石類：要放在撐得住的方塊上面；中繼器要轉方向、調延遲。物品名稱和方塊不一樣的寫在 item
+const REDSTONE_BLOCKS = {
+    redstone_wire: { names: ['紅石粉', '紅石', '紅石線', 'redstone'], item: 'redstone' },
+    repeater: { names: ['中繼器', '紅石中繼器'], item: 'repeater' }
+};
+
 const NOTE_BLOCK = 'note_block';
 const NOTE_ALIASES = ['音階盒', '音符盒', 'note', 'noteblock'];
 
@@ -27,7 +33,10 @@ const GRAVITY_BLOCKS = new Set(['sand', 'red_sand', 'gravel']);
 function resolveBlockName(word) {
     const text = String(word).trim().toLowerCase().replace(/^minecraft:/, '');
     if (text === NOTE_BLOCK || NOTE_ALIASES.includes(text)) return NOTE_BLOCK;
-    if (SIMPLE_BLOCKS[text]) return text;
+    if (SIMPLE_BLOCKS[text] || REDSTONE_BLOCKS[text]) return text;
+    for (const [id, { names }] of Object.entries(REDSTONE_BLOCKS)) {
+        if (names.includes(text)) return id;
+    }
     for (const [id, aliases] of Object.entries(SIMPLE_BLOCKS)) {
         if (aliases.includes(text)) return id;
     }
@@ -36,6 +45,7 @@ function resolveBlockName(word) {
 
 function displayName(id) {
     if (id === NOTE_BLOCK) return '音階盒';
+    if (REDSTONE_BLOCKS[id]) return REDSTONE_BLOCKS[id].names[0];
     return SIMPLE_BLOCKS[id] ? SIMPLE_BLOCKS[id][0] : id;
 }
 
@@ -45,7 +55,16 @@ function isGravityBlock(id) {
 
 /** BOT 會不會放這種方塊（全部蓋時，不會的列給主人自己蓋）。 */
 function isBuildable(id) {
-    return id === NOTE_BLOCK || Object.prototype.hasOwnProperty.call(SIMPLE_BLOCKS, id);
+    return id === NOTE_BLOCK || Object.prototype.hasOwnProperty.call(SIMPLE_BLOCKS, id) || Object.prototype.hasOwnProperty.call(REDSTONE_BLOCKS, id);
+}
+
+function isRedstoneBlock(id) {
+    return Object.prototype.hasOwnProperty.call(REDSTONE_BLOCKS, id);
+}
+
+/** 方塊要用身上哪種物品放（紅石粉 → redstone），其他跟方塊同名。 */
+function itemForBlock(id) {
+    return (REDSTONE_BLOCKS[id] && REDSTONE_BLOCKS[id].item) || id;
 }
 
 /** 主人打「全部」：全部蓋藍圖裡 BOT 會放的所有方塊。 */
@@ -56,7 +75,7 @@ function isAllWord(word) {
 }
 
 function supportedText() {
-    return ['音階盒', ...Object.values(SIMPLE_BLOCKS).map((aliases) => aliases[0])].join('、');
+    return ['音階盒', ...Object.values(SIMPLE_BLOCKS).map((aliases) => aliases[0]), ...Object.values(REDSTONE_BLOCKS).map((b) => b.names[0])].join('、');
 }
 
-module.exports = { resolveBlockName, displayName, isGravityBlock, isBuildable, isAllWord, supportedText, NOTE_BLOCK, SIMPLE_BLOCKS };
+module.exports = { resolveBlockName, displayName, isGravityBlock, isBuildable, isRedstoneBlock, itemForBlock, isAllWord, supportedText, NOTE_BLOCK, SIMPLE_BLOCKS, REDSTONE_BLOCKS };

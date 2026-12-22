@@ -3,7 +3,8 @@ const { surveyNoteBlocks, describeNoteSurvey, isAirBelow } = require('./survey')
 const { endHover, getWithinReach } = require('./hover');
 const { placeNoteBlock, tuneNoteBlock, readNote } = require('./noteBlock');
 const { surveySimpleBlocks, describeSimpleSurvey, placeSimpleBlock, describeStateProblem } = require('./simpleBlock');
-const { NOTE_BLOCK, displayName, isGravityBlock } = require('./blockNames');
+const { surveyRedstone, describeRedstoneSurvey, placeRedstone, setRepeaterDelay, describeFacingProblem } = require('./redstoneBlock');
+const { NOTE_BLOCK, displayName, isGravityBlock, isRedstoneBlock } = require('./blockNames');
 const { pause } = require('./site');
 
 function travelText(reach) {
@@ -72,6 +73,34 @@ async function buildOneSimple(bot, target, isActive, nav = {}) {
 }
 
 /**
+ * 放一個紅石粉／中繼器：搆不到就飛過去，中繼器轉向後放，趁還浮著調延遲，再落地；不能飛就走過去。
+ * 只要調延遲的中繼器（action 'tune'）直接過去右鍵。
+ * @returns {Promise<{ok: boolean, text?: string, reason?: string}>}
+ */
+async function buildOneRedstone(bot, target, isActive, nav = {}) {
+    const reach = await getWithinReach(bot, target.pos, isActive, nav);
+    if (!reach.ok) return reach;
+    let method = ' 重調';
+    let clicks = 0;
+    try {
+        if (target.action === 'place') {
+            const placed = await placeRedstone(bot, target);
+            if (!placed.ok) return placed;
+            method = placed.method === 'air' ? ' 隔空放' : ' 點底下放';
+        }
+        if (target.name === 'repeater' && isActive()) {
+            const tuned = await setRepeaterDelay(bot, target.pos, target.props.delay, isActive);
+            if (!tuned.ok) return tuned;
+            clicks = tuned.clicks;
+        }
+    } finally {
+        if (reach.flying) await endHover(bot);
+    }
+    const delayText = target.name === 'repeater' ? `、延遲 ${target.props.delay}（按 ${clicks} 下）` : '';
+    return { ok: true, text: `${method}${delayText}${travelText(reach)}${describeFacingProblem(bot, target)}` };
+}
+
+/**
  * 依現場比對列出要做的格子。
  * @returns {{summary: string, pool: any[], placeLeft: number, done: number, total: number, label: Function, buildOne: Function}}
  *   placeLeft：還要放幾個（要用材料的）；done：已經正確的個數
@@ -94,6 +123,26 @@ function planJob(bot, bp, { block, onlyFloating = false }) {
             buildOne: (b, t, active) => buildOneNote(b, t, active, nav)
         };
     }
+    if (isRedstoneBlock(block)) {
+        const survey = surveyRedstone(bot, bp, block);
+        // 紅石類不能懸空放（底下要撐得住），所以「只做懸空的」沒有東西可做
+        const places = onlyFloating ? [] : survey.placeable;
+        const label = (t) => (block === 'repeater'
+            ? `(${t.pos.x}, ${t.pos.y}, ${t.pos.z}) ${displayName(block)} ${t.props.facing} 延遲${t.props.delay}`
+            : `(${t.pos.x}, ${t.pos.y}, ${t.pos.z}) ${displayName(block)}`);
+        return {
+            summary: describeRedstoneSurvey(survey, displayName(block)),
+            pool: [
+                ...(onlyFloating ? [] : survey.retune.map((t) => ({ ...t, action: 'tune' }))),
+                ...places.map((t) => ({ ...t, action: 'place' }))
+            ],
+            placeLeft: places.length,
+            done: survey.ok.length,
+            total: survey.total,
+            label,
+            buildOne: (b, t, active) => buildOneRedstone(b, t, active, nav)
+        };
+    }
     const survey = surveySimpleBlocks(bot, bp, block);
     const places = onlyFloating ? survey.floating : [...survey.placeable, ...survey.floating];
     return {
@@ -107,4 +156,4 @@ function planJob(bot, bp, { block, onlyFloating = false }) {
     };
 }
 
-module.exports = { planJob, buildOneNote, buildOneSimple };
+module.exports = { planJob, buildOneNote, buildOneSimple, buildOneRedstone };
