@@ -166,6 +166,15 @@ file: src/core/utils.js
 at: function notifyMaster
 ```
 
+## 長訊息會切成好幾則
+
+打錯指令時 BOT 會回整段指令說明。分流伺服器限制每則訊息 768 bytes，中文一個字 3 bytes，超過不是被擋下，而是整個連線被踢掉（實測：「Cannot receive string longer than 768 (got 778 bytes)」）。mineflayer 只會切一般聊天，不會切 `/` 開頭的指令，所以私訊主人的訊息一律先切段：每段加上 `/m 主人 ` 後不超過 700 bytes、240 字，盡量在「、」「；」這類標點後面斷開。
+
+```code
+file: src/core/utils.js
+at: function splitChatText
+```
+
 ## test：不等任務出現，直接試跑一條規則
 新寫的規則不用等側邊欄真的抽到那個任務。私訊 `test 甜莓 30`：BOT 會在 tasks.js 找 match 含「甜莓」的規則，照步驟實際跑 30 秒（沒寫秒數就是 60 秒），時間到就停、把借來的東西放回去、回家，再私訊結果。試跑期間會先關掉挖土與任務模式，私訊 `stop` 可以中止。
 

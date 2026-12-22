@@ -5,7 +5,7 @@ const fsm = require('../mining/fsm');
 const taskManager = require('../task/taskManager');
 const { tossAllItems } = require('../core/items');
 const { readSidebar } = require('../core/scoreboard');
-const { toMinecraftAngles, setMasterNotify, isMasterNotifyEnabled, notifyMaster } = require('../core/utils');
+const { toMinecraftAngles, setMasterNotify, isMasterNotifyEnabled, notifyMaster, chatToMaster } = require('../core/utils');
 const { reloadTaskRules, describeReload } = require('../task/taskRules');
 const { parseMasterMessage, isMasterTeleportRequest } = require('./chatCommands');
 const { setHome } = require('./homes');
@@ -20,7 +20,7 @@ const { handleBuildCommand } = require('../build/buildCommands');
 const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）、payme 數字（執行 /pay 主人 數字，轉帳給主人）、notify [on|off]（開關 BOT 主動私訊你，預設關閉）、bp（建築模式，單打 bp 看用法）';
 
 function replyMaster(bot, text) {
-  bot.chat(`/m ${config.MY_MASTER_ID} ${text}`);
+  chatToMaster(bot, text); // 太長會切段：超過 768 bytes 會被伺服器踢下線
 }
 
 /**

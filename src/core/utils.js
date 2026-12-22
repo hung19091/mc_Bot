@@ -78,13 +78,57 @@ function isMasterNotifyEnabled() {
     return masterNotifyEnabled;
 }
 
+// 一則聊天／指令的上限：原版 256 字；分流伺服器（BungeeCord）另外限制 768 bytes，中文一個字 3 bytes，
+// 超過會直接被踢下線（實測：Cannot receive string longer than 768 (got 778 bytes)）。mineflayer 不會切 / 開頭的指令，要自己切。
+const CHAT_LIMIT = { chars: 240, bytes: 700 };
+const SPLIT_AFTER = new Set(['、', '，', '；', '。', '｜', '）', ' ', ',', ';']);
+
+/**
+ * 把一段文字切成好幾段，每段加上 prefix 後都不超過 CHAT_LIMIT（字數和 UTF-8 bytes 都算）。
+ * 盡量在標點（、，；。｜）後面斷；換行也會斷開。
+ * @returns {string[]}
+ */
+function splitChatText(text, prefix = '') {
+    const charBudget = CHAT_LIMIT.chars - prefix.length;
+    const byteBudget = CHAT_LIMIT.bytes - Buffer.byteLength(prefix, 'utf8');
+    const parts = [];
+    for (const line of String(text).split('\n')) {
+        let rest = [...line];
+        while (rest.length > 0) {
+            let chars = 0;
+            let bytes = 0;
+            let cut = 0;
+            let lastBreak = 0;
+            for (const ch of rest) {
+                const size = Buffer.byteLength(ch, 'utf8');
+                if (chars + ch.length > charBudget || bytes + size > byteBudget) break;
+                chars += ch.length;
+                bytes += size;
+                cut += 1;
+                if (SPLIT_AFTER.has(ch)) lastBreak = cut;
+            }
+            if (cut < rest.length && lastBreak > cut / 2) cut = lastBreak;
+            const piece = rest.slice(0, cut).join('').trim();
+            if (piece) parts.push(piece);
+            rest = rest.slice(cut);
+        }
+    }
+    return parts;
+}
+
+/** 私訊主人：太長就切成好幾則送。 */
+function chatToMaster(bot, text) {
+    const prefix = `/m ${MY_MASTER_ID} `;
+    for (const part of splitChatText(text, prefix)) bot.chat(prefix + part);
+}
+
 function notifyMaster(bot, text) {
     if (!masterNotifyEnabled) {
         console.log(`🔕 [私訊主人已關閉] ${text}`);
         return;
     }
     try {
-        bot.chat(`/m ${MY_MASTER_ID} ${text}`);
+        chatToMaster(bot, text);
     } catch (e) { }
 }
 
@@ -121,6 +165,9 @@ module.exports = {
     haltBot,
     errorMessage,
     notifyMaster,
+    chatToMaster,
+    splitChatText,
+    CHAT_LIMIT,
     setMasterNotify,
     isMasterNotifyEnabled,
     toMinecraftAngles,
