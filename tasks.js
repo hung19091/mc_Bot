@@ -397,9 +397,11 @@ module.exports = [
     {
         match: '成熟收穫 蒼白垂絲',
         steps: [
+            // 蒼白垂絲要剪刀剪才會掉落（BOT 是 1.20.4，看到的名稱是 hanging_roots）：先去裝備區拿剪刀（身上有就不拿）
+            { take: ['shears'], sign: '裝備區', via: '/warp HIRO_QQX_2', first: true, skipIfHave: true },
             { cmd: '/warp yuan_1217', wait: 5 },
             { goto: [7745, 95, -2547], face: [178.6, -2.8] },
-            { harvest: ['hanging_roots'], fixed: true }  // 定點採集：不走動、不管成熟，被擋下也很快再試
+            { harvest: ['hanging_roots'], fixed: true, tool: 'shears' }  // 定點採集，固定拿剪刀剪
         ]
     },
     {
