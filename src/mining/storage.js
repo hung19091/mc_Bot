@@ -89,7 +89,7 @@ async function discardJunk(bot) {
 }
 
 const TOSS_AWAY_CONFIG = {
-    pitch: 0.5,        // 往上斜丟（弧度，約 30 度），丟得比平丟遠
+    pitch: 0.7,        // 往上斜丟（弧度，約 40 度），丟得最遠
     clearAhead: 3      // 這個方向前面幾格要是空的（不然丟出去撞牆彈回腳邊）
 };
 

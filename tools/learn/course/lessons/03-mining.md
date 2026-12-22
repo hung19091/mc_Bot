@@ -145,7 +145,12 @@ at: async function discardJunk
 note: 「倉儲箱全滿」看的是存完後箱子那部分還有沒有空格（chestHasEmptySlot），不是猜的；有空格、或身上還有空位都不會丟。
 ```
 
-回裝備區補稿子、鏟子、牛排時，背包空格不夠也拿不到（伺服器回「Unable to withdraw, Bot inventory is full」）。所以補給開箱前先算要幾格（缺的工具各 1 格，牛排放不進現有那疊再 1 格），不夠就只丟剛好夠的雜物，數量少的那疊先丟，不會全部丟光。丟的時候背對箱子、往上斜丟，背後是牆就轉 45 度找空曠的方向；丟完走去箱子，離東西越來越遠，就不會又撿回來。挖礦和任務模式的補給都走這裡。
+回裝備區補稿子、鏟子、牛排時，背包空格不夠也拿不到（伺服器回「Unable to withdraw, Bot inventory is full」）。所以補給開箱前先算要幾格（缺的工具各 1 格，牛排放不進現有那疊再 1 格），不夠就只丟剛好夠的雜物，數量少的那疊先丟，不會全部丟光。丟之前先 `/warp HIRO_QQX` 到別的地方，往上斜丟（前面是牆就轉 45 度找空曠的方向），丟完 `/back` 回裝備區開箱，基地不會被弄亂，也不會又撿回來。`/back` 沒回到原處，就改用回基地的 warp。挖礦和任務模式的補給都走這裡；要換丟東西的地方，改 `SUPPLY_CONFIG.tossWarp`。
+
+```code
+file: src/mining/supplies.js
+at: async function tossJunkElsewhere
+```
 
 ```code
 file: src/mining/storage.js

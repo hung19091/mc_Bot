@@ -6,7 +6,12 @@ const { sleep, notifyMaster } = require('../core/utils');
 const { makeRoomByTossing } = require('./storage');
 
 const SUPPLY_CONFIG = {
-    actionPauseMs: 300
+    actionPauseMs: 300,
+    tossWarp: '/warp HIRO_QQX', // 背包滿了要丟雜物時先傳送到這裡丟，不弄亂基地
+    backCommand: '/back',        // 丟完用這個回到傳送前的位置
+    movedMinDistance: 16,        // 傳送後離原地超過這麼遠才算有傳送到
+    backMaxDistance: 8,          // /back 後離原地超過這麼遠就當沒回來，改用回基地的 warp
+    warpWaitMs: TELEPORT_WAIT_MS
 };
 
 /**
@@ -42,6 +47,35 @@ function slotsNeededForSupplies(bot) {
     const steakNeeded = SUPPLY_REQUIREMENTS.steakTargetCount - steaks.reduce((sum, item) => sum + item.count, 0);
     if (steakNeeded > room) slots += 1;
     return slots;
+}
+
+/**
+ * 背包空格不夠拿補給：先傳送到 tossWarp，在那邊丟掉剛好夠的雜物，再 /back 回來。
+ * /back 沒回到原處就用回基地的 warp。
+ * @returns {Promise<string[]>} 丟了什麼
+ */
+async function tossJunkElsewhere(bot, slotsNeeded, isCancelled) {
+    const start = bot.entity.position.clone();
+    console.log(`🗑️ [補給] 背包空格不夠拿 ${slotsNeeded} 樣，先傳送去丟雜物：${SUPPLY_CONFIG.tossWarp}`);
+    bot.chat(SUPPLY_CONFIG.tossWarp);
+    await sleep(SUPPLY_CONFIG.warpWaitMs);
+    if (isCancelled()) return [];
+    const moved = bot.entity.position.distanceTo(start) > SUPPLY_CONFIG.movedMinDistance;
+    if (!moved) console.log(`⚠️ [補給] ${SUPPLY_CONFIG.tossWarp} 好像沒傳送到，就在原地丟`);
+
+    const tossed = await makeRoomByTossing(bot, slotsNeeded);
+    console.log(tossed.length > 0 ? `🗑️ [補給] 丟掉：${tossed.join('、')}` : '⚠️ [補給] 身上沒有能丟的雜物');
+    if (!moved || isCancelled()) return tossed;
+
+    console.log(`🔙 [補給] 丟完回去：${SUPPLY_CONFIG.backCommand}`);
+    bot.chat(SUPPLY_CONFIG.backCommand);
+    await sleep(SUPPLY_CONFIG.warpWaitMs);
+    if (!isCancelled() && bot.entity.position.distanceTo(start) > SUPPLY_CONFIG.backMaxDistance) {
+        console.log(`⚠️ [補給] ${SUPPLY_CONFIG.backCommand} 沒回到原處，改用 ${WARP_BASE_COMMAND}`);
+        bot.chat(WARP_BASE_COMMAND);
+        await sleep(SUPPLY_CONFIG.warpWaitMs);
+    }
+    return tossed;
 }
 
 function summarizeChest(chest) {
@@ -105,20 +139,18 @@ async function checkAndSupply(bot, options = {}) {
             return false;
         }
 
+        // 背包滿了拿不到工具：先傳送到別處丟掉剛好夠用的雜物，再回來開箱
+        const slotsNeeded = slotsNeededForSupplies(bot);
+        if (bot.inventory.emptySlotCount() < slotsNeeded) {
+            await tossJunkElsewhere(bot, slotsNeeded, isCancelled);
+            if (isCancelled()) return false;
+        }
+
         const { chest: chestBlock, reason } = findSignChest(bot, SUPPLY_SIGN_KEYWORD);
         if (!chestBlock) {
             console.log(`❌ [補給錯誤] ${reason}`);
             notifyMaster(bot, `❌ ${reason}！`);
             return false;
-        }
-
-        // 背包滿了拿不到工具：先在這裡丟掉剛好夠用的雜物（背對箱子丟，走過去就不會撿回來）
-        const slotsNeeded = slotsNeededForSupplies(bot);
-        if (bot.inventory.emptySlotCount() < slotsNeeded) {
-            const tossed = await makeRoomByTossing(bot, slotsNeeded, chestBlock.position);
-            console.log(tossed.length > 0
-                ? `🗑️ [補給] 背包空格不夠拿 ${slotsNeeded} 樣，丟掉：${tossed.join('、')}`
-                : `⚠️ [補給] 背包空格不夠拿 ${slotsNeeded} 樣，但身上沒有能丟的雜物`);
         }
 
         console.log('🚶 [補給] 正在走向補給箱子...');
@@ -150,4 +182,4 @@ async function checkAndSupply(bot, options = {}) {
     }
 }
 
-module.exports = { checkAndSupply, slotsNeededForSupplies };
+module.exports = { checkAndSupply, slotsNeededForSupplies, tossJunkElsewhere, SUPPLY_CONFIG };
