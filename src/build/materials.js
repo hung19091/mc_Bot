@@ -32,6 +32,41 @@ function freeSpaceFor(bot, name) {
     return bot.inventory.emptySlotCount() * stackSize + partial;
 }
 
+function fmt(pos) {
+    return `(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}, ${pos.z.toFixed(1)})`;
+}
+
+/** 小黑窗用：BOT 站在哪、跟盒子的相對位置（有沒有正好站在盒子上方）、腳下是什麼。 */
+function describeBotSpot(bot, boxPos) {
+    const pos = bot.entity.position;
+    const feet = pos.floored();
+    const below = bot.blockAt(feet.offset(0, -1, 0));
+    const sameColumn = feet.x === boxPos.x && feet.z === boxPos.z;
+    const horizontal = Math.hypot(pos.x - (boxPos.x + 0.5), pos.z - (boxPos.z + 0.5)).toFixed(1);
+    const relation = sameColumn ? '⚠️ 正好站在盒子正上方' : `離盒子水平 ${horizontal} 格`;
+    return `BOT 在 ${fmt(pos)}，${relation}，腳下是 ${below ? below.name : '沒載入'}`;
+}
+
+function countShulkers(bot) {
+    return bot.inventory.items().filter((it) => it.name.endsWith('shulker_box')).reduce((sum, it) => sum + it.count, 0);
+}
+
+/** 拿材料這段時間 BOT 撿到什麼都記下來（看是不是把卸盒機推掉的空盒吸走了）。 */
+function watchPickups(bot) {
+    const picked = [];
+    if (typeof bot.on !== 'function') return { picked, stop: () => { } };
+    const onCollect = (collector, collected) => {
+        if (!bot.entity || collector !== bot.entity) return;
+        let item = null;
+        try { item = collected && typeof collected.getDroppedItem === 'function' ? collected.getDroppedItem() : null; } catch (e) { }
+        const name = item ? item.name : '不明物品';
+        picked.push(name);
+        console.log(`🧲 [材料站] BOT 吸到 ${name}${item ? ` × ${item.count}` : ''}，在 ${fmt(bot.entity.position)}${name.endsWith('shulker_box') ? '（⚠️ 是界伏盒：可能吸走了卸盒機推掉的空盒）' : ''}`);
+    };
+    bot.on('playerCollect', onCollect);
+    return { picked, stop: () => bot.removeListener('playerCollect', onCollect) };
+}
+
 /**
  * 在材料站找這種材料的界伏盒。
  * @returns {{box: any|null, reason?: string}}
@@ -72,7 +107,7 @@ async function takeFromBox(bot, box, name, goalTotal, isActive) {
             const have = countItem(bot, name);
             took = Math.max(0, Math.min(goalTotal - have, available, freeSpaceFor(bot, name)));
             goal = have + took;
-            console.log(`📦 [建築] 界伏盒 ${box.position} 有 ${name} × ${available}，拿 ${took}`);
+            console.log(`📦 [建築] 界伏盒 ${box.position} 有 ${name} × ${available}，拿 ${took}｜開盒時 ${describeBotSpot(bot, box.position)}`);
             if (took > 0) await window.withdraw(bot.registry.itemsByName[name].id, null, took);
             return undefined;
         },
@@ -92,11 +127,21 @@ function isShulkerBox(block) {
  */
 async function waitForNextBox(bot, boxPos, isActive) {
     let wentAway = false;
+    const since = Date.now();
+    let lastName = null;
     const swapped = await waitForCondition(() => {
-        const present = isShulkerBox(bot.blockAt(boxPos));
+        const block = bot.blockAt(boxPos);
+        const name = block ? block.name : '沒載入';
+        if (name !== lastName) {
+            // 盒子那格每次變化都記下來（被推走、彈出新盒、活塞頭…），看卸盒機卡在哪一步
+            console.log(`📦 [材料站] +${((Date.now() - since) / 1000).toFixed(1)} 秒：盒子那格 ${boxPos} 是 ${name}`);
+            lastName = name;
+        }
+        const present = isShulkerBox(block);
         if (!present) wentAway = true;
         return wentAway && present;
     }, STATION_CONFIG.nextBoxWaitMs, () => !isActive(), 100);
+    console.log(`📦 [材料站] 等完：${describeBotSpot(bot, boxPos)}`);
     return swapped || (isActive() && isShulkerBox(bot.blockAt(boxPos)));
 }
 
@@ -121,6 +166,21 @@ async function fetchMaterial(bot, name, count, isActive) {
     const found = findMaterialBox(bot, name);
     if (!found.box) return { ok: false, got: 0, reason: found.reason };
     const boxPos = found.box.position;
+    console.log(`📦 [材料站] ${name} 的盒子在 ${boxPos}｜傳送後 ${describeBotSpot(bot, boxPos)}`);
+
+    const shulkersBefore = countShulkers(bot);
+    const pickups = watchPickups(bot);
+    try {
+        return await takeFromStation(bot, name, boxPos, before, goalTotal, isActive);
+    } finally {
+        pickups.stop();
+        const extra = countShulkers(bot) - shulkersBefore;
+        console.log(`📦 [材料站] 離開前 ${describeBotSpot(bot, boxPos)}｜包包裡界伏盒 ${extra > 0 ? `多了 ${extra} 個（⚠️ 吸到空盒？）` : '沒有變多'}${pickups.picked.length ? `｜撿到：${pickups.picked.join('、')}` : ''}`);
+    }
+}
+
+/** 從 boxPos 的界伏盒拿到身上有 goalTotal 個；拿空就等卸盒機彈出下一盒。 */
+async function takeFromStation(bot, name, boxPos, before, goalTotal, isActive) {
 
     let restock = null;
     let error = null;

@@ -252,6 +252,39 @@ test('材料站：拿空後沒彈出新盒子 → 請主人補貨，但已經拿
     assert.match(result.restock, /沒有彈出新的界伏盒.*請補貨/);
 }));
 
+test('材料站：小黑窗記下 BOT 位置（站在盒子正上方要標出來）、盒子那格的變化、有沒有吸到空盒', withStation(async () => {
+    const bot = stationBot({ boxes: [100] });
+    Object.assign(bot, EventEmitter.prototype);
+    EventEmitter.call(bot);
+    bot.entity.position = new Vec3(3.5, 46, 7.5); // 站在盒子 (3, 45, 7) 正上方
+    const originalWindow = bot.window;
+    bot.window = () => {
+        const win = originalWindow();
+        const withdraw = win.withdraw;
+        win.withdraw = async (...args) => {
+            await withdraw(...args);
+            // 卸盒機把空盒推掉，BOT 把掉落的空盒吸走
+            bot.items.push({ name: 'blue_shulker_box', count: 1 });
+            bot.emit('playerCollect', bot.entity, { getDroppedItem: () => ({ name: 'blue_shulker_box', count: 1 }) });
+        };
+        return win;
+    };
+    const lines = [];
+    const restoreLog = override(console, { log: (...args) => lines.push(args.join(' ')) });
+    try {
+        await materials.fetchMaterial(bot, 'note_block', 150, () => true);
+    } finally {
+        restoreLog();
+    }
+    const log = lines.join('\n');
+    assert.match(log, /盒子在 \(3, 45, 7\)/);
+    assert.match(log, /BOT 在 \(3\.5, 46\.0, 7\.5\)，⚠️ 正好站在盒子正上方/);
+    assert.match(log, /盒子那格 \(3, 45, 7\) 是 air/);
+    assert.match(log, /吸到 blue_shulker_box × 1.*可能吸走了卸盒機推掉的空盒/);
+    assert.match(log, /包包裡界伏盒 多了 1 個/);
+    assert.strictEqual(bot.listenerCount('playerCollect'), 0); // 拿完就不再監聽
+}));
+
 test('材料站：一開始盒子就是空的 → 沒拿到，請主人補貨', withStation(async () => {
     const bot = stationBot({ boxes: [0] });
     const result = await materials.fetchMaterial(bot, 'note_block', 10, () => true);
