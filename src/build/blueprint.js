@@ -32,10 +32,11 @@ function expandBlueprint(schematic, placement) {
 
 /**
  * 讀 Litematica 設定挑出投影，再讀藍圖檔展開。
- * @param {{configDir: string, world: string, keyword?: string}} options
+ * @param {{configDir: string, world: string, keyword?: string, preferDimension?: string}} options
+ *   preferDimension：開著的投影不只一個時，選在這個維度的（BOT 現在所在的維度）
  */
-async function loadBlueprint({ configDir, world, keyword = '' }) {
-    const { placement, reason } = pickPlacement(listPlacements(configDir, world), keyword);
+async function loadBlueprint({ configDir, world, keyword = '', preferDimension = '' }) {
+    const { placement, reason } = pickPlacement(listPlacements(configDir, world), keyword, preferDimension);
     if (!placement) throw new Error(reason);
     // 主人在遊戲裡投影的是「拿掉音階盒的副本」時，BOT 讀原檔（位置照投影），音階盒才知道要蓋在哪
     const original = originalSchematic(placement.schematic);

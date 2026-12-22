@@ -90,9 +90,10 @@ function listPlacements(configDir, world) {
 
 /**
  * 挑一個投影：有關鍵字就找藍圖檔名含關鍵字的，沒有就找「開著的」那一個。
+ * 符合的不只一個時，只有一個在 preferDimension（BOT 現在所在的維度）就選它。
  * @returns {{placement: any|null, reason?: string}}
  */
-function pickPlacement(placements, keyword = '') {
+function pickPlacement(placements, keyword = '', preferDimension = '') {
     const fileName = (p) => path.basename(p.schematic || '');
     let candidates = keyword
         ? placements.filter((p) => fileName(p).toLowerCase().includes(keyword.toLowerCase()))
@@ -104,12 +105,16 @@ function pickPlacement(placements, keyword = '') {
     // 原檔和「拿掉音階盒的副本」擺在同一個位置：對 BOT 來說是同一份藍圖（副本會改讀原檔）
     const target = (p) => [originalSchematic(p.schematic) || p.schematic, p.dimension, (p.origin || []).join(','), p.rotation, p.mirror].join('|');
     if (candidates.length > 1 && new Set(candidates.map(target)).size === 1) candidates = [candidates[0]];
+    if (candidates.length > 1 && preferDimension) {
+        const here = candidates.filter((p) => p.dimension === String(preferDimension).replace(/^minecraft:/, ''));
+        if (here.length === 1) candidates = here;
+    }
     if (candidates.length === 1) return { placement: candidates[0] };
     const names = placements.map((p) => `${fileName(p)}${p.enabled ? '' : '(關)'}@${p.dimension}`).join('、') || '沒有';
     if (candidates.length === 0) {
         return { placement: null, reason: keyword ? `找不到檔名含「${keyword}」的投影。目前的投影：${names}` : `沒有開著的投影。目前的投影：${names}` };
     }
-    return { placement: null, reason: `有 ${candidates.length} 個投影符合，請用 bp load 關鍵字 指定：${names}` };
+    return { placement: null, reason: `有 ${candidates.length} 個投影${keyword ? '符合' : '開著'}，請私訊 bp load 檔名裡的字 指定（之後會記住），例：bp load ${path.basename(fileName(candidates[0]), '.litematic')}。目前的投影：${names}` };
 }
 
 module.exports = { AIR_NAMES, transformPos, toWorldPos, listPlacements, pickPlacement, dimensionFromFile };

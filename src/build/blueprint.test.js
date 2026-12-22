@@ -101,7 +101,7 @@ test('挑投影：沒關鍵字選開著的那個；多個符合要求指定', ()
     assert.strictEqual(pickPlacement(list).placement, list[1]);
     assert.strictEqual(pickPlacement(list, 'FARM').placement, list[0]);
     assert.match(pickPlacement(list, 'xyz').reason, /找不到/);
-    assert.match(pickPlacement([{ ...list[1], origin: [0, 0, 0] }, { ...list[1], origin: [5, 0, 0] }]).reason, /2 個投影符合/); // 同一份擺兩處
+    assert.match(pickPlacement([{ ...list[1], origin: [0, 0, 0] }, { ...list[1], origin: [5, 0, 0] }]).reason, /2 個投影開著/); // 同一份擺兩處
     assert.strictEqual(dimensionFromFile('x/litematica_jp.mcfallout.net_dim_minecraft_the_end.json', 'jp.mcfallout.net'), 'the_end');
     assert.strictEqual(dimensionFromFile('x/litematica_jp.mcfallout.net.json', 'jp.mcfallout.net'), null);
 });
@@ -257,5 +257,17 @@ test('藍圖副本：BOT 讀到副本的投影會改讀原檔；原檔和副本�
     assert.strictEqual(pickPlacement(both).placement, both[0]);
     assert.strictEqual(pickPlacement(both, 'my_song').placement, both[0]);
     const moved = [both[0], { ...both[1], origin: [9, 9, 9] }];
-    assert.match(pickPlacement(moved).reason, /2 個投影符合/); // 擺在不同地方還是要問
+    assert.match(pickPlacement(moved).reason, /2 個投影開著/); // 擺在不同地方還是要問
+});
+
+test('挑投影：好幾個開著時選 BOT 現在所在維度的那個；同維度還有好幾個才要指定', () => {
+    const list = [
+        { schematic: 'C:\\a\\合成器(音階盒).litematic', enabled: true, dimension: 'overworld', origin: [0, 0, 0] },
+        { schematic: 'C:\\a\\tokimeki.litematic', enabled: true, dimension: 'the_end', origin: [0, 0, 0] }
+    ];
+    assert.strictEqual(pickPlacement(list, '', 'the_end').placement, list[1]);
+    assert.strictEqual(pickPlacement(list, '', 'minecraft:overworld').placement, list[0]);
+    const reason = pickPlacement(list, '', 'the_nether').reason;
+    assert.match(reason, /2 個投影開著/);
+    assert.match(reason, /bp load 合成器\(音階盒\)/); // 告訴主人怎麼指定
 });

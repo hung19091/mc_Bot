@@ -94,7 +94,7 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
                 return;
             }
             case 'check': {
-                const bp = buildMode.getBlueprint() || await buildMode.reloadBlueprint();
+                const bp = buildMode.getBlueprint() || await buildMode.reloadBlueprint('', { dimension: bot.game && bot.game.dimension });
                 if (!buildMode.isAtSite(bot, bp)) {
                     say(`我在 ${bot.game.dimension}，離藍圖 ${Math.round(buildMode.distanceToSite(bot, bp))} 格（藍圖在 ${bp.dimension}），看不到現場。`);
                     return;

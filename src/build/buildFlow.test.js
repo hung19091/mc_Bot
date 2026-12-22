@@ -810,6 +810,32 @@ test('bp load 失敗：把原因回給主人，不丟錯', async () => {
     }
 });
 
+test('全部蓋：挑不到投影（好幾個開著）是設定問題 → 回覆怎麼修就停下，不自動重來', async () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lite-cfg-'));
+    const placement = (file) => ({ schematic: file, origin: [0, 0, 0], enabled: true, placements: [] });
+    fs.writeFileSync(path.join(dir, 'litematica_test.server_dim_minecraft_overworld.json'), JSON.stringify({ placements: { placements: [placement('C:\\a\\farm.litematic')] } }));
+    fs.writeFileSync(path.join(dir, 'litematica_test.server_dim_minecraft_the_end.json'), JSON.stringify({ placements: { placements: [placement('C:\\a\\song.litematic')] } }));
+    const restores = [
+        override(config.BUILD, { LITEMATICA_CONFIG_DIR: dir, LITEMATICA_WORLD: 'test.server' }),
+        override(buildMode.BUILD_CONFIG, { crashRestartMs: 10 })
+    ];
+    buildMode.useBlueprint(null);
+    try {
+        const bot = buildBot();
+        bot.game = { dimension: 'the_nether' }; // 兩個投影都不在 BOT 所在的維度
+        const replies = await runOptionsToEnd(bot, { all: true });
+        await new Promise((r) => setTimeout(r, 50)); // 如果會自動重來，這段時間就會重新開始
+        assert.ok(!buildMode.isBuildRunning());
+        assert.strictEqual(replies.length, 1);
+        assert.match(replies[0], /讀不到藍圖，先停下：有 2 個投影開著.*bp load/);
+    } finally {
+        restores.forEach((r) => r());
+    }
+});
+
 test('bp test 參數錯誤不開工；建築中再下 test 會擋', async () => {
     const replies = [];
     let stopped = 0;

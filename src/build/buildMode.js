@@ -43,6 +43,7 @@ const state = {
     blueprint: null,
     job: null,       // { kind: 'test'|'build', options }
     progress: '',    // 最近一次進度（bp status 回報用）
+    keyword: '',     // 上次 bp load 指定的關鍵字（之後重新讀藍圖都用它）
     crashes: []      // 全部蓋出錯自動重來的時間
 };
 
@@ -63,10 +64,16 @@ function getProgress() {
     return state.progress;
 }
 
-/** 重新讀 Litematica 設定與藍圖檔。 */
-async function reloadBlueprint(keyword = '') {
+/**
+ * 重新讀 Litematica 設定與藍圖檔。有給關鍵字就記住，之後沒給都用上次的。
+ * @param {string} [keyword]
+ * @param {{dimension?: string}} [options] dimension：開著的投影不只一個時，優先選這個維度的
+ */
+async function reloadBlueprint(keyword = '', { dimension = '' } = {}) {
     const { LITEMATICA_CONFIG_DIR, LITEMATICA_WORLD } = config.BUILD;
-    state.blueprint = await loadBlueprint({ configDir: LITEMATICA_CONFIG_DIR, world: LITEMATICA_WORLD, keyword });
+    const use = keyword || state.keyword;
+    state.blueprint = await loadBlueprint({ configDir: LITEMATICA_CONFIG_DIR, world: LITEMATICA_WORLD, keyword: use, preferDimension: dimension });
+    if (keyword) state.keyword = keyword;
     console.log(`📐 [建築] 讀取藍圖：${describeBlueprint(state.blueprint)}`);
     return state.blueprint;
 }
@@ -209,10 +216,25 @@ async function wearPumpkin(bot) {
     }
 }
 
+/**
+ * 拿目前的藍圖（還沒讀就讀）。挑不到投影是設定問題，重來也一樣：回覆主人怎麼修、回傳 null（不丟錯，才不會自動重來）。
+ */
+async function blueprintOrReply(bot, reply) {
+    if (state.blueprint) return state.blueprint;
+    try {
+        return await reloadBlueprint('', { dimension: bot.game && bot.game.dimension });
+    } catch (err) {
+        console.log(`❌ [建築] 讀不到藍圖：${errorMessage(err)}`);
+        reply(`❌ 讀不到藍圖，先停下：${errorMessage(err)}`);
+        return null;
+    }
+}
+
 async function runTest(bot, options, isActive, reply) {
     const { block, count } = options;
     const name = displayName(block);
-    const bp = state.blueprint || await reloadBlueprint();
+    const bp = await blueprintOrReply(bot, reply);
+    if (!bp) return;
     if (!bp.counts[block]) {
         reply(`藍圖 ${bp.file} 裡沒有${name}。`);
         return;
@@ -343,7 +365,8 @@ function takeNext(bot, pool) {
  * 被打死：這一輪中斷，重生後從 1 重新開始（材料掉了會再去拿、傳送後再確認安全模式）。
  */
 async function runBuild(bot, options, isActive, reply) {
-    const bp = state.blueprint || await reloadBlueprint();
+    const bp = await blueprintOrReply(bot, reply);
+    if (!bp) return;
     const { blocks, unsupported, absent } = resolveBuildBlocks(bp, options);
     const name = buildName(options, blocks);
     if (blocks.length === 0) {
