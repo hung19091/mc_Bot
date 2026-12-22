@@ -2,14 +2,21 @@
 // 同一個 x、z、Y=45 的界伏盒就是放這種材料的，打開拿出來。
 const config = require('../../config');
 const signChest = require('../mining/signChest'); // 用 signChest.runChestTransaction 呼叫，測試才換得掉
-const { waitForCondition } = require('../core/utils');
+const { goals } = require('mineflayer-pathfinder');
+const { waitForCondition, withTimeout, errorMessage } = require('../core/utils');
 
 const STATION_CONFIG = {
     searchDistance: 64,  // 找樣品方塊的範圍
     searchCount: 512,
     teleportCheckY: 3,   // 傳送後高度離 standY 超過這麼多，當成沒傳送成功
     nextBoxWaitMs: 5000, // 一盒拿空後，等卸盒機彈出下一盒
-    maxBoxes: 10         // 一趟最多開幾盒（背包裝滿大約 2 盒）
+    maxBoxes: 10,        // 一趟最多開幾盒（背包裝滿大約 2 盒）
+    // 手動補貨按鈕：等不到新盒子時按一下再等一次，還是沒有才算缺貨。
+    // 位置：跟界伏盒同一個 z、高一格、x 差 ±2 格
+    restockButton: 'birch_button',
+    buttonOffsets: [[2, 1, 0], [-2, 1, 0]],
+    buttonReach: 4.3,           // 眼睛離按鈕這麼近才按，太遠先走過去
+    buttonWalkTimeoutMs: 8000
 };
 
 // 物品和放在地上的方塊名稱不一樣的：樣品用地上的方塊找。紅石粉灑在地板上面，所以多找上面一層
@@ -69,7 +76,7 @@ function watchPickups(bot) {
 
 /**
  * 在材料站找這種材料的界伏盒。
- * @returns {{box: any|null, reason?: string}}
+ * @returns {{box: any|null, boxPos?: any, reason?: string}} boxPos：找到樣品時盒子應該在的位置（盒子不在也有）
  */
 function findMaterialBox(bot, name) {
     const marker = MARKER_BLOCKS[name] || { block: name, extraY: [] };
@@ -83,11 +90,12 @@ function findMaterialBox(bot, name) {
     const here = bot.entity.position;
     markers.sort((a, b) => a.distanceTo(here) - b.distanceTo(here));
     const found = markers[0];
-    const box = bot.blockAt(found.offset(0, boxY - found.y, 0));
+    const boxPos = found.offset(0, boxY - found.y, 0);
+    const box = bot.blockAt(boxPos);
     if (!box || !box.name.endsWith('shulker_box')) {
-        return { box: null, reason: `樣品 (${found.x}, ${found.y}, ${found.z}) 上面 Y=${boxY} 不是界伏盒（是 ${box ? box.name : '沒載入'}）` };
+        return { box: null, boxPos, reason: `樣品 (${found.x}, ${found.y}, ${found.z}) 上面 Y=${boxY} 不是界伏盒（是 ${box ? box.name : '沒載入'}）` };
     }
-    return { box };
+    return { box, boxPos };
 }
 
 /**
@@ -145,6 +153,44 @@ async function waitForNextBox(bot, boxPos, isActive) {
     return swapped || (isActive() && isShulkerBox(bot.blockAt(boxPos)));
 }
 
+/** 盒子旁邊的手動補貨按鈕；找不到回傳 null。 */
+function findRestockButton(bot, boxPos) {
+    for (const [dx, dy, dz] of STATION_CONFIG.buttonOffsets) {
+        const block = bot.blockAt(boxPos.offset(dx, dy, dz));
+        if (block && block.name === STATION_CONFIG.restockButton) return block;
+    }
+    return null;
+}
+
+/**
+ * 按手動補貨按鈕，再等一次新盒子彈出。
+ * @returns {Promise<{popped: boolean, reason?: string}>} reason：沒按成的原因
+ */
+async function pressRestockButton(bot, boxPos, isActive) {
+    const button = findRestockButton(bot, boxPos);
+    if (!button) {
+        const spots = STATION_CONFIG.buttonOffsets.map(([dx, dy, dz]) => `${boxPos.offset(dx, dy, dz)}`).join(' 或 ');
+        console.log(`📦 [材料站] 盒子旁邊找不到補貨按鈕（${STATION_CONFIG.restockButton}，應該在 ${spots}）`);
+        return { popped: false, reason: '找不到補貨按鈕' };
+    }
+    const eye = () => bot.entity.position.offset(0, 1.62, 0);
+    if (eye().distanceTo(button.position.offset(0.5, 0.5, 0.5)) > STATION_CONFIG.buttonReach && bot.pathfinder) {
+        try {
+            await withTimeout(bot.pathfinder.goto(new goals.GoalLookAtBlock(button.position, bot.world)), STATION_CONFIG.buttonWalkTimeoutMs, 'NavigationTimeout');
+        } catch (err) {
+            console.log(`⚠️ [材料站] 走到補貨按鈕失敗，直接試著按：${errorMessage(err)}`);
+        }
+    }
+    if (!isActive()) return { popped: false, reason: '已停止' };
+    try {
+        await bot.activateBlock(bot.blockAt(button.position));
+    } catch (err) {
+        return { popped: false, reason: `按不到補貨按鈕：${errorMessage(err)}` };
+    }
+    console.log(`🔘 [材料站] 按了補貨按鈕 ${button.position}｜${describeBotSpot(bot, boxPos)}，再等 ${STATION_CONFIG.nextBoxWaitMs / 1000} 秒`);
+    return { popped: await waitForNextBox(bot, boxPos, isActive) };
+}
+
 /**
  * 去材料站拿 count 個 name（背包放不下就拿到滿）。
  * 卸盒機：一盒拿空後會彈出下一盒（新盒子保證有貨），所以拿空時原地等最多 nextBoxWaitMs，看到新盒子彈出就通過，
@@ -170,8 +216,19 @@ async function fetchMaterial(bot, name, count, isActive, { warp: doWarp = true }
     }
 
     const found = findMaterialBox(bot, name);
-    if (!found.box) return { ok: false, got: 0, reason: found.reason };
-    const boxPos = found.box.position;
+    if (!found.box) {
+        if (!found.boxPos) return { ok: false, got: 0, reason: found.reason };
+        // 有樣品、盒子位置是空的：可能上次拿空後沒彈出新盒，按補貨按鈕叫一盒出來
+        console.log(`📦 [材料站] ${found.reason}，按補貨按鈕試試`);
+        const called = await pressRestockButton(bot, found.boxPos, isActive);
+        if (!isActive()) return { ok: false, got: 0, reason: '已停止' };
+        if (!called.popped) {
+            const reason = `材料站的 ${name} 沒有界伏盒（${found.boxPos}），${called.reason ? `${called.reason}，` : '按了補貨按鈕也沒彈出，'}請補貨`;
+            return { ok: false, got: 0, reason, restock: reason };
+        }
+        console.log('📦 [建築] 按了補貨按鈕，新盒子彈出來了');
+    }
+    const boxPos = found.boxPos;
     console.log(`📦 [材料站] ${name} 的盒子在 ${boxPos}｜傳送後 ${describeBotSpot(bot, boxPos)}`);
 
     const shulkersBefore = countShulkers(bot);
@@ -209,10 +266,18 @@ async function takeFromStation(bot, name, boxPos, before, goalTotal, isActive) {
         if (taken.took < taken.available) break; // 盒子還有貨：拿夠了或背包滿了
         // 這盒拿空了：等卸盒機彈出下一盒
         console.log(`📦 [建築] 這盒拿空了，等卸盒機彈出下一盒（最多 ${STATION_CONFIG.nextBoxWaitMs / 1000} 秒）`);
-        const popped = await waitForNextBox(bot, boxPos, isActive);
+        let popped = await waitForNextBox(bot, boxPos, isActive);
         if (!isActive()) return { ok: false, got: countItem(bot, name) - before, reason: '已停止' };
+        let buttonNote = '';
         if (!popped) {
-            restock = `材料站的 ${name} 等了 ${STATION_CONFIG.nextBoxWaitMs / 1000} 秒沒有彈出新的界伏盒（${boxPos}），請補貨`;
+            // 卸盒機沒自己彈出：按手動補貨按鈕再等一次，還是沒有才算真的缺貨
+            const called = await pressRestockButton(bot, boxPos, isActive);
+            if (!isActive()) return { ok: false, got: countItem(bot, name) - before, reason: '已停止' };
+            popped = called.popped;
+            buttonNote = called.reason ? `（${called.reason}）` : '，按了補貨按鈕也沒有';
+        }
+        if (!popped) {
+            restock = `材料站的 ${name} 等了 ${STATION_CONFIG.nextBoxWaitMs / 1000} 秒沒有彈出新的界伏盒${buttonNote}（${boxPos}），請補貨`;
             break;
         }
         console.log('📦 [建築] 新盒子彈出來了');
@@ -226,4 +291,4 @@ async function takeFromStation(bot, name, boxPos, before, goalTotal, isActive) {
     return { ok: false, got, reason: restock || error || '沒拿到材料', restock };
 }
 
-module.exports = { STATION_CONFIG, fetchMaterial, findMaterialBox, countItem, freeSpaceFor, MARKER_BLOCKS };
+module.exports = { STATION_CONFIG, fetchMaterial, findMaterialBox, findRestockButton, countItem, freeSpaceFor, MARKER_BLOCKS };

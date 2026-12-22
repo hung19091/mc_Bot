@@ -164,7 +164,7 @@ test('簡單方塊：乾草捆依軸向點對應的面；隔空放沒反應改�
  * 假材料站：boxes 是卸盒機裡排隊的界伏盒（每盒幾個音階盒），第一盒在 (3, 45, 7)。
  * 一盒被拿空就消失，nextBoxDelayMs 後彈出下一盒；沒有下一盒那格就是空氣。
  */
-function stationBot({ y = 46, boxes = [100], nextBoxDelayMs = 5 } = {}) {
+function stationBot({ y = 46, boxes = [100], nextBoxDelayMs = 5, autoPop = true, button = false, startEmpty = false } = {}) {
     const bot = worldBot({}, []);
     bot.entity.position = new Vec3(0, y, 0);
     bot.findBlocks = () => [new Vec3(3, 40, 7)];
@@ -174,7 +174,17 @@ function stationBot({ y = 46, boxes = [100], nextBoxDelayMs = 5 } = {}) {
         if (bot.boxes.length > 0) bot.world['3,45,7'] = { name: 'blue_shulker_box', boundingBox: 'block' };
         else delete bot.world['3,45,7'];
     };
-    setBox();
+    if (!startEmpty) setBox();
+    bot.pressed = 0;
+    if (button) {
+        // 補貨按鈕：盒子 (3, 45, 7) 同一個 z、高一格、x +2
+        bot.world['5,46,7'] = { name: 'birch_button', boundingBox: 'empty' };
+        bot.activateBlock = async (block) => {
+            assert.strictEqual(key(block.position), '5,46,7');
+            bot.pressed += 1;
+            setTimeout(setBox, nextBoxDelayMs);
+        };
+    }
     bot.window = () => ({
         containerItems: () => (bot.boxes[0] > 0 ? [{ name: 'note_block', count: bot.boxes[0] }] : []),
         withdraw: async (id, meta, count) => {
@@ -183,7 +193,7 @@ function stationBot({ y = 46, boxes = [100], nextBoxDelayMs = 5 } = {}) {
             if (bot.boxes[0] === 0) {
                 bot.boxes.shift();
                 delete bot.world['3,45,7'];
-                setTimeout(setBox, nextBoxDelayMs);
+                if (autoPop) setTimeout(setBox, nextBoxDelayMs);
             }
         }
     });
@@ -283,6 +293,42 @@ test('材料站：小黑窗記下 BOT 位置（站在盒子正上方要標出來
     assert.match(log, /吸到 blue_shulker_box × 1.*可能吸走了卸盒機推掉的空盒/);
     assert.match(log, /包包裡界伏盒 多了 1 個/);
     assert.strictEqual(bot.listenerCount('playerCollect'), 0); // 拿完就不再監聽
+}));
+
+test('材料站：拿空後卸盒機沒彈出新盒 → 按補貨按鈕再等，彈出來就繼續拿', withStation(async () => {
+    const bot = stationBot({ boxes: [100, 100], autoPop: false, button: true });
+    bot.entity.position = new Vec3(4.5, 46, 6.5); // 站在盒子和按鈕中間，搆得到
+    const result = await materials.fetchMaterial(bot, 'note_block', 150, () => true);
+    assert.deepStrictEqual(result, { ok: true, got: 150, restock: null });
+    assert.strictEqual(bot.pressed, 1);
+    assert.strictEqual(bot.opened, 2);
+}));
+
+test('材料站：按了補貨按鈕還是沒彈出才算缺貨；找不到按鈕也照樣請補貨', withStation(async () => {
+    const bot = stationBot({ boxes: [100], autoPop: false, button: true });
+    bot.entity.position = new Vec3(4.5, 46, 6.5);
+    const result = await materials.fetchMaterial(bot, 'note_block', 150, () => true);
+    assert.strictEqual(result.got, 100);
+    assert.strictEqual(bot.pressed, 1);
+    assert.match(result.restock, /按了補貨按鈕也沒有.*請補貨/);
+
+    const noButton = stationBot({ boxes: [100], autoPop: false });
+    const other = await materials.fetchMaterial(noButton, 'note_block', 150, () => true);
+    assert.match(other.restock, /找不到補貨按鈕.*請補貨/);
+}));
+
+test('材料站：到的時候盒子位置是空的 → 先按補貨按鈕叫一盒出來再拿', withStation(async () => {
+    const bot = stationBot({ boxes: [100], button: true, startEmpty: true });
+    bot.entity.position = new Vec3(4.5, 46, 6.5);
+    const result = await materials.fetchMaterial(bot, 'note_block', 50, () => true);
+    assert.deepStrictEqual(result, { ok: true, got: 50, restock: null });
+    assert.strictEqual(bot.pressed, 1);
+
+    const nothing = stationBot({ boxes: [], button: true, startEmpty: true });
+    nothing.entity.position = new Vec3(4.5, 46, 6.5);
+    const failed = await materials.fetchMaterial(nothing, 'note_block', 50, () => true);
+    assert.strictEqual(failed.ok, false);
+    assert.match(failed.reason, /沒有界伏盒.*按了補貨按鈕也沒彈出.*請補貨/);
 }));
 
 test('材料站：一開始盒子就是空的 → 沒拿到，請主人補貨', withStation(async () => {

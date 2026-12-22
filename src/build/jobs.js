@@ -73,31 +73,40 @@ async function buildOneSimple(bot, target, isActive, nav = {}) {
 }
 
 /**
- * 放一個紅石粉／中繼器：搆不到就飛過去，中繼器轉向後放，趁還浮著調延遲，再落地；不能飛就走過去。
- * 只要調延遲的中繼器（action 'tune'）直接過去右鍵。
+ * 放一個紅石粉／中繼器：搆不到就飛過去放，放完馬上落地；中繼器落地後再站著調延遲（飛行有時間限制，不在空中調）。
+ * 落地後搆不到（沒落在旁邊）才再過去。只要調延遲的中繼器（action 'tune'）直接過去右鍵。不能飛就走過去。
  * @returns {Promise<{ok: boolean, text?: string, reason?: string}>}
  */
 async function buildOneRedstone(bot, target, isActive, nav = {}) {
+    let method = ' 重調';
+    let moveText = '';
+    if (target.action === 'place') {
+        const reach = await getWithinReach(bot, target.pos, isActive, nav);
+        if (!reach.ok) return reach;
+        moveText = travelText(reach);
+        const placed = await placeRedstone(bot, target);
+        if (reach.flying) await endHover(bot);
+        if (!placed.ok) return placed;
+        method = placed.method === 'air' ? ' 隔空放' : ' 點底下放';
+    }
+    if (target.name !== 'repeater') return { ok: true, text: `${method}${moveText}` };
+    if (!isActive()) return { ok: false, reason: '已停止' };
+
+    // 調延遲：落地後搆不到才再過去
     const reach = await getWithinReach(bot, target.pos, isActive, nav);
     if (!reach.ok) return reach;
-    let method = ' 重調';
-    let clicks = 0;
+    moveText = moveText || travelText(reach);
+    let tuned;
     try {
-        if (target.action === 'place') {
-            const placed = await placeRedstone(bot, target);
-            if (!placed.ok) return placed;
-            method = placed.method === 'air' ? ' 隔空放' : ' 點底下放';
-        }
-        if (target.name === 'repeater' && isActive()) {
-            const tuned = await setRepeaterDelay(bot, target.pos, target.props.delay, isActive);
-            if (!tuned.ok) return tuned;
-            clicks = tuned.clicks;
-        }
+        tuned = await setRepeaterDelay(bot, target.pos, target.props.delay, isActive);
     } finally {
         if (reach.flying) await endHover(bot);
     }
-    const delayText = target.name === 'repeater' ? `、延遲 ${target.props.delay}（按 ${clicks} 下）` : '';
-    return { ok: true, text: `${method}${delayText}${travelText(reach)}${describeFacingProblem(bot, target)}` };
+    if (!tuned.ok) return tuned;
+    return {
+        ok: true,
+        text: `${method}、延遲 ${target.props.delay}（按 ${tuned.clicks} 下${reach.flying ? '，在空中調' : ''}）${moveText}${describeFacingProblem(bot, target)}`
+    };
 }
 
 /**
