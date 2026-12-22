@@ -166,13 +166,16 @@ file: src/core/utils.js
 at: function notifyMaster
 ```
 
-## 長訊息會切成好幾則
+## 長訊息只送精簡版
 
-打錯指令時 BOT 會回整段指令說明。分流伺服器限制每則訊息 768 bytes，中文一個字 3 bytes，超過不是被擋下，而是整個連線被踢掉（實測：「Cannot receive string longer than 768 (got 778 bytes)」）。mineflayer 只會切一般聊天，不會切 `/` 開頭的指令，所以私訊主人的訊息一律先切段：每段加上 `/m 主人 ` 後不超過 700 bytes、240 字，盡量在「、」「；」這類標點後面斷開。
+分流伺服器限制每則訊息 768 bytes，中文一個字 3 bytes，超過不是被擋下，而是整個連線被踢掉（實測：打錯指令時 BOT 回整段說明 778 bytes，「Cannot receive string longer than 768 (got 778 bytes)」）。
+
+所以 BOT 送出的每一則訊息都經過一個共用檢查：放得進一則（700 bytes、240 字內）就原樣送；太長就只送精簡版，盡量在「、」「；」這類標點後面截斷，結尾加「…（詳見小黑窗）」，全文印在小黑窗。打錯指令時也只回指令名稱，各指令的說明印在小黑窗。
 
 ```code
 file: src/core/utils.js
-at: function splitChatText
+at: function installChatGuard
+note: 包住 bot.chat，聊天、指令、私訊都會經過這裡；私訊主人另外由 chatToMaster 先做成精簡版。
 ```
 
 ## test：不等任務出現，直接試跑一條規則

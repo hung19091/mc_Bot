@@ -14,7 +14,7 @@ const { installSidebarTracker } = require('./src/core/scoreboard');
 const { chatToText } = require('./src/core/windowText');
 const { installFlightTracker } = require('./src/task/flight');
 const { installPlayerInputSync } = require('./src/core/playerInput');
-const { notifyMaster } = require('./src/core/utils');
+const { notifyMaster, installChatGuard } = require('./src/core/utils');
 const buildMode = require('./src/build/buildMode');
 
 // 1.20.4 的「震動」粒子（幽匿感測器）封包格式和 minecraft-protocol 對不上，每個都會印一行
@@ -46,6 +46,7 @@ let resumeBuildAfterReconnect = null;
 function createBotInstance() {
   const bot = mineflayer.createBot(config.BOT_OPTIONS);
   currentBot = bot;
+  installChatGuard(bot); // 訊息太長只送精簡版（超過 768 bytes 會被踢下線）
   bot.loadPlugin(pathfinder);
   installSidebarTracker(bot);
   installFlightTracker(bot);

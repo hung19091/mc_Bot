@@ -18,13 +18,6 @@ const USAGE = 'bp 指令：bp load [關鍵字]（讀 Litematica 投影）、bp c
 const BUILD_BLOCKS = new Set([NOTE_BLOCK]);
 const MAX_TEST_COUNT = 64;
 
-/** 長訊息切成幾段私訊（伺服器一則訊息有長度上限）。 */
-function splitMessage(text, size = 180) {
-    const parts = [];
-    for (let i = 0; i < text.length; i += size) parts.push(text.slice(i, i + size));
-    return parts;
-}
-
 const FLOATING_WORDS = ['懸空', 'air', 'float'];
 
 /**
@@ -79,7 +72,7 @@ function startFullBuild(bot, block, typed, { reply, stopOtherModes }) {
  */
 async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
     const [sub = '', ...rest] = args.trim().split(/\s+/);
-    const say = (text) => splitMessage(text).forEach(reply);
+    const say = (text) => reply(text); // 太長的話 replyMaster 只送精簡版，全文印在小黑窗
     try {
         switch (sub.toLowerCase()) {
             case 'load': {
@@ -142,4 +135,4 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
     }
 }
 
-module.exports = { handleBuildCommand, parseTestArgs, splitMessage, USAGE };
+module.exports = { handleBuildCommand, parseTestArgs, USAGE };

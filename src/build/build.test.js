@@ -5,7 +5,6 @@ const { EventEmitter } = require('node:events');
 const { Vec3 } = require('vec3');
 const { noteClicks } = require('./noteBlock');
 const { canReachFrom, bodyOverlapsCell } = require('./hover');
-const { splitMessage } = require('./buildCommands');
 const { ensureSafeMode, readSafeModeReply } = require('./safeMode');
 
 test('調音次數：往上數，超過 24 繞回 0', () => {
@@ -25,9 +24,6 @@ test('懸停位置：搆得到、身體不擋住要放的那格', () => {
     assert.ok(!canReachFrom(new Vec3(16.5, 6, 10.5), cell));
 });
 
-test('長訊息切成幾段私訊', () => {
-    assert.deepStrictEqual(splitMessage('a'.repeat(400), 180).map((s) => s.length), [180, 180, 40]);
-});
 
 /** 假 BOT：送 /csafe 時依序回覆 replies 裡的訊息。 */
 function safeModeBot(replies) {

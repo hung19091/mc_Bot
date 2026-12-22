@@ -17,6 +17,7 @@ const { readTask } = require('../task/shared');
 const buildMode = require('../build/buildMode');
 const { handleBuildCommand } = require('../build/buildCommands');
 
+const HELP_SHORT = '可用指令：go、stop、storage、throw、board、task、here、reload、sethome、test、wp、payme、notify、bp（各指令說明見小黑窗）';
 const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）、payme 數字（執行 /pay 主人 數字，轉帳給主人）、notify [on|off]（開關 BOT 主動私訊你，預設關閉）、bp（建築模式，單打 bp 看用法）';
 
 function replyMaster(bot, text) {
@@ -385,7 +386,8 @@ function handleChatMessage(bot, msg, position) {
       return;
 
     default:
-      replyMaster(bot, HELP_TEXT);
+      console.log(`📖 [指令說明] ${HELP_TEXT}`);
+      replyMaster(bot, HELP_SHORT);
   }
 }
 

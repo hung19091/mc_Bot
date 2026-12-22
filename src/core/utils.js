@@ -79,47 +79,55 @@ function isMasterNotifyEnabled() {
 }
 
 // 一則聊天／指令的上限：原版 256 字；分流伺服器（BungeeCord）另外限制 768 bytes，中文一個字 3 bytes，
-// 超過會直接被踢下線（實測：Cannot receive string longer than 768 (got 778 bytes)）。mineflayer 不會切 / 開頭的指令，要自己切。
+// 超過會直接被踢下線（實測：Cannot receive string longer than 768 (got 778 bytes)）。太長只送精簡版，全文印在小黑窗。
 const CHAT_LIMIT = { chars: 240, bytes: 700 };
-const SPLIT_AFTER = new Set(['、', '，', '；', '。', '｜', '）', ' ', ',', ';']);
+const BREAK_AFTER = new Set(['、', '，', '；', '。', '｜', '）', ' ', ',', ';']);
+const MORE_TEXT = '…（詳見小黑窗）';
+
+const fits = (text) => text.length <= CHAT_LIMIT.chars && Buffer.byteLength(text, 'utf8') <= CHAT_LIMIT.bytes;
 
 /**
- * 把一段文字切成好幾段，每段加上 prefix 後都不超過 CHAT_LIMIT（字數和 UTF-8 bytes 都算）。
- * 盡量在標點（、，；。｜）後面斷；換行也會斷開。
- * @returns {string[]}
+ * 訊息的精簡版：整則（含 prefix）放得進 CHAT_LIMIT 就原樣；太長就截短、盡量在標點後面斷，結尾加「…（詳見小黑窗）」。
+ * 換行改成「｜」（一則聊天不能換行）。
+ * @returns {{text: string, cut: boolean}} text 不含 prefix；cut 表示有截短
  */
-function splitChatText(text, prefix = '') {
-    const charBudget = CHAT_LIMIT.chars - prefix.length;
-    const byteBudget = CHAT_LIMIT.bytes - Buffer.byteLength(prefix, 'utf8');
-    const parts = [];
-    for (const line of String(text).split('\n')) {
-        let rest = [...line];
-        while (rest.length > 0) {
-            let chars = 0;
-            let bytes = 0;
-            let cut = 0;
-            let lastBreak = 0;
-            for (const ch of rest) {
-                const size = Buffer.byteLength(ch, 'utf8');
-                if (chars + ch.length > charBudget || bytes + size > byteBudget) break;
-                chars += ch.length;
-                bytes += size;
-                cut += 1;
-                if (SPLIT_AFTER.has(ch)) lastBreak = cut;
-            }
-            if (cut < rest.length && lastBreak > cut / 2) cut = lastBreak;
-            const piece = rest.slice(0, cut).join('').trim();
-            if (piece) parts.push(piece);
-            rest = rest.slice(cut);
-        }
+function conciseChatText(text, prefix = '') {
+    const flat = String(text).split('\n').map((line) => line.trim()).filter(Boolean).join('｜');
+    if (fits(prefix + flat)) return { text: flat, cut: false };
+    const chars = [...flat];
+    let keep = 0;
+    let lastBreak = 0;
+    while (keep < chars.length && fits(prefix + chars.slice(0, keep + 1).join('') + MORE_TEXT)) {
+        keep += 1;
+        if (BREAK_AFTER.has(chars[keep - 1])) lastBreak = keep;
     }
-    return parts;
+    if (lastBreak > keep / 2) keep = lastBreak;
+    return { text: chars.slice(0, keep).join('').trim() + MORE_TEXT, cut: true };
 }
 
-/** 私訊主人：太長就切成好幾則送。 */
+/** 私訊主人：只送一則精簡版，太長的話全文印在小黑窗。 */
 function chatToMaster(bot, text) {
     const prefix = `/m ${MY_MASTER_ID} `;
-    for (const part of splitChatText(text, prefix)) bot.chat(prefix + part);
+    const concise = conciseChatText(text, prefix);
+    if (concise.cut) console.log(`📝 [私訊全文] ${text}`);
+    bot.chat(prefix + concise.text);
+}
+
+/**
+ * 共用檢查：BOT 送出的任何一則訊息（聊天、指令）太長就截成精簡版再送，全文印在小黑窗。
+ * 分流伺服器收到超過 768 bytes 的字串會直接把 BOT 踢下線，這裡擋在最後一關。
+ */
+function installChatGuard(bot) {
+    if (bot._chatGuarded) return;
+    bot._chatGuarded = true;
+    const send = bot.chat.bind(bot);
+    bot.chat = (message) => {
+        const text = String(message);
+        if (fits(text)) return send(text);
+        const concise = conciseChatText(text);
+        console.log(`✂️ [送出訊息] 太長（${Buffer.byteLength(text, 'utf8')} bytes），只送精簡版；全文：${text}`);
+        return send(concise.text);
+    };
 }
 
 function notifyMaster(bot, text) {
@@ -166,7 +174,8 @@ module.exports = {
     errorMessage,
     notifyMaster,
     chatToMaster,
-    splitChatText,
+    conciseChatText,
+    installChatGuard,
     CHAT_LIMIT,
     setMasterNotify,
     isMasterNotifyEnabled,
