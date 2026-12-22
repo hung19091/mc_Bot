@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { moveOffhandToInventory, discardJunk, chestHasEmptySlot } = require('./storage');
+const { moveOffhandToInventory, discardJunk, chestHasEmptySlot, makeRoomByTossing, tossYaw } = require('./storage');
 const { isKeepItem, TOSS_CONFIG } = require('../core/items');
 
 /** 假背包：左鍵點一下就是游標和那格交換；伺服器永遠不回應（點擊的 promise 不會結束）。 */
@@ -92,4 +92,45 @@ test('discardJunk：只丟雜物，留下必要物資與貴重物品', async () 
     } finally {
         Object.assign(TOSS_CONFIG, saved);
     }
+});
+
+test('makeRoomByTossing：只丟剛好夠空出的格數，少的那疊先丟；背對箱子斜上丟', async () => {
+    const { Vec3 } = require('vec3');
+    const saved = { ...TOSS_CONFIG };
+    Object.assign(TOSS_CONFIG, { pauseMs: 0, settleMs: 0 });
+    try {
+        let items = [
+            { name: 'end_stone', count: 64 }, { name: 'end_stone', count: 12 }, { name: 'diamond_shovel', count: 1 },
+            { name: 'cooked_beef', count: 40 }, { name: 'dirt', count: 3 }
+        ];
+        let looked = null;
+        const bot = {
+            currentWindow: null,
+            entity: { position: new Vec3(0.5, 64, 0.5), yaw: 0 },
+            inventory: { items: () => items, emptySlotCount: () => 0 },
+            look: async (yaw, pitch) => { looked = { yaw, pitch }; },
+            tossStack: async (item) => { items = items.filter((it) => it !== item); }
+        };
+        // 箱子在正北（-z），丟的方向要朝南（+z）：yaw = π
+        assert.deepStrictEqual(await makeRoomByTossing(bot, 2, new Vec3(0.5, 64, -4.5)), ['dirt×3', 'end_stone×12']);
+        assert.ok(Math.abs(Math.abs(looked.yaw) - Math.PI) < 1e-9);
+        assert.ok(looked.pitch > 0);
+        assert.deepStrictEqual(items.map((it) => `${it.name}×${it.count}`), ['end_stone×64', 'diamond_shovel×1', 'cooked_beef×40']);
+        bot.inventory.emptySlotCount = () => 2;
+        assert.deepStrictEqual(await makeRoomByTossing(bot, 2), []); // 空格夠了就不丟
+    } finally {
+        Object.assign(TOSS_CONFIG, saved);
+    }
+});
+
+test('tossYaw：背後是牆就轉 45 度找空曠的方向', () => {
+    const { Vec3 } = require('vec3');
+    const wallZ = 2; // 南邊 z=2 有一道牆
+    const bot = {
+        entity: { position: new Vec3(0.5, 64, 0.5), yaw: 0 },
+        blockAt: (pos) => ({ boundingBox: Math.floor(pos.z) === wallZ && Math.abs(Math.floor(pos.x)) <= 0 ? 'block' : 'empty' })
+    };
+    const yaw = tossYaw(bot, new Vec3(0.5, 64, -4.5));
+    assert.ok(Math.abs(Math.abs(yaw) - Math.PI) > 0.1);       // 不是正後方
+    assert.ok(Math.abs(Math.abs(yaw) - Math.PI) < Math.PI / 4 + 1e-9); // 只轉 45 度
 });

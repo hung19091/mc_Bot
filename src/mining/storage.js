@@ -88,6 +88,66 @@ async function discardJunk(bot) {
     return { tossed: [...tossed].map(([name, count]) => `${name}×${count}`), kept: [...kept] };
 }
 
+const TOSS_AWAY_CONFIG = {
+    pitch: 0.5,        // 往上斜丟（弧度，約 30 度），丟得比平丟遠
+    clearAhead: 3      // 這個方向前面幾格要是空的（不然丟出去撞牆彈回腳邊）
+};
+
+/** 朝 yaw 這個方向，前面 clearAhead 格（腳和頭的高度）都沒有實心方塊。 */
+function isOpenDirection(bot, yaw) {
+    if (typeof bot.blockAt !== 'function') return true;
+    const pos = bot.entity.position;
+    for (let step = 1; step <= TOSS_AWAY_CONFIG.clearAhead; step++) {
+        const x = pos.x - Math.sin(yaw) * step;
+        const z = pos.z - Math.cos(yaw) * step;
+        for (const dy of [0, 1]) {
+            const block = bot.blockAt(pos.offset(x - pos.x, dy, z - pos.z));
+            if (block && block.boundingBox === 'block') return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * 要丟東西時面向哪裡：背對 avoid（例如要走去的箱子），從正後方開始往兩邊找前面空曠的方向。
+ * mineflayer 的 yaw：面向 (-sin(yaw), -cos(yaw))。
+ */
+function tossYaw(bot, avoid) {
+    const pos = bot.entity.position;
+    const away = avoid ? Math.atan2(-(pos.x - avoid.x), -(pos.z - avoid.z)) : bot.entity.yaw;
+    for (const turn of [0, 1, -1, 2, -2, 3, -3]) {
+        const yaw = away + turn * Math.PI / 4;
+        if (isOpenDirection(bot, yaw)) return yaw;
+    }
+    return away;
+}
+
+/**
+ * 背包空格不夠時，丟掉剛好夠空出 slotsNeeded 格的雜物（不留的東西，少的那疊先丟），不會全部丟光。
+ * 背對 avoid、往空曠的方向斜上丟，丟完人走去 avoid 那邊，就不會又撿回來。
+ * @returns {Promise<string[]>} 丟了什麼（例如 ['dirt×12']）
+ */
+async function makeRoomByTossing(bot, slotsNeeded, avoid = null) {
+    const missing = slotsNeeded - bot.inventory.emptySlotCount();
+    if (missing <= 0) return [];
+    const junk = bot.inventory.items().filter((item) => !isKeepItem(item)).sort((a, b) => a.count - b.count).slice(0, missing);
+    if (junk.length === 0) return [];
+    if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
+    await bot.look(tossYaw(bot, avoid), TOSS_AWAY_CONFIG.pitch, true);
+    const tossed = [];
+    for (const item of junk) {
+        try {
+            await bot.tossStack(item);
+            tossed.push(`${item.name}×${item.count}`);
+            await sleep(TOSS_CONFIG.pauseMs);
+        } catch (err) {
+            console.log(`⚠️ [丟棄] 無法丟出 ${item.name}：${errorMessage(err)}`);
+        }
+    }
+    await sleep(TOSS_CONFIG.settleMs);
+    return tossed;
+}
+
 async function depositStorableItems(chest, items, isCancelled) {
     let storedCount = 0;
     let failedCount = 0;
@@ -190,4 +250,4 @@ async function storeAllItemsToSignChest(bot, keyword = STORAGE_SIGN_KEYWORD, isC
     }
 }
 
-module.exports = { storeAllItemsToSignChest, moveOffhandToInventory, discardJunk, chestHasEmptySlot };
+module.exports = { storeAllItemsToSignChest, moveOffhandToInventory, discardJunk, chestHasEmptySlot, makeRoomByTossing, tossYaw };

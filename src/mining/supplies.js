@@ -3,6 +3,7 @@ const { WARP_BASE_COMMAND, TELEPORT_WAIT_MS, SUPPLY_SIGN_KEYWORD } = require('..
 const { findSignChest, runChestTransaction } = require('./signChest');
 const { SUPPLY_REQUIREMENTS, getItemCount, hasItem, hasRequiredSupplies, describeMissingSupplies } = require('../core/items');
 const { sleep, notifyMaster } = require('../core/utils');
+const { makeRoomByTossing } = require('./storage');
 
 const SUPPLY_CONFIG = {
     actionPauseMs: 300
@@ -31,6 +32,16 @@ async function withdrawFromChest(chest, matcher, wantedCount, label) {
     await chest.withdraw(type, null, amount);
     await sleep(SUPPLY_CONFIG.actionPauseMs);
     return amount;
+}
+
+/** 這次補給要幾格空位：缺的鏟子、稿子各 1 格；牛排放不進現有的那疊就再 1 格。 */
+function slotsNeededForSupplies(bot) {
+    let slots = (hasItem(bot, 'shovel') ? 0 : 1) + (hasItem(bot, 'pickaxe') ? 0 : 1);
+    const steaks = bot.inventory.items().filter((item) => item.name === 'cooked_beef');
+    const room = steaks.reduce((sum, item) => sum + (item.stackSize || 64) - item.count, 0);
+    const steakNeeded = SUPPLY_REQUIREMENTS.steakTargetCount - steaks.reduce((sum, item) => sum + item.count, 0);
+    if (steakNeeded > room) slots += 1;
+    return slots;
 }
 
 function summarizeChest(chest) {
@@ -101,6 +112,15 @@ async function checkAndSupply(bot, options = {}) {
             return false;
         }
 
+        // 背包滿了拿不到工具：先在這裡丟掉剛好夠用的雜物（背對箱子丟，走過去就不會撿回來）
+        const slotsNeeded = slotsNeededForSupplies(bot);
+        if (bot.inventory.emptySlotCount() < slotsNeeded) {
+            const tossed = await makeRoomByTossing(bot, slotsNeeded, chestBlock.position);
+            console.log(tossed.length > 0
+                ? `🗑️ [補給] 背包空格不夠拿 ${slotsNeeded} 樣，丟掉：${tossed.join('、')}`
+                : `⚠️ [補給] 背包空格不夠拿 ${slotsNeeded} 樣，但身上沒有能丟的雜物`);
+        }
+
         console.log('🚶 [補給] 正在走向補給箱子...');
         const result = await runChestTransaction(bot, chestBlock, {
             label: '補給',
@@ -130,4 +150,4 @@ async function checkAndSupply(bot, options = {}) {
     }
 }
 
-module.exports = { checkAndSupply };
+module.exports = { checkAndSupply, slotsNeededForSupplies };
