@@ -95,6 +95,13 @@ module.exports = [
         ]
     },
     {
+        match: '收集掉落物 鐵魔像',
+        steps: [
+            { cmd: '/warp jerry_lu_8', wait: 5 },
+            { stay: [-271, 135, -652], face: [0, 16.9] }  // 站在這格不動，直到任務完成
+        ]
+    },
+    {
         match: '合成物品時消耗 金製物品',
         steps: [
             { cmd: '/warp MikeDaGiGi_4', wait: 5 }
@@ -420,29 +427,29 @@ module.exports = [
     {
         match: '成熟收穫 扭曲蕈菇',
         steps: [
-            { cmd: '/warp CedricLin', wait: 5 },
-            { goto: [-2128, 56, -440] }
+            { cmd: '/warp yuan_1217', wait: 5 },
+            { stay: [7758, 95, -2540] }
         ]
     },
     {
         match: '成熟收穫 扭曲蕈根',
         steps: [
-            { cmd: '/warp CedricLin', wait: 5 },
-            { goto: [-2128, 56, -440] }
+            { cmd: '/warp yuan_1217', wait: 5 },
+            { stay: [7758, 95, -2540] }
         ]
     },
     {
         match: '成熟收穫 緋紅蕈菇',
         steps: [
-            { cmd: '/warp CedricLin', wait: 5 },
-            { goto: [-2128, 56, -440] }
+            { cmd: '/warp yuan_1217', wait: 5 },
+            { goto: [7758, 95, -2545] }
         ]
     },
     {
         match: '成熟收穫 緋紅蕈根',
         steps: [
-            { cmd: '/warp CedricLin', wait: 5 },
-            { goto: [-2128, 56, -440] }
+            { cmd: '/warp yuan_1217', wait: 5 },
+            { goto: [7758, 95, -2545] }
         ]
     },
     { match: '地獄疙瘩塊', skip: true },
@@ -631,7 +638,6 @@ module.exports = [
     // 沒設定的新任務等 20 分鐘沒加規則，BOT 會自動在下一行插入 skip 規則（標註「自動加入」與時間）；
     // 想改成真正去做，就把那條改成 steps 並移到上面。下面這行標記不要改，BOT 靠它找位置
     // ===== 待新增 =====
-    { match: '收集掉落物 鐵魔像', skip: true }, // 自動加入：2026/12/22 01:59:25
     { match: '收集掉落物 深海守衛', skip: true }, // 自動加入：2026/12/20 15:52:46
     { match: '破壞 礫石', skip: true }, // 自動加入：2026/12/20 13:46:07
     { match: '合成物品時消耗 沙、沙製物品', skip: true }, // 自動加入：2026/12/20 02:12:42
