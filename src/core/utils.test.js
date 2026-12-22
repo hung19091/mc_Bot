@@ -34,3 +34,14 @@ test('installChatGuard：任何太長的訊息都只送精簡版，短的原樣�
     assert.strictEqual(sent[0], '/warp HIRO_QQX_2');
     assert.ok(withinLimit(sent[1]) && sent[1].endsWith('…（詳見小黑窗）'));
 });
+
+test('installChatGuard：createBot 當下還沒有 bot.chat，登入後才包上', () => {
+    const { EventEmitter } = require('events');
+    const sent = [];
+    const bot = new EventEmitter();
+    installChatGuard(bot);                      // 不能當掉
+    bot.chat = (msg) => sent.push(msg);         // mineflayer 載入聊天功能
+    bot.emit('login');
+    bot.chat('/m X ' + '字'.repeat(300));
+    assert.ok(withinLimit(sent[0]));
+});

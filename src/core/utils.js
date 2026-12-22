@@ -118,6 +118,11 @@ function chatToMaster(bot, text) {
  * 分流伺服器收到超過 768 bytes 的字串會直接把 BOT 踢下線，這裡擋在最後一關。
  */
 function installChatGuard(bot) {
+    // 剛 createBot 時 mineflayer 的聊天功能還沒載入（bot.chat 不存在），等登入後再包
+    if (typeof bot.chat !== 'function') {
+        bot.once('login', () => installChatGuard(bot));
+        return;
+    }
     if (bot._chatGuarded) return;
     bot._chatGuarded = true;
     const send = bot.chat.bind(bot);
