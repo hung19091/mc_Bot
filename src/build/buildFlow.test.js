@@ -204,7 +204,7 @@ function withStation(fn) {
     return async () => {
         const restores = [
             override(config, { TELEPORT_WAIT_MS: 1 }),
-            override(materials.STATION_CONFIG, { nextBoxWaitMs: 30 }),
+            override(materials.STATION_CONFIG, { nextBoxWaitMs: 30, approach: false }),
             override(signChest, {
                 runChestTransaction: async (bot, box, { work, isDone }) => {
                     assert.ok(box.name.endsWith('shulker_box'));
@@ -329,6 +329,60 @@ test('材料站：到的時候盒子位置是空的 → 先按補貨按鈕叫一
     const failed = await materials.fetchMaterial(nothing, 'note_block', 50, () => true);
     assert.strictEqual(failed.ok, false);
     assert.match(failed.reason, /沒有界伏盒.*按了補貨按鈕也沒彈出.*請補貨/);
+}));
+
+test('材料站：開盒前先到搆得到的地方；走不到也飛不到就不開，不當成缺貨', withStation(async () => {
+    const restore = override(materials.nav, { approachBox: async () => ({ ok: false, reason: '走不到盒子旁邊：前面卡住' }) });
+    try {
+        const bot = stationBot({ boxes: [100] });
+        const result = await materials.fetchMaterial(bot, 'note_block', 50, () => true);
+        assert.strictEqual(result.ok, false);
+        assert.strictEqual(bot.opened, 0);          // 沒去開
+        assert.match(result.reason, /走不到盒子旁邊/);
+        assert.strictEqual(result.restock, null);   // 不請主人補貨
+    } finally {
+        restore();
+    }
+}));
+
+test('材料站靠近盒子：搆得到不動；先走，走不到才飛（飛完回報要落地）', async () => {
+    const hover = require('./hover');
+    const movement = require('../task/movement');
+    const boxPos = new Vec3(3, 45, 7);
+    const calls = [];
+    let reachable = false;
+    const restores = [
+        override(hover, {
+            canReachFrom: () => reachable,
+            getWithinReach: async () => { calls.push('fly'); reachable = true; return { ok: true, flying: true }; }
+        }),
+        override(movement, { planAndWalk: async () => { calls.push('walk'); return { ok: false, reason: '卡住' }; } })
+    ];
+    try {
+        const bot = worldBot();
+        reachable = true;
+        assert.deepStrictEqual(await materials.nav.approachBox(bot, boxPos, () => true), { ok: true });
+        assert.deepStrictEqual(calls, []);
+
+        reachable = false;
+        assert.deepStrictEqual(await materials.nav.approachBox(bot, boxPos, () => true), { ok: true, flying: true });
+        assert.deepStrictEqual(calls, ['walk', 'fly']);
+    } finally {
+        restores.forEach((r) => r());
+    }
+});
+
+test('材料站：開不了盒（逾時）不是缺貨，不請主人補貨', withStation(async () => {
+    const restore = override(signChest, { runChestTransaction: async () => ({ ok: false, reason: '無法開啟箱子' }) });
+    try {
+        const bot = stationBot({ boxes: [100] });
+        const result = await materials.fetchMaterial(bot, 'note_block', 50, () => true);
+        assert.strictEqual(result.ok, false);
+        assert.match(result.reason, /拿材料失敗：無法開啟箱子/);
+        assert.strictEqual(result.restock, null);
+    } finally {
+        restore();
+    }
 }));
 
 test('材料站：一開始盒子就是空的 → 沒拿到，請主人補貨', withStation(async () => {
@@ -572,7 +626,8 @@ function fakeMultiSite({ cells, stock, counts }) {
                 const got = Math.min(count, stock[name] || 0);
                 stock[name] = (stock[name] || 0) - got;
                 s.inv[name] = (s.inv[name] || 0) + got;
-                return got > 0 ? { ok: true, got } : { ok: false, got: 0, reason: `材料站的 ${name} 界伏盒是空的，請補貨` };
+                const empty = `材料站的 ${name} 界伏盒是空的，請補貨`;
+                return got > 0 ? { ok: true, got } : { ok: false, got: 0, reason: empty, restock: empty };
             }
         }),
         override(site, { arriveAtSite: async () => ({ ok: true }), isAtSite: () => true }),

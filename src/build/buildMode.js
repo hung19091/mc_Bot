@@ -458,7 +458,7 @@ async function runBuild(bot, options, isActive, reply) {
             }
             const reason = got.reason || got.restock || '沒拿到';
             reasons.push(multi ? `${displayName(block)}：${reason}` : reason);
-            if (multi && !missing.has(block)) reply(`📦 ${displayName(block)}缺貨（${reason}），先跳過，蓋其他的。`);
+            if (multi && !missing.has(block)) reply(`📦 ${displayName(block)}${got.restock ? '缺貨' : '拿不到'}（${reason}），先跳過，蓋其他的。`);
             missing.set(block, reason);
         }
         const canWork = remaining ? remaining.some(workable) : carried() > 0;

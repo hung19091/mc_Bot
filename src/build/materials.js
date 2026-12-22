@@ -2,6 +2,8 @@
 // 同一個 x、z、Y=45 的界伏盒就是放這種材料的，打開拿出來。
 const config = require('../../config');
 const signChest = require('../mining/signChest'); // 用 signChest.runChestTransaction 呼叫，測試才換得掉
+const hover = require('./hover');
+const movement = require('../task/movement');
 const { goals } = require('mineflayer-pathfinder');
 const { waitForCondition, withTimeout, errorMessage } = require('../core/utils');
 
@@ -16,7 +18,8 @@ const STATION_CONFIG = {
     restockButton: 'birch_button',
     buttonOffsets: [[2, 1, 0], [-2, 1, 0]],
     buttonReach: 4.3,           // 眼睛離按鈕這麼近才按，太遠先走過去
-    buttonWalkTimeoutMs: 8000
+    buttonWalkTimeoutMs: 8000,
+    approach: true              // 開盒前先確定搆得到（走不過去就飛、/cgm）；測試關掉
 };
 
 // 物品和放在地上的方塊名稱不一樣的：樣品用地上的方塊找。紅石粉灑在地板上面，所以多找上面一層
@@ -107,7 +110,18 @@ async function takeFromBox(bot, box, name, goalTotal, isActive) {
     let available = 0;
     let took = 0;
     let goal = countItem(bot, name);
-    const result = await signChest.runChestTransaction(bot, box, {
+    const near = await nav.approachBox(bot, box.position, isActive);
+    if (!near.ok) return { ok: false, available: -1, took: 0, reason: near.reason };
+    let result;
+    try {
+        result = await openAndTake();
+    } finally {
+        if (near.flying) await hover.endHover(bot);
+    }
+    return { ok: result.ok, available, took, reason: result.reason };
+
+    function openAndTake() {
+        return signChest.runChestTransaction(bot, box, {
         label: '材料站',
         isCancelled: () => !isActive(),
         work: async (window) => {
@@ -120,9 +134,29 @@ async function takeFromBox(bot, box, name, goalTotal, isActive) {
             return undefined;
         },
         isDone: () => countItem(bot, name) >= goal
-    });
-    return { ok: result.ok, available, took, reason: result.reason };
+        });
+    }
 }
+
+/**
+ * 走到手搆得到盒子的地方。材料站地板高高低低（有凹槽），pathfinder 有時跳不上一格就卡住：
+ * 先走，走不到就交給建築的 getWithinReach（飛過去 → /cgm → 再走一次）。
+ * @returns {Promise<{ok: boolean, flying?: boolean, reason?: string}>} flying：還浮在空中，開完盒要落地
+ */
+async function approachBox(bot, boxPos, isActive) {
+    if (!STATION_CONFIG.approach || hover.canReachFrom(bot.entity.position, boxPos)) return { ok: true };
+    const walk = await movement.planAndWalk(bot, new hover.GoalReachCell(boxPos), isActive);
+    if (!isActive()) return { ok: false, reason: '已停止' };
+    if (hover.canReachFrom(bot.entity.position, boxPos)) return { ok: true };
+    console.log(`⚠️ [材料站] 走不到盒子 ${boxPos} 旁邊（${walk.reason || '走完還是搆不到'}）｜${describeBotSpot(bot, boxPos)}，改用飛的`);
+    const reach = await hover.getWithinReach(bot, boxPos, isActive, {});
+    if (!reach.ok) return { ok: false, reason: `走不到盒子旁邊：${reach.reason}` };
+    console.log(`📦 [材料站] ${reach.spectated ? '/cgm 穿牆' : reach.flying ? '飛' : '走'}到盒子旁邊了｜${describeBotSpot(bot, boxPos)}`);
+    return { ok: true, flying: reach.flying };
+}
+
+// 用物件包起來呼叫，測試才換得掉
+const nav = { approachBox };
 
 function isShulkerBox(block) {
     return Boolean(block) && block.name.endsWith('shulker_box');
@@ -255,12 +289,17 @@ async function takeFromStation(bot, name, boxPos, before, goalTotal, isActive) {
         }
         const taken = await takeFromBox(bot, box, name, goalTotal, isActive);
         if (!isActive()) return { ok: false, got: countItem(bot, name) - before, reason: '已停止' };
-        if (taken.available === 0) {
-            restock = `材料站的 ${name} 界伏盒是空的（${boxPos}），請補貨`;
+        if (taken.available < 0) {
+            error = `${name}：${taken.reason}`; // 走不到、飛不到：不是缺貨，不請主人補貨
             break;
         }
         if (!taken.ok) {
+            // 開不了盒（逾時）不代表盒子是空的：不請主人補貨
             error = `拿材料失敗：${taken.reason}`;
+            break;
+        }
+        if (taken.available === 0) {
+            restock = `材料站的 ${name} 界伏盒是空的（${boxPos}），請補貨`;
             break;
         }
         if (taken.took < taken.available) break; // 盒子還有貨：拿夠了或背包滿了
@@ -291,4 +330,4 @@ async function takeFromStation(bot, name, boxPos, before, goalTotal, isActive) {
     return { ok: false, got, reason: restock || error || '沒拿到材料', restock };
 }
 
-module.exports = { STATION_CONFIG, fetchMaterial, findMaterialBox, findRestockButton, countItem, freeSpaceFor, MARKER_BLOCKS };
+module.exports = { STATION_CONFIG, fetchMaterial, findMaterialBox, findRestockButton, countItem, freeSpaceFor, MARKER_BLOCKS, nav };
