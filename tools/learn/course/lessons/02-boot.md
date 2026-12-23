@@ -79,6 +79,15 @@ at: export function findGameAssets
 note: 從 config.js 的 Litematica 資料夾往上找到啟動器（Prism），再找官方啟動器的 .minecraft。
 ```
 
+### 收入統計
+右邊切到「收入」看今天、7 天、30 天賺了多少：總收入、完成幾個、平均每個、時薪（只算做任務的時間）、跳過幾次，今天看每小時、多天看每天的長條圖，還有依任務的合計和最近完成的清單。資料直接從 logs/日期.txt 讀：任務發完獎時 BOT 一定會記一行「💵 [收入]」（主動私訊開不開都記），以前的記錄則讀私訊回報那行。
+
+```code
+file: tools/panel/income.mjs
+at: export function parseIncomeLog
+note: 同一筆可能出現好幾次（收入行、私訊關閉時的那行、聊天回顯），用「任務名＋賺多少＋餘額」認出來只算一次。
+```
+
 ### 同時開兩個 BOT
 要開哪些 BOT 寫在根目錄的 `bots.js`，最多兩個，每個一個分頁。第一個不寫帳號就用 config.js 的；第二個寫 `username`，可以加 `autoStart: false` 打開控制台時先不啟動。其他設定（主人 ID、伺服器、tasks.js、箱子告示牌）兩個共用。
 

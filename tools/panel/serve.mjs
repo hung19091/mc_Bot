@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { resolveBotList } from "./botList.mjs";
 import { findGameAssets, loadItemNames, openZip, createIconReader } from "./gameAssets.mjs";
+import { readIncome, firstLogDate } from "./income.mjs";
 
 const PANEL_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(PANEL_DIR, "..", "..");
@@ -227,6 +228,14 @@ const server = createServer(async (req, res) => {
       if (!png) return send(404, { error: "沒有圖示" });
       res.writeHead(200, { "content-type": "image/png", "cache-control": "max-age=86400" });
       return res.end(png);
+    }
+    const income = /^\/api\/bots\/([\w-]+)\/income$/.exec(path);
+    if (req.method === "GET" && income) {
+      const bot = bots.get(income[1]);
+      if (!bot) return send(404, { error: "沒有這個 BOT" });
+      const days = Math.min(90, Math.max(1, Number(new URL(req.url, "http://x").searchParams.get("days")) || 7));
+      const dir = bot.logDir || join(ROOT, "logs");
+      return send(200, { ...readIncome(dir, days), firstDate: firstLogDate(dir) });
     }
     if (req.method === "GET" && path === "/api/state") {
       return send(200, { warnings, bots: [...bots.values()].map((bot) => publicBot(bot, PANEL.logSendOnOpen)) });

@@ -129,6 +129,200 @@ function selectView(view) {
 
 function renderViews() {
   if (activeView === "inv") renderInventory();
+  if (activeView === "income") loadIncome();
+}
+
+// ---- 收入 ----
+const income = { days: Number(localStorage.getItem("panel.incomeDays")) || 1, loadedAt: 0, key: "" };
+const INCOME_REFRESH_MS = 60000;
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/** 數字縮寫：12,345 → 1.2萬（圖表軸和磚用）。 */
+function shortNumber(n) {
+  if (Math.abs(n) >= 1e8) return `${(n / 1e8).toFixed(1).replace(/\.0$/, "")}億`;
+  if (Math.abs(n) >= 1e4) return `${(n / 1e4).toFixed(1).replace(/\.0$/, "")}萬`;
+  return Math.round(n).toLocaleString();
+}
+function durationText(ms) {
+  if (!ms) return "—";
+  const min = Math.round(ms / 60000);
+  return min >= 60 ? `${Math.floor(min / 60)} 小時 ${min % 60} 分` : `${min} 分`;
+}
+const dayLabel = (date) => date.slice(5).replace("-", "/");
+
+/** 收入畫面打開時：換 BOT、換範圍、或超過一分鐘才重新讀（每秒的狀態不會一直打 API）。 */
+async function loadIncome(force = false) {
+  const bot = activeBot();
+  if (!bot) return;
+  const key = `${bot.id}|${income.days}`;
+  if (!force && key === income.key && Date.now() - income.loadedAt < INCOME_REFRESH_MS) return;
+  income.key = key;
+  income.loadedAt = Date.now();
+  try {
+    const res = await fetch(`/api/bots/${bot.id}/income?days=${income.days}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (income.key === key) renderIncome(data);
+  } catch (err) {
+    $("income-note").textContent = `讀不到記錄：${err.message}`;
+  }
+}
+
+function renderIncome(data) {
+  const records = data.records;
+  const total = records.reduce((sum, r) => sum + r.earned, 0);
+  const timed = records.filter((r) => r.durationMs);
+  const workMs = timed.reduce((sum, r) => sum + r.durationMs, 0);
+  const timedEarned = timed.reduce((sum, r) => sum + r.earned, 0);
+  $("kpi-total").textContent = total.toLocaleString();
+  $("kpi-count").textContent = records.length.toLocaleString();
+  $("kpi-avg").textContent = records.length ? Math.round(total / records.length).toLocaleString() : "—";
+  $("kpi-hour").textContent = workMs ? Math.round(timedEarned / (workMs / 3600000)).toLocaleString() : "—";
+  $("kpi-skip").textContent = `${data.skips.length}／${data.noGain.length}`;
+  $("income-note").textContent = data.firstDate ? `記錄從 ${data.firstDate} 開始・每分鐘更新` : "還沒有記錄檔";
+
+  // 圖：今天看每小時，多天看每天
+  let buckets;
+  if (income.days === 1) {
+    $("chart-title").textContent = "今天每小時收入";
+    buckets = Array.from({ length: 24 }, (_, h) => ({ label: `${h}`, tip: `${h}:00 ～ ${h + 1}:00`, value: 0, count: 0 }));
+    for (const r of records) {
+      const b = buckets[new Date(r.at).getHours()];
+      b.value += r.earned;
+      b.count += 1;
+    }
+  } else {
+    $("chart-title").textContent = `最近 ${income.days} 天每天收入`;
+    const index = new Map(data.days.map((d, i) => [d, i]));
+    buckets = data.days.map((d) => ({ label: dayLabel(d), tip: d, value: 0, count: 0 }));
+    for (const r of records) {
+      const d = new Date(r.at);
+      const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const b = buckets[index.get(date)];
+      if (b) { b.value += r.earned; b.count += 1; }
+    }
+  }
+  drawBars($("income-chart"), buckets);
+
+  // 依任務：合計多的在前面
+  const byTask = new Map();
+  for (const r of records) {
+    const t = byTask.get(r.name) || { count: 0, total: 0, ms: 0, timed: 0 };
+    t.count += 1;
+    t.total += r.earned;
+    if (r.durationMs) { t.ms += r.durationMs; t.timed += 1; }
+    byTask.set(r.name, t);
+  }
+  fillTable($("income-by-task"), [...byTask.entries()].sort((a, b) => b[1].total - a[1].total).map(([name, t]) => [
+    name, [t.count, "num"], [t.total.toLocaleString(), "num"], [Math.round(t.total / t.count).toLocaleString(), "num"],
+    [t.timed ? durationText(t.ms / t.timed) : "—", "num dim"]
+  ]), "這段時間沒有完成的任務");
+  fillTable($("income-recent"), records.slice(-30).reverse().map((r) => {
+    const d = new Date(r.at);
+    const time = `${income.days === 1 ? "" : `${d.getMonth() + 1}/${d.getDate()} `}${d.toTimeString().slice(0, 5)}`;
+    return [[time, "dim"], r.name, [r.earned.toLocaleString(), "num"], [r.bonus ? `+${r.bonus.toLocaleString()}` : "—", "num dim"]];
+  }), "—");
+}
+
+function fillTable(table, rows, emptyText) {
+  const body = table.tBodies[0];
+  body.textContent = "";
+  const heads = table.tHead.rows[0].cells;
+  rows.forEach((cells) => cells.forEach((cell, i) => { if (Array.isArray(cell) && cell[1].includes("num")) heads[i].className = "num"; }));
+  if (rows.length === 0) {
+    const tr = body.insertRow();
+    const td = tr.insertCell();
+    td.colSpan = heads.length;
+    td.className = "dim";
+    td.textContent = emptyText;
+    return;
+  }
+  for (const cells of rows) {
+    const tr = body.insertRow();
+    for (const cell of cells) {
+      const td = tr.insertCell();
+      const [text, cls] = Array.isArray(cell) ? cell : [cell, ""];
+      td.textContent = String(text);
+      if (cls) td.className = cls;
+    }
+  }
+}
+
+/** 單一系列的長條圖（SVG）：細長條、圓角朝上、淡格線，最高那根標數字，滑過每根顯示金額。 */
+function drawBars(container, buckets) {
+  container.textContent = "";
+  const max = Math.max(0, ...buckets.map((b) => b.value));
+  if (max === 0) {
+    const empty = document.createElement("div");
+    empty.className = "chart-empty";
+    empty.textContent = "這段時間沒有收入記錄";
+    container.append(empty);
+    return;
+  }
+  const width = container.clientWidth || 800;
+  const height = 220;
+  const pad = { left: 48, right: 8, top: 18, bottom: 22 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+  // 格線取整：1、2、5 × 10 的次方
+  const raw = max / 3;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map((m) => m * pow).find((s) => s >= raw);
+  const top = step * Math.ceil(max / step);
+  const y = (v) => pad.top + plotH - (v / top) * plotH;
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  const el = (name, attrs, text) => {
+    const node = document.createElementNS(SVG_NS, name);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    if (text !== undefined) node.textContent = text;
+    svg.append(node);
+    return node;
+  };
+  for (let v = 0; v <= top; v += step) {
+    el("line", { class: "grid", x1: pad.left, x2: width - pad.right, y1: y(v), y2: y(v) });
+    el("text", { class: "axis", x: pad.left - 6, y: y(v) + 4, "text-anchor": "end" }, shortNumber(v));
+  }
+  const slot = plotW / buckets.length;
+  const barW = Math.max(3, Math.min(28, slot - 2));
+  const labelEvery = Math.ceil(buckets.length / Math.max(1, Math.floor(plotW / 36)));
+  const tip = document.createElement("div");
+  tip.className = "chart-tip";
+  tip.hidden = true;
+  let maxShown = false;
+  buckets.forEach((b, i) => {
+    const cx = pad.left + slot * i + slot / 2;
+    if (i % labelEvery === 0) el("text", { class: "axis", x: cx, y: height - 6, "text-anchor": "middle" }, b.label);
+    const hit = el("rect", { class: "hit", x: cx - slot / 2, y: pad.top, width: slot, height: plotH, tabindex: b.value ? 0 : -1 });
+    if (b.value > 0) {
+      const h = Math.max(2, plotH - (y(b.value) - pad.top));
+      const r = Math.min(4, barW / 2, h);
+      const x0 = cx - barW / 2;
+      const y0 = y(b.value);
+      // 上面圓角、底部貼齊基線
+      el("path", { class: "bar", d: `M${x0},${y0 + h}V${y0 + r}Q${x0},${y0} ${x0 + r},${y0}H${x0 + barW - r}Q${x0 + barW},${y0} ${x0 + barW},${y0 + r}V${y0 + h}Z` });
+      if (b.value === max && !maxShown) {
+        maxShown = true;
+        el("text", { class: "value", x: cx, y: y0 - 5, "text-anchor": "middle" }, shortNumber(b.value));
+      }
+    }
+    const show = () => {
+      tip.textContent = "";
+      const strong = document.createElement("strong");
+      strong.textContent = b.value.toLocaleString();
+      const span = document.createElement("span");
+      span.textContent = `${b.tip}・${b.count} 個任務`;
+      tip.append(strong, span);
+      tip.style.left = `${(cx / width) * 100}%`;
+      tip.style.top = `${Math.max(0, y(b.value) - 8)}px`;
+      tip.hidden = false;
+    };
+    hit.addEventListener("pointerenter", show);
+    hit.addEventListener("focus", show);
+    hit.addEventListener("pointerleave", () => { tip.hidden = true; });
+    hit.addEventListener("blur", () => { tip.hidden = true; });
+  });
+  container.append(svg, tip);
 }
 
 // ---- 背包 ----
@@ -436,7 +630,7 @@ $("filters").addEventListener("click", (e) => {
   const chip = e.target.closest(".chip");
   if (!chip) return;
   state.filter = chip.dataset.filter;
-  document.querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c === chip));
+  document.querySelectorAll("#filters .chip").forEach((c) => c.classList.toggle("active", c === chip));
   renderLog();
 });
 
@@ -451,6 +645,19 @@ $("views").addEventListener("click", (e) => {
   if (tab) selectView(tab.dataset.view);
 });
 $("inv-search").addEventListener("input", () => renderInventory());
+$("income-range").addEventListener("click", (e) => {
+  const chip = e.target.closest(".chip");
+  if (!chip) return;
+  income.days = Number(chip.dataset.days);
+  localStorage.setItem("panel.incomeDays", String(income.days));
+  syncIncomeChips();
+  loadIncome(true);
+});
+function syncIncomeChips() {
+  document.querySelectorAll("#income-range .chip").forEach((c) => c.classList.toggle("active", Number(c.dataset.days) === income.days));
+}
+syncIncomeChips();
+window.addEventListener("resize", () => { if (activeView === "income") loadIncome(true); });
 
 fetch("/api/item-names").then((res) => res.json()).then((names) => {
   Object.assign(itemNames, names);

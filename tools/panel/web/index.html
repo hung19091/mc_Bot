@@ -109,6 +109,7 @@
         <nav class="views" id="views">
           <button class="view-tab active" data-view="log">即時記錄</button>
           <button class="view-tab" data-view="inv">背包</button>
+          <button class="view-tab" data-view="income">收入</button>
         </nav>
 
         <div class="view" id="view-log">
@@ -141,6 +142,46 @@
               <h2>合計 <span id="inv-total"></span></h2>
               <input class="search" id="inv-search" placeholder="找物品…">
               <ul class="inv-list" id="inv-list"></ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="view" id="view-income" hidden>
+          <div class="income-head">
+            <div class="chips" id="income-range">
+              <button class="chip active" data-days="1">今天</button>
+              <button class="chip" data-days="7">7 天</button>
+              <button class="chip" data-days="30">30 天</button>
+            </div>
+            <span class="income-note" id="income-note"></span>
+          </div>
+          <div class="income-body">
+            <div class="kpis">
+              <div class="kpi"><span>收入</span><strong id="kpi-total">—</strong></div>
+              <div class="kpi"><span>完成任務</span><strong id="kpi-count">—</strong></div>
+              <div class="kpi"><span>平均每個</span><strong id="kpi-avg">—</strong></div>
+              <div class="kpi"><span>時薪（做任務的時間）</span><strong id="kpi-hour">—</strong></div>
+              <div class="kpi"><span>跳過／沒收入</span><strong id="kpi-skip">—</strong></div>
+            </div>
+            <div class="chart-card">
+              <h2 id="chart-title">每小時收入</h2>
+              <div class="chart" id="income-chart"></div>
+            </div>
+            <div class="income-tables">
+              <div>
+                <h2>依任務</h2>
+                <table class="tbl" id="income-by-task">
+                  <thead><tr><th>任務</th><th>次數</th><th>合計</th><th>平均</th><th>平均時間</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+              <div>
+                <h2>最近完成</h2>
+                <table class="tbl" id="income-recent">
+                  <thead><tr><th>時間</th><th>任務</th><th>收入</th><th>加碼</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>

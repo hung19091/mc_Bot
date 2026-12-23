@@ -104,6 +104,12 @@ function describeResult(lastInfo, startEmeralds, endEmeralds) {
 }
 
 function reportResult(bot, lastInfo, startEmeralds, endEmeralds) {
+    // 不管主動私訊開不開，都記一行收入，控制台的收入統計從 logs 讀這行
+    const earned = startEmeralds !== null && endEmeralds !== null ? endEmeralds - startEmeralds : null;
+    if (earned !== null && earned > 0) {
+        const reward = lastInfo.reward && earned >= lastInfo.reward ? ` 本金 ${lastInfo.reward} 加碼 ${earned - lastInfo.reward}` : '';
+        console.log(`💵 [收入] ${lastInfo.taskName} +${earned}${reward} 餘額 ${endEmeralds}`);
+    }
     notifyMaster(bot, describeResult(lastInfo, startEmeralds, endEmeralds));
 }
 
