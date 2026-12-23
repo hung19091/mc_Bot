@@ -79,6 +79,7 @@ body {
 .msa div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .msa strong span { color: var(--warn); }
 .msa a { color: var(--warn); }
+.msa-btns { display: flex; gap: 8px; flex-shrink: 0; }
 .msa code { font-size: 18px; letter-spacing: 2px; padding: 4px 10px; border-radius: 8px; background: var(--panel); }
 
 /* 版面 */

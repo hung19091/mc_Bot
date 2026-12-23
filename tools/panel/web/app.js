@@ -841,6 +841,23 @@ fetch("/api/item-names").then((res) => res.json()).then((names) => {
   renderViews();
 }).catch(() => { /* 沒有中文名就顯示英文 id */ });
 
+// 登入：先複製代碼，再請控制台用 Edge 無痕視窗打開網址（平常登入的微軟帳號不會被帶進去）；開不了就用一般視窗
+async function loginPrivate(e) {
+  if (e) e.preventDefault();
+  const bot = activeBot();
+  if (!bot?.msa) return;
+  const copied = await navigator.clipboard.writeText(bot.msa.code).then(() => true, () => false);
+  try {
+    await post(`/api/bots/${bot.id}/login`);
+    toast(`已用無痕視窗打開登入頁${copied ? "，代碼已複製，貼上就好" : `，代碼是 ${bot.msa.code}`}（記得登入擁有 ${bot.label} 的微軟帳號）`);
+  } catch (err) {
+    window.open(bot.msa.uri, "_blank", "noopener");
+    toast(`沒辦法開無痕視窗（${err.message}），改用一般視窗：請確認登入的是 ${bot.label} 的微軟帳號`, true);
+  }
+}
+$("msa-private").addEventListener("click", loginPrivate);
+$("msa-link").addEventListener("click", loginPrivate);
+
 $("msa-copy").addEventListener("click", () => {
   navigator.clipboard.writeText($("msa-code").textContent).then(() => toast("代碼已複製"));
 });

@@ -28,9 +28,9 @@ async function waitFor(check, timeoutMs = 5000) {
 const getAll = async (base = BASE) => (await fetch(`${base}/api/state`)).json();
 const getState = async () => (await getAll()).bots[0];
 
-function startPanel(t, port, botsFile) {
+function startPanel(t, port, botsFile, extraEnv = {}) {
   const server = spawn(process.execPath, [join(HERE, "serve.mjs"), "--no-open"], {
-    env: { ...process.env, PANEL_PORT: String(port), PANEL_BOT_SCRIPT: join(HERE, "fixtures", "fakeBot.js"), PANEL_BOTS_FILE: join(HERE, "fixtures", botsFile) },
+    env: { ...process.env, PANEL_PORT: String(port), PANEL_BOT_SCRIPT: join(HERE, "fixtures", "fakeBot.js"), PANEL_BOTS_FILE: join(HERE, "fixtures", botsFile), ...extraEnv },
     stdio: ["ignore", "pipe", "pipe"]
   });
   const out = { text: "" };
@@ -72,6 +72,7 @@ test("控制台：自動啟動 BOT、收狀態和登入代碼、送指令、擋�
   assert.strictEqual(evil, 403);
   assert.strictEqual((await post(`/api/bots/main/command`, { text: "  " })).status, 400);
   assert.strictEqual((await post(`/api/bots/nobody/command`, { text: "go" })).status, 404);
+  assert.strictEqual((await post(`/api/bots/main/login`)).status, 409); // 已經登入了，不用開登入頁
 
   // 關閉 BOT：程式結束，不會自動重開；再送指令會被拒絕
   assert.strictEqual((await post(`/api/bots/main/stop`)).status, 200);
@@ -104,4 +105,15 @@ test("控制台：兩個 BOT 各一個分頁；超過兩個略過並提醒；不
   await waitFor(async () => (await getAll(base)).bots[1].logs.some((e) => e.text === "收到指令：storage"));
   assert.ok(!(await getAll(base)).bots[0].logs.some((e) => e.text === "收到指令：storage"));
   assert.match(out.text, /\[FAKE_TWO\] 收到指令：storage/);
+});
+
+test("控制台：等微軟登入時，按鈕請控制台用 Edge 無痕視窗打開 BOT 收到的登入網址", async (t) => {
+  const port = PORT + 2;
+  const base = `http://127.0.0.1:${port}`;
+  const out = startPanel(t, port, "loginBot.js", { PANEL_NO_BROWSER: "1" });
+  const bot = await waitFor(async () => { const b = (await getAll(base)).bots[0]; return b.msa && b; });
+  assert.strictEqual(bot.msa.code, "ABCD1234");
+  const res = await fetch(`${base}/api/bots/main/login`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  assert.strictEqual(res.status, 200);
+  await waitFor(() => out.text.includes("用 Edge 無痕視窗打開登入網址：https://microsoft.com/link"));
 });

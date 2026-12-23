@@ -94,6 +94,24 @@ function createLineSplitter(onLine) {
   };
 }
 
+// 微軟登入網址只接受這種樣子（要交給 cmd 的 start 打開，不能有 & 之類的符號）
+const LOGIN_URL_PATTERN = /^https:\/\/(?:www\.)?microsoft\.com\/[A-Za-z0-9/._-]*$/;
+
+/**
+ * 用 Edge 的 InPrivate（無痕）視窗打開這個 BOT 的微軟登入網址：瀏覽器平常登入的微軟帳號不會被自動帶進去，
+ * 才不會登入成別的帳號（例如只有基岩版的那個）。網址只用 BOT 自己收到的，網頁不能指定。
+ * @returns {string|null} 錯誤原因
+ */
+function openLoginPrivate(bot) {
+  const uri = bot.msa && bot.msa.uri;
+  if (!uri) return "這個 BOT 現在不需要登入";
+  if (!LOGIN_URL_PATTERN.test(uri)) return `登入網址不是預期的樣子，請手動打開：${uri}`;
+  panelLog(bot, `🔑 [控制台] 用 Edge 無痕視窗打開登入網址：${uri}`);
+  if (process.env.PANEL_NO_BROWSER) return null; // 測試用：不真的開瀏覽器
+  spawn("cmd", ["/c", "start", "", "msedge", "--inprivate", uri], { detached: true, stdio: "ignore" }).unref();
+  return null;
+}
+
 const timeText = (date = new Date()) => date.toTimeString().slice(0, 8);
 
 const clients = new Set(); // 開著的網頁（SSE 連線）
@@ -253,7 +271,7 @@ const server = createServer(async (req, res) => {
       return;
     }
 
-    const action = /^\/api\/bots\/([\w-]+)\/(start|stop|command)$/.exec(path);
+    const action = /^\/api\/bots\/([\w-]+)\/(start|stop|command|login)$/.exec(path);
     if (req.method === "POST" && action) {
       // 只收 JSON：別的網站用表單偷送的請求不會是 application/json
       if (!String(req.headers["content-type"] || "").startsWith("application/json")) return send(415, { error: "要用 JSON" });
@@ -261,6 +279,10 @@ const server = createServer(async (req, res) => {
       if (!bot) return send(404, { error: "沒有這個 BOT" });
       if (action[2] === "start") return send(200, { ok: true, started: startBot(bot) });
       if (action[2] === "stop") return send(200, { ok: true, stopped: stopBot(bot) });
+      if (action[2] === "login") {
+        const error = openLoginPrivate(bot);
+        return error ? send(409, { error }) : send(200, { ok: true });
+      }
       const { text } = await readBody(req);
       const command = String(text || "").trim();
       if (!command) return send(400, { error: "指令是空的" });
