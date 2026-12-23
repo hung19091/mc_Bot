@@ -19,6 +19,8 @@ const { installPlayerInputSync } = require('./src/core/playerInput');
 const { notifyMaster, installChatGuard, isMasterNotifyEnabled } = require('./src/core/utils');
 const { installPanelBridge, reportMsaCode } = require('./src/core/panelBridge');
 const buildMode = require('./src/build/buildMode');
+const testRun = require('./src/task/testRun');
+const { installDamageRetreat } = require('./src/core/damageRetreat');
 
 // 1.20.4 的「震動」粒子（幽匿感測器）封包格式和 minecraft-protocol 對不上，每個都會印一行
 // 「Chunk size is … partial packet … world_particles」。粒子只是視覺效果，對 BOT 沒影響，只擋這一種；
@@ -41,6 +43,34 @@ let resumeLoopAfterReconnect = false;
 let resumeTaskAfterReconnect = false;
 // 斷線時若建築模式正在全部蓋，重連後接著蓋（每一輪都重新比對現場，從哪裡斷都能接）
 let resumeBuildAfterReconnect = null;
+// 受傷撤退（config.DAMAGE_RETREAT）；每個 bot 實例各裝一個
+let damageRetreat = null;
+
+/**
+ * 受傷撤退用：停下目前在做的事，回傳原本的模式和恢復它的函式（補滿血後呼叫）。
+ * @returns {{mode: string, resume?: (bot: import('mineflayer').Bot) => void}}
+ */
+function pauseActivity() {
+  if (taskManager.isTaskLoopRunning()) {
+    taskManager.stopTaskLoop();
+    return { mode: 'task', resume: (bot) => taskManager.startTaskLoop(bot) };
+  }
+  if (fsm.state.isLoopRunning) {
+    fsm.stopLoop();
+    return { mode: 'mining', resume: (bot) => fsm.startLoop(bot) };
+  }
+  if (buildMode.isBuildRunning()) {
+    const job = buildMode.currentJob();
+    buildMode.stopBuild();
+    // 全部蓋的話補滿再接著蓋（每一輪都重新比對現場）；測試只跑一次，停了就算了
+    if (job && job.kind === 'build') {
+      return { mode: 'build', resume: (bot) => buildMode.startBuild(bot, job.options, (text) => replyMaster(bot, text)) };
+    }
+    return { mode: 'build' };
+  }
+  testRun.stopTaskTest();
+  return { mode: 'idle' };
+}
 
 /**
  * 建立 bot 實例並安裝插件與事件；斷線重連時會再呼叫一次。
@@ -56,6 +86,7 @@ function createBotInstance() {
   installSidebarTracker(bot);
   installFlightTracker(bot);
   installPlayerInputSync(bot);
+  damageRetreat = installDamageRetreat(bot, { pauseActivity });
   installBotEventHandlers(bot);
   return bot;
 }
@@ -130,6 +161,13 @@ function installBotEventHandlers(bot) {
 
   bot.on('end', (reason) => {
     console.log('🔌 [斷線] 連線結束：', reason);
+    if (damageRetreat) {
+      // 撤退到一半斷線：原本的模式已經停了，重連後照樣恢復
+      const pausedMode = damageRetreat.pausedMode();
+      if (pausedMode === 'task') resumeTaskAfterReconnect = true;
+      if (pausedMode === 'mining') resumeLoopAfterReconnect = true;
+      damageRetreat.remove();
+    }
     // 任務循環綁著舊的 bot，重連後會在新 bot 的 spawn 重新啟動
     if (taskManager.isTaskLoopRunning()) {
       resumeTaskAfterReconnect = true;
@@ -174,6 +212,7 @@ function logChatMessage(msg, position) {
 
 /** 目前在做什麼（給控制台顯示）。 */
 function currentMode() {
+  if (damageRetreat && damageRetreat.isRetreating()) return 'retreat';
   if (fsm.state.isLoopRunning) return 'mining';
   if (taskManager.isTaskLoopRunning()) return 'task';
   if (buildMode.isBuildRunning()) return 'build';

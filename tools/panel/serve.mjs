@@ -117,7 +117,7 @@ function startBot(bot) {
     cwd: ROOT,
     stdio: ["ignore", "pipe", "pipe", "ipc"],
     // 帳號和記錄檔資料夾交給 BOT 程式（index.js、logFile.js 會讀），其他設定照 config.js
-    env: { ...process.env, MC_BOT_PANEL: "1", MC_BOT_USERNAME: bot.username, ...(bot.logDir ? { MC_BOT_LOG_DIR: bot.logDir } : {}) },
+    env: { ...process.env, MC_BOT_PANEL: "1", MC_BOT_USERNAME: bot.username, ...(bot.logDir ? { MC_BOT_LOG_DIR: bot.logDir } : {}), ...(bot.retreatOnDamage === null ? {} : { MC_BOT_RETREAT_ON_DAMAGE: bot.retreatOnDamage ? "1" : "0" }) },
     windowsHide: true
   });
   bot.child = child;

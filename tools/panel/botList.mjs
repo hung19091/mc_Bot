@@ -6,7 +6,7 @@ export const MAX_BOTS = 2;
 /**
  * @param {unknown} entries bots.js 匯出的陣列
  * @param {{defaultUsername: string, root: string, script: string}} options
- * @returns {{bots: {id: string, label: string, username: string, autoStart: boolean, logDir: string|null, script: string}[], errors: string[]}}
+ * @returns {{bots: {id: string, label: string, username: string, autoStart: boolean, retreatOnDamage: boolean|null, logDir: string|null, script: string}[], errors: string[]}}
  *   logDir 為 null 代表用預設的 logs/（第一個 BOT）
  */
 export function resolveBotList(entries, { defaultUsername, root, script }) {
@@ -46,6 +46,9 @@ export function resolveBotList(entries, { defaultUsername, root, script }) {
       errors.push(`${label} 的帳號 ${username} 重複了（同一個帳號開兩個會互相擠下線），略過`);
       return;
     }
+    if (entry.retreatOnDamage !== undefined && typeof entry.retreatOnDamage !== "boolean") {
+      errors.push(`${label} 的 retreatOnDamage 要寫 true 或 false，先照 config.js 的設定`);
+    }
     ids.add(id);
     names.add(username.toLowerCase());
     bots.push({
@@ -53,6 +56,8 @@ export function resolveBotList(entries, { defaultUsername, root, script }) {
       label: username,
       username,
       autoStart: entry.autoStart !== false,
+      // 受傷撤退：沒寫就照 config.js 的 DAMAGE_RETREAT.enabled
+      retreatOnDamage: typeof entry.retreatOnDamage === "boolean" ? entry.retreatOnDamage : null,
       // 第一個 BOT 照舊寫 logs/；之後的寫 logs/帳號名稱/，記錄不會混在一起
       logDir: bots.length === 0 ? null : join(root, "logs", username),
       script

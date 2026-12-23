@@ -32,3 +32,12 @@ test("resolveBotList：沒有 bots.js 就開 config.js 的帳號；寫錯的略�
   assert.deepStrictEqual(bad.bots, []);
   assert.match(bad.errors[0], /不是遊戲帳號名稱/);
 });
+
+test("resolveBotList：retreatOnDamage 每個 BOT 分開設，沒寫是 null（照 config.js）", () => {
+  const { bots, errors } = resolveBotList([{ id: "main" }, { id: "b2", username: "ALT_01", retreatOnDamage: true }], options);
+  assert.deepStrictEqual(bots.map((b) => b.retreatOnDamage), [null, true]);
+  assert.deepStrictEqual(errors, []);
+  const typo = resolveBotList([{ id: "main", retreatOnDamage: "yes" }], options);
+  assert.strictEqual(typo.bots[0].retreatOnDamage, null);
+  assert.match(typo.errors[0], /retreatOnDamage 要寫 true 或 false/);
+});
