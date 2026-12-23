@@ -19,7 +19,7 @@ const { handleBuildCommand } = require('../build/buildCommands');
 const makeItem = require('../make/makeItem');
 
 const HELP_SHORT = '可用指令：go、stop、storage、throw、board、task、here、reload、sethome、test、wp、payme、notify、bp、make（各指令說明見小黑窗）';
-const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）、payme 數字（執行 /pay 主人 數字，轉帳給主人）、notify [on|off]（開關 BOT 主動私訊你，預設關閉）、bp（建築模式，單打 bp 看用法）、make 物品 [數量]（到合成站拿材料自動合成，放進成品箱，例如 make 中繼器 256；不寫數量做到材料用完）';
+const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）、payme 數字（執行 /pay 主人 數字，轉帳給主人）、notify [on|off]（開關 BOT 主動私訊你，預設關閉）、bp（建築模式，單打 bp 看用法）、make 物品 [數量]（到合成區拿材料自動合成，放進成品箱；物品打中文全名或英文 ID，例如 make 中繼器 256、make 儲物箱 64；不寫數量做到材料用完；材料不對會回覆缺什麼）';
 
 function replyMaster(bot, text) {
   console.log(`↩️ [回覆主人] ${text}`); // 控制台和小黑窗也看得到回覆
@@ -151,7 +151,7 @@ async function storeNow(bot) {
  * @param {string} args 例如「中繼器 256」
  */
 function startMakeJob(bot, args) {
-  const parsed = makeItem.parseMakeArgs(args);
+  const parsed = makeItem.parseMakeArgs(args, bot.registry);
   if (parsed.error) {
     replyMaster(bot, parsed.error);
     return;

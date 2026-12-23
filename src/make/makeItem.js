@@ -1,5 +1,8 @@
-// 自動合成（私訊或控制台：make 中繼器 256）：傳送到合成站 → 從告示牌箱子拿剛好夠的材料 → 合成 → 放進成品箱，
-// 一輪一輪做到數量（或材料用完）。合成本身沿用任務的那套（背包 2×2、隨身工作台 3×3，一批最多 64 份）。
+// 自動合成（私訊或控制台：make 中繼器 256、make 儲物箱 64、make chest）：傳送到合成站 → 從告示牌箱子拿剛好夠的材料
+// → 合成 → 放進成品箱，一輪一輪做到數量（或材料用完）。合成本身沿用任務的那套（背包 2×2、工作台 3×3，一批最多 64 份）。
+//
+// 中繼器（要先做紅石火把）有專用的配方（MAKE_RECIPES）；其他物品照遊戲配方做一步合成：
+// 每輪先掃描合成區箱子上的告示牌（寫物品中文名或英文 ID），找一種材料都有箱子的做法，沒有就回覆缺哪些材料。
 //
 // 為什麼要「拿剛好夠的量」：合成一批會把能放的材料都用掉。中繼器要先把紅石做成火把，
 // 如果背包裡木棒比需要的多，就會多做火把、把中繼器要用的紅石吃掉。所以每輪開始先把多的木棒放回去，
@@ -11,6 +14,7 @@ const { getLastCraftFailure } = require('../task/tableCraft');
 const { goals } = require('mineflayer-pathfinder');
 const { isCraftingWindow } = require('../task/portableTable');
 const { sleep, errorMessage, withTimeout, haltBot } = require('../core/utils');
+const { zhName, fullName, resolveItemName } = require('../core/itemNames');
 
 const MAKE_DEFAULTS = {
     STATION_SIGN: '合成區',
@@ -27,7 +31,8 @@ const MAKE_TIMING = {
     tableOpenTimeoutMs: 4000,
     tableSettleMs: 500,       // 打開後等一下：伺服器有時連開兩次，用現在開著的那個
     actionPauseMs: 300,
-    spareSlots: 2 // 背包留幾格給合成時的成品、零頭
+    spareSlots: 2, // 背包留幾格給合成時的成品、零頭
+    scanSignCount: 64 // 掃描合成區告示牌最多看幾塊
 };
 
 /**
@@ -65,23 +70,50 @@ function findRecipe(name) {
 }
 
 /**
- * 解析 make 的參數：「中繼器 256」「中繼器」（做到材料用完）。
+ * 解析 make 的參數：「中繼器 256」「儲物箱 64」「chest」（不寫數量做到材料用完）。
+ * 中繼器用專用配方；其他物品要 registry（bot.registry）才認得，回傳 { generic: true, item, label } 照遊戲配方做。
  * @returns {{recipe: object, count: number}|{error: string}}
  */
-function parseMakeArgs(args) {
+function parseMakeArgs(args, registry = null) {
     const parts = String(args || '').trim().split(/\s+/).filter(Boolean);
-    const names = Object.values(MAKE_RECIPES).map((r) => r.aliases[1] || r.aliases[0]).join('、');
-    if (parts.length === 0) return { error: `用法：make 物品 [數量]，例如 make 中繼器 256（不寫數量就做到材料用完）。會做：${names}` };
-    const recipe = findRecipe(parts[0]);
-    if (!recipe) return { error: `不會做「${parts[0]}」，目前會做：${names}` };
-    if (parts.length === 1 || /^(all|全部)$/i.test(parts[1])) return { recipe, count: Infinity };
-    const count = Number(parts[1]);
-    if (!Number.isInteger(count) || count <= 0 || count > 100000) return { error: `數量要是正整數：${parts[1]}` };
-    return { recipe, count };
+    if (parts.length === 0) return { error: '用法：make 物品 [數量]，物品打中文全名或英文 ID，例如 make 中繼器 256、make 儲物箱 64（不寫數量就做到材料用完）' };
+    let count = Infinity;
+    const last = parts[parts.length - 1];
+    if (parts.length > 1 && /^(all|全部)$/i.test(last)) parts.pop();
+    else if (parts.length > 1 && /^-?\d+$/.test(last)) {
+        count = Number(parts.pop());
+        if (!Number.isInteger(count) || count <= 0 || count > 100000) return { error: `數量要是正整數：${last}` };
+    }
+    const name = parts.join(' ');
+    const special = findRecipe(name);
+    if (special) return { recipe: special, count };
+    if (!registry) return { error: `不會做「${name}」` };
+    const found = resolveItemName(registry, name);
+    if (found.error) return { error: found.error };
+    if (found.candidates) {
+        const shown = found.candidates.slice(0, 8).map(fullName).join('、');
+        return { error: `「${name}」符合好幾種，請打完整名稱：${shown}${found.candidates.length > 8 ? ` 等 ${found.candidates.length} 種` : ''}` };
+    }
+    const special2 = Object.values(MAKE_RECIPES).find((r) => r.made === found.name);
+    if (special2) return { recipe: special2, count };
+    return { recipe: { generic: true, item: found.name, label: zhName(found.name) }, count };
 }
 
 const countOf = (bot, name) => bot.inventory.items().filter((it) => it.name === name).reduce((sum, it) => sum + it.count, 0);
-const stacks = (count) => Math.ceil(count / 64);
+const stacks = (count, size = 64) => Math.ceil(count / size);
+const stackSizeOf = (bot, name) => (bot.registry.itemsByName && bot.registry.itemsByName[name] && bot.registry.itemsByName[name].stackSize) || 64;
+
+/** 材料放在哪個箱子：照遊戲配方做的用掃描到的箱子，中繼器用 config 的告示牌字。 */
+function materialTarget(recipe, s, name) {
+    return (recipe.chests && recipe.chests[name]) || s.MATERIAL_SIGNS[name] || name;
+}
+const targetLabel = (target) => (typeof target === 'object' ? target.label : target);
+/** 找到箱子方塊：掃描過的直接用；字串就找告示牌。 */
+function resolveChest(bot, target) {
+    if (typeof target === 'object') return { chest: target.chest };
+    // 合成區已經用「HIRO_NAGA 合成區」認過了，箱子上的告示牌只要有材料名稱就好
+    return findSignChest(bot, target, { requireOwner: false });
+}
 
 /** 身上的材料和中間材料（給 plan 用）。 */
 function haveOf(bot, recipe) {
@@ -104,16 +136,17 @@ function fitBySpace(bot, recipe, limit) {
     const empty = bot.inventory.emptySlotCount();
     for (let n = limit; n > 0; n -= n > 64 ? 64 : n > 16 ? 16 : 1) {
         const need = shortfall(bot, recipe, n);
-        const slots = Object.values(need).reduce((sum, amount) => sum + (amount > 0 ? stacks(amount) : 0), 0) + stacks(n) + MAKE_TIMING.spareSlots;
+        const slots = Object.entries(need).reduce((sum, [name, amount]) => sum + (amount > 0 ? stacks(amount, stackSizeOf(bot, name)) : 0), 0)
+            + stacks(n, stackSizeOf(bot, recipe.made)) + MAKE_TIMING.spareSlots;
         if (slots <= empty) return n;
     }
     return 0;
 }
 
 /** 箱子操作：從告示牌箱子拿 name 最多 amount 個；順手拿一張工作台（wantTable）。回傳實際拿了多少，打不開回傳 null。 */
-async function takeFrom(bot, keyword, name, amount, isActive, wantTable = false) {
-    // 合成區已經用「HIRO_NAGA 合成區」認過了，箱子上的告示牌只要有材料名稱就好
-    const { chest: chestBlock, reason } = findSignChest(bot, keyword, { requireOwner: false });
+async function takeFrom(bot, target, name, amount, isActive, wantTable = false) {
+    const keyword = targetLabel(target);
+    const { chest: chestBlock, reason } = resolveChest(bot, target);
     if (!chestBlock) return { taken: null, reason };
     const before = countOf(bot, name);
     const tableBefore = countOf(bot, 'crafting_table');
@@ -150,17 +183,18 @@ async function takeFrom(bot, keyword, name, amount, isActive, wantTable = false)
 }
 
 /** 箱子操作：把身上的 name 放 amount 個（Infinity 全放）進告示牌箱子。回傳放了多少，打不開回傳 null。 */
-async function putInto(bot, keyword, name, amount, isActive) {
-    const { chest: chestBlock, reason } = findSignChest(bot, keyword, { requireOwner: false });
+async function putInto(bot, target, name, amount, isActive) {
+    const keyword = targetLabel(target);
+    const { chest: chestBlock, reason } = resolveChest(bot, target);
     if (!chestBlock) return { put: null, reason };
     const before = countOf(bot, name);
-    const target = Math.max(0, before - amount);
+    const keep = Math.max(0, before - amount);
     const result = await runChestTransaction(bot, chestBlock, {
         label: `合成放${keyword}`,
         isCancelled: () => !isActive(),
-        isDone: () => countOf(bot, name) <= target,
+        isDone: () => countOf(bot, name) <= keep,
         work: async (chest) => {
-            let left = countOf(bot, name) - target;
+            let left = countOf(bot, name) - keep;
             for (const item of bot.inventory.items().filter((it) => it.name === name)) {
                 if (left <= 0) break;
                 const n = Math.min(left, item.count);
@@ -267,10 +301,117 @@ async function goToStation(bot, s, isActive) {
     return { ok: false, reason: `送了 ${s.STATION_COMMANDS.map((c) => c.cmd).join('、')} 後附近還是看不到${label}` };
 }
 
+/** 做 n 個用不到的材料放回各自的箱子。 */
+async function returnExcess(bot, recipe, s, n, isActive) {
+    for (const [name, amount] of Object.entries(shortfall(bot, recipe, n))) {
+        if (amount < 0 && isActive()) await putInto(bot, materialTarget(recipe, s, name), name, -amount, isActive);
+    }
+}
+
+/**
+ * 掃描合成區：每塊貼在箱子上的告示牌，寫的是哪種物品（中文全名、英文 ID、或 MATERIAL_SIGNS 的字）。
+ * @returns {{byItem: Map<string, any>, output: any|null, labels: string[]}}
+ */
+function scanStation(bot, s) {
+    const { itemNames } = require('../core/itemNames');
+    const names = itemNames();
+    const byZh = new Map(Object.entries(names).map(([id, zh]) => [zh, id]));
+    const signIds = bot.registry.blocksArray.filter((block) => block.name.includes('sign')).map((block) => block.id);
+    const positions = bot.findBlocks({ matching: signIds, maxDistance: SIGN_CHEST_CONFIG.signSearchDistance, count: MAKE_TIMING.scanSignCount });
+    const byItem = new Map();
+    const labels = [];
+    let output = null;
+    for (const pos of positions) {
+        const text = getSignText(bot.blockAt(pos));
+        if (!text || text.includes(s.STATION_SIGN)) continue;
+        const chest = findAdjacentChestBlock(bot, pos);
+        if (!chest) continue;
+        if (text.includes(s.OUTPUT_SIGN)) {
+            output = output || chest;
+            continue;
+        }
+        for (const word of text.split(/\s+/).filter(Boolean)) {
+            const lower = word.toLowerCase().replace(/^minecraft:/, '');
+            const alias = Object.entries(s.MATERIAL_SIGNS).find(([, keyword]) => word.includes(keyword));
+            const id = bot.registry.itemsByName[lower] ? lower : byZh.get(word) || (alias && alias[0]);
+            if (!id || byItem.has(id)) continue;
+            byItem.set(id, chest);
+            labels.push(zhName(id));
+        }
+    }
+    return { byItem, output, labels };
+}
+
+/** 告示牌旁邊（上下左右前後）的箱子。 */
+function findAdjacentChestBlock(bot, pos) {
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+        const block = bot.blockAt(pos.offset(dx, dy, dz));
+        if (block && (block.name === 'chest' || block.name === 'trapped_chest')) return block;
+    }
+    return null;
+}
+
+/** 配方要的材料：{ 物品: 每次合成用幾個 }。 */
+function ingredientsOf(bot, variant) {
+    const per = {};
+    for (const d of variant.delta || []) {
+        if (d.count >= 0) continue;
+        const info = bot.registry.items[d.id];
+        if (info) per[info.name] = (per[info.name] || 0) - d.count;
+    }
+    return per;
+}
+
+/**
+ * 照遊戲配方做的物品：掃描合成區，挑一種材料都有箱子的做法，組成跟中繼器一樣用法的配方物件。
+ * @returns {{recipe: object}|{stop: string}}
+ */
+function prepareGeneric(bot, spec, s) {
+    const item = bot.registry.itemsByName[spec.item];
+    const variants = item && typeof bot.recipesAll === 'function' ? bot.recipesAll(item.id, null, true) : [];
+    if (!variants || variants.length === 0) return { stop: `${fullName(spec.item)}沒有合成配方（不能用工作台做）` };
+    const scan = scanStation(bot, s);
+    let best = null;
+    for (const variant of variants) {
+        const per = ingredientsOf(bot, variant);
+        const names = Object.keys(per);
+        const missing = names.filter((name) => !scan.byItem.has(name));
+        if (!best || missing.length < best.missing.length) best = { variant, per, missing };
+        if (missing.length === 0) break;
+    }
+    if (best.missing.length > 0) {
+        const recipeText = Object.entries(best.per).map(([name, n]) => `${zhName(name)}×${n}`).join('、');
+        const result = best.variant.result ? best.variant.result.count : 1;
+        const others = variants.length > 1 ? `（共有 ${variants.length} 種做法，這是最接近的）` : '';
+        return {
+            stop: `材料不對：${spec.label}每次合成要 ${recipeText}，做出 ${result} 個${others}。合成區缺：${best.missing.map(fullName).join('、')}`
+                + `（箱子告示牌寫物品中文名或英文 ID）。現在合成區有：${scan.labels.join('、') || '沒有認得的材料箱'}`
+        };
+    }
+    if (!scan.output) return { stop: `合成區找不到「${s.OUTPUT_SIGN}」箱子` };
+    const { variant, per } = best;
+    const resultCount = (variant.result && variant.result.count) || 1;
+    return {
+        recipe: {
+            generic: true,
+            label: spec.label,
+            made: spec.item,
+            craft: [spec.item],
+            needsTable: Boolean(variant.requiresTable),
+            output: { chest: scan.output, label: s.OUTPUT_SIGN },
+            chests: Object.fromEntries(Object.keys(per).map((name) => [name, { chest: scan.byItem.get(name), label: zhName(name) }])),
+            plan(n) {
+                const crafts = Math.ceil(n / resultCount);
+                return Object.fromEntries(Object.entries(per).map(([name, count]) => [name, count * crafts]));
+            }
+        }
+    };
+}
+
 /** 把身上這個配方的材料（不含中間材料）放回各自的箱子。 */
 async function returnMaterials(bot, recipe, s, isActive) {
     for (const name of Object.keys(recipe.plan(1, {}))) {
-        if (countOf(bot, name) > 0) await putInto(bot, s.MATERIAL_SIGNS[name] || name, name, Infinity, isActive);
+        if (countOf(bot, name) > 0) await putInto(bot, materialTarget(recipe, s, name), name, Infinity, isActive);
     }
 }
 
@@ -283,9 +424,8 @@ async function makeRound(bot, recipe, want, s, isActive) {
     let n = fitBySpace(bot, recipe, Math.min(want, s.ROUND_MAX));
     if (n === 0) return { made: 0, stop: `背包太滿（剩 ${bot.inventory.emptySlotCount()} 格），先 storage 存倉再做` };
 
-    // 2. 多的木棒（火把材料）先放回去，免得多做火把吃掉紅石
-    const extra = -(shortfall(bot, recipe, n).stick || 0);
-    if (extra > 0) await putInto(bot, s.MATERIAL_SIGNS.stick, 'stick', extra, isActive);
+    // 2. 身上多的材料先放回去（中繼器：多的木棒會多做火把、吃掉紅石；其他物品：免得多做）
+    await returnExcess(bot, recipe, s, n, isActive);
     if (!isActive()) return { made: 0, stop: 'cancelled' };
 
     // 3. 補材料（順手拿工作台）
@@ -293,18 +433,19 @@ async function makeRound(bot, recipe, want, s, isActive) {
     let tableAsked = false;
     for (const [name, amount] of Object.entries(shortfall(bot, recipe, n))) {
         if (amount <= 0) continue;
-        const keyword = s.MATERIAL_SIGNS[name] || name;
+        const keyword = materialTarget(recipe, s, name);
         const wantTable = recipe.needsTable && !findStationTable(bot) && countOf(bot, 'crafting_table') === 0;
         tableAsked ||= wantTable;
         const { taken, reason } = await takeFrom(bot, keyword, name, amount, isActive, wantTable);
         if (!isActive()) return { made: 0, stop: 'cancelled' };
         if (taken === null) return { made: 0, stop: reason };
-        if (taken < amount) shortages.push(`${name}（箱子只拿到 ${taken}／要 ${amount}）`);
+        if (taken < amount) shortages.push(`${zhName(name)}（箱子只拿到 ${taken}／要 ${amount}）`);
     }
     // 合成區放了工作台就直接點它；沒有才用手上的隨身工作台（身上沒有就從材料箱拿）
     const stationTable = recipe.needsTable ? findStationTable(bot) : null;
     // 材料都夠、沒開到放工作台的那個箱子：一個一個材料箱找工作台
-    for (const keyword of Object.values(s.MATERIAL_SIGNS)) {
+    const targets = Object.keys(recipe.plan(1, {})).map((name) => materialTarget(recipe, s, name));
+    for (const keyword of targets) {
         if (!recipe.needsTable || stationTable || countOf(bot, 'crafting_table') > 0 || !isActive()) break;
         tableAsked = true;
         await takeFrom(bot, keyword, 'crafting_table', 1, isActive);
@@ -317,8 +458,7 @@ async function makeRound(bot, recipe, want, s, isActive) {
         while (n > 0 && Object.values(shortfall(bot, recipe, n)).some((amount) => amount > 0)) n -= 1;
         console.log(`⚠️ [合成] 材料不夠：${shortages.join('、')}，這輪只做 ${n} 個`);
         if (n === 0) return { made: 0, stop: `材料用完了：${shortages.join('、')}` };
-        const extraStick = -(shortfall(bot, recipe, n).stick || 0);
-        if (extraStick > 0) await putInto(bot, s.MATERIAL_SIGNS.stick, 'stick', extraStick, isActive);
+        await returnExcess(bot, recipe, s, n, isActive);
     }
 
     // 4. 合成：依序做中間材料和成品
@@ -341,7 +481,7 @@ async function makeRound(bot, recipe, want, s, isActive) {
     console.log(`🔨 [合成] 這輪做了 ${made} 個${recipe.label}`);
 
     // 5. 成品放進成品箱
-    const { put, full, reason } = await putInto(bot, s.OUTPUT_SIGN, recipe.made, Infinity, isActive);
+    const { put, full, reason } = await putInto(bot, recipe.output || s.OUTPUT_SIGN, recipe.made, Infinity, isActive);
     if (put === null) return { made, stop: reason };
     if (full) return { made, stop: `成品箱滿了（身上還有 ${countOf(bot, recipe.made)} 個${recipe.label}）` };
     return { made, stop: shortages.length > 0 ? `材料用完了：${shortages.join('、')}` : undefined };
@@ -355,7 +495,8 @@ async function makeRound(bot, recipe, want, s, isActive) {
  * @param {(text: string) => void} reply 回覆主人
  * @param {{onDone?: () => void}} [options] onDone：自己做完（不是被停掉）之後呼叫，例如恢復任務模式
  */
-function startMake(bot, recipe, count, reply, options = {}) {
+function startMake(bot, spec, count, reply, options = {}) {
+    const recipe = spec; // 中繼器：直接是配方；其他物品：{ generic, item, label }，每輪掃描合成區後才組出配方
     stopMake();
     state.running = true;
     const generation = ++state.generation;
@@ -366,6 +507,7 @@ function startMake(bot, recipe, count, reply, options = {}) {
     const target = count === Infinity ? '做到材料用完' : `${count} 個`;
     console.log(`🔨 [合成] 開始做${recipe.label}：${target}`);
 
+    let lastRecipe = spec.generic ? null : recipe;
     (async () => {
         let stop;
         while (isActive() && job.made < count) {
@@ -374,7 +516,17 @@ function startMake(bot, recipe, count, reply, options = {}) {
                 stop = station.reason;
                 break;
             }
-            const round = await makeRound(bot, recipe, count - job.made, s, isActive);
+            let roundRecipe = recipe;
+            if (spec.generic) {
+                const prepared = prepareGeneric(bot, spec, s);
+                if (prepared.stop) {
+                    stop = prepared.stop;
+                    break;
+                }
+                roundRecipe = prepared.recipe;
+                lastRecipe = roundRecipe;
+            }
+            const round = await makeRound(bot, roundRecipe, count - job.made, s, isActive);
             job.made += round.made;
             if (round.stop) {
                 stop = round.stop;
@@ -386,7 +538,7 @@ function startMake(bot, recipe, count, reply, options = {}) {
             console.log(`🛑 [合成] 停下來了，已做 ${job.made} 個${recipe.label}`);
             return;
         }
-        await returnMaterials(bot, recipe, s, isActive);
+        if (lastRecipe) await returnMaterials(bot, lastRecipe, s, isActive);
         if (!isActive()) return; // 放材料時主人下了別的指令
         const made = job.made;
         // 沒寫數量的話，材料用完就是做完了
@@ -395,7 +547,8 @@ function startMake(bot, recipe, count, reply, options = {}) {
         state.job = null;
         const leftTorches = countOf(bot, 'redstone_torch');
         const extra = leftTorches > 0 && recipe.made === 'repeater' ? `（身上留著 ${leftTorches} 個紅石火把，下次接著用）` : '';
-        if (done) reply(`✅ 做好了：${made} 個${recipe.label}都放進「${s.OUTPUT_SIGN}」箱子${count === Infinity ? '（材料用完了）' : ''}${extra}。`);
+        if (made === 0 && String(stop).startsWith('材料不對')) reply(`❌ ${stop}`);
+        else if (done) reply(`✅ 做好了：${made} 個${recipe.label}都放進「${s.OUTPUT_SIGN}」箱子${count === Infinity ? '（材料用完了）' : ''}${extra}。`);
         else reply(`${made > 0 ? '⚠️' : '❌'} ${recipe.label}做了 ${made} 個${count === Infinity ? '' : ` / ${count}`}後停下：${stop}${extra}`);
         if (options.onDone) options.onDone();
     })().catch((err) => {
@@ -423,5 +576,5 @@ const currentMake = () => (state.job ? { ...state.job } : null);
 
 module.exports = {
     startMake, stopMake, isMakeRunning, currentMake, parseMakeArgs, findRecipe,
-    shortfall, fitBySpace, makeRound, goToStation, findStationTable, openStationTable, MAKE_RECIPES, MAKE_TIMING, settings, deps
+    shortfall, fitBySpace, makeRound, goToStation, scanStation, prepareGeneric, findStationTable, openStationTable, MAKE_RECIPES, MAKE_TIMING, settings, deps
 };

@@ -3,6 +3,10 @@ const assert = require('node:assert');
 const { Vec3 } = require('vec3');
 const signChest = require('../mining/signChest');
 const make = require('./makeItem');
+const { setItemNames } = require('../core/itemNames');
+
+// 中文名稱固定一份，不讀電腦上的遊戲檔
+setItemNames({ stone: '石頭', redstone: '紅石粉', stick: '木棒', oak_planks: '橡木材', spruce_planks: '杉木材', chest: '儲物箱', oak_log: '橡木原木', repeater: '紅石中繼器', stone_bricks: '石磚', stone_brick_stairs: '石磚樓梯' });
 
 Object.assign(signChest.CHEST_RETRY_CONFIG, { settleMs: 0, verifyTimeoutMs: 50 });
 Object.assign(signChest.SIGN_CHEST_CONFIG, { afterOpenWaitMs: 0 });
@@ -130,7 +134,7 @@ test('makeRound：石頭不夠就照拿到的量少做，多拿的木棒放回�
     });
     const result = await make.makeRound(bot, REPEATER, 64, SETTINGS, () => true);
     assert.strictEqual(result.made, 10);
-    assert.match(result.stop, /材料用完了：stone/);
+    assert.match(result.stop, /材料用完了：石頭/);
     assert.strictEqual(box.成品.repeater, 10);
     assert.strictEqual(bag.stick, 0);
     assert.strictEqual(box.木棒.stick, 1000 - 20);
@@ -222,4 +226,106 @@ test('openStationTable：右鍵點工作台，打開工作台視窗才算；太�
     bot.openBlock = async function () { this.currentWindow = { type: 'minecraft:generic_9x3', inventoryStart: 27 }; };
     assert.strictEqual(await make.openStationTable(bot, table), null);
     assert.strictEqual(bot.currentWindow, null); // 不是工作台就關掉
+});
+
+// ---- 合成任意物品（照遊戲配方） ----
+const REGISTRY_ITEMS = ['stone', 'redstone', 'stick', 'redstone_torch', 'repeater', 'crafting_table', 'oak_planks', 'spruce_planks', 'chest', 'oak_log', 'stone_bricks', 'stone_brick_stairs', 'diamond_pickaxe'];
+const REGISTRY = {
+    itemsByName: Object.fromEntries(REGISTRY_ITEMS.map((name, i) => [name, { id: 100 + i, name, stackSize: name === 'diamond_pickaxe' ? 1 : 64 }])),
+    items: Object.fromEntries(REGISTRY_ITEMS.map((name, i) => [100 + i, { id: 100 + i, name }]))
+};
+const idOf = (name) => REGISTRY.itemsByName[name].id;
+// 儲物箱：8 木材（橡木或杉木兩種做法），要工作台
+const CHEST_RECIPES = ['oak_planks', 'spruce_planks'].map((planks) => ({ requiresTable: true, result: { count: 1 }, delta: [{ id: idOf(planks), count: -8 }, { id: idOf('chest'), count: 1 }] }));
+
+/** 合成區：每個箱子的告示牌寫物品名稱，箱子內容 { 物品: 數量 }。 */
+function createGenericStation({ signs, bag = {}, placedTable = true }) {
+    const box = {};
+    const signPos = signs.map((_, i) => new Vec3(i * 2, 65, 3));
+    signs.forEach(([text, contents]) => { box[text] = { ...contents }; });
+    const list = (counts) => Object.entries(counts).filter(([, c]) => c > 0).map(([name, count]) => ({ name, type: idOf(name) || 0, count }));
+    const move = (from, to, type, count) => {
+        const name = REGISTRY.items[type].name;
+        const n = Math.min(count, from[name] || 0);
+        from[name] -= n;
+        to[name] = (to[name] || 0) + n;
+    };
+    const bot = {
+        registry: { ...REGISTRY, blocksArray: [{ name: 'oak_sign', id: 50 }], blocksByName: { crafting_table: { id: 60 } } },
+        findBlock: () => (placedTable ? { name: 'crafting_table', position: new Vec3(4, 64, 1) } : null),
+        entity: { position: new Vec3(3, 64, 0) },
+        inventory: { items: () => list(bag), emptySlotCount: () => 36 - Object.values(bag).reduce((sum, c) => sum + Math.ceil(c / 64), 0) },
+        pathfinder: { movements: null, setGoal() { }, goto: () => Promise.resolve() },
+        chats: [],
+        chat(text) { this.chats.push(text); },
+        recipesAll: (id) => (id === idOf('chest') ? CHEST_RECIPES : []),
+        findBlocks: () => [...signPos, new Vec3(30, 65, 3)],
+        blockAt(pos) {
+            const i = signPos.findIndex((p) => p.equals(pos));
+            if (i >= 0) return { name: 'oak_sign', position: pos, getSignText: () => [signs[i][0]] };
+            if (pos.equals(new Vec3(30, 65, 3))) return { name: 'oak_sign', position: pos, getSignText: () => ['HIRO_NAGA', '合成區'] };
+            const c = signPos.findIndex((p) => p.offset(0, -1, 0).equals(pos));
+            if (c >= 0) return { name: 'chest', position: pos, key: signs[c][0] };
+            return { name: 'air', position: pos };
+        },
+        clearControlStates() { },
+        async openChest(block) {
+            const contents = box[block.key];
+            return {
+                containerItems: () => list(contents),
+                async withdraw(type, meta, count) { move(contents, bag, type, count); },
+                async deposit(type, meta, count) { move(bag, contents, type, count); },
+                close() { }
+            };
+        }
+    };
+    make.deps.craftAll = async (b, item, options = {}) => {
+        if (item !== 'chest' || !options.tableAvailable) return 0;
+        for (const planks of ['oak_planks', 'spruce_planks']) {
+            const n = Math.floor((bag[planks] || 0) / 8);
+            if (n > 0) { bag[planks] -= 8 * n; bag.chest = (bag.chest || 0) + n; return n; }
+        }
+        return 0;
+    };
+    return { bot, bag, box };
+}
+
+test('parseMakeArgs：中文全名、英文 ID、模糊名稱（好幾種就列出來）', () => {
+    assert.deepStrictEqual(make.parseMakeArgs('儲物箱 64', REGISTRY), { recipe: { generic: true, item: 'chest', label: '儲物箱' }, count: 64 });
+    assert.strictEqual(make.parseMakeArgs('chest', REGISTRY).count, Infinity);
+    assert.strictEqual(make.parseMakeArgs('minecraft:oak_planks 10', REGISTRY).recipe.item, 'oak_planks');
+    assert.strictEqual(make.parseMakeArgs('紅石中繼器 5', REGISTRY).recipe.made, 'repeater'); // 中繼器還是用專用配方
+    assert.strictEqual(make.parseMakeArgs('石磚', REGISTRY).recipe.item, 'stone_bricks'); // 中文全名完全一樣就是它
+    assert.match(make.parseMakeArgs('石', REGISTRY).error, /好幾種，請打完整名稱：石頭（stone）、石磚（stone_bricks）/);
+    assert.match(make.parseMakeArgs('不存在的東西', REGISTRY).error, /認不得/);
+});
+
+test('照遊戲配方：掃描告示牌找到杉木材箱子就用杉木材做儲物箱，放進成品箱', async () => {
+    const { bot, bag, box } = createGenericStation({
+        signs: [['杉木材', { spruce_planks: 200 }], ['石頭', { stone: 64 }], ['成品', {}]]
+    });
+    const replies = [];
+    make.startMake(bot, make.parseMakeArgs('儲物箱 20', REGISTRY).recipe, 20, (t) => replies.push(t));
+    for (let i = 0; i < 200 && make.isMakeRunning(); i++) await new Promise((r) => setTimeout(r, 5));
+    assert.match(replies[0], /✅ 做好了：20 個儲物箱/);
+    assert.strictEqual(box.成品.chest, 20);
+    assert.strictEqual(box.杉木材.spruce_planks, 200 - 160);
+    assert.strictEqual(bag.spruce_planks || 0, 0);
+});
+
+test('照遊戲配方：材料不對就回覆要什麼、缺什麼、合成區現在有什麼，不開工', async () => {
+    const { bot, box } = createGenericStation({ signs: [['石頭', { stone: 64 }], ['木棒', { stick: 64 }], ['成品', {}]] });
+    const replies = [];
+    make.startMake(bot, make.parseMakeArgs('chest 5', REGISTRY).recipe, 5, (t) => replies.push(t));
+    for (let i = 0; i < 200 && make.isMakeRunning(); i++) await new Promise((r) => setTimeout(r, 5));
+    assert.match(replies[0], /^❌ 材料不對：儲物箱每次合成要 橡木材×8，做出 1 個（共有 2 種做法/);
+    assert.match(replies[0], /合成區缺：橡木材（oak_planks）/);
+    assert.match(replies[0], /現在合成區有：石頭、木棒/);
+    assert.strictEqual(box.成品.chest, undefined);
+});
+
+test('照遊戲配方：沒有配方的物品直接說不能合成', () => {
+    const { bot } = createGenericStation({ signs: [['成品', {}]] });
+    const result = make.prepareGeneric(bot, { generic: true, item: 'stone', label: '石頭' }, make.settings());
+    assert.match(result.stop, /石頭（stone）沒有合成配方/);
 });
