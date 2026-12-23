@@ -430,6 +430,7 @@ module.exports = [
         match: '成熟收穫 扭曲蕈菇',
         steps: [
             { cmd: '/warp yuan_1217', wait: 5 },
+            { goto: [7755, 95, -2546], face: [-92.8, 32.3] },
             { stay: [7758, 95, -2540] }
         ]
     },
@@ -437,6 +438,7 @@ module.exports = [
         match: '成熟收穫 扭曲蕈根',
         steps: [
             { cmd: '/warp yuan_1217', wait: 5 },
+            { goto: [7755, 95, -2546], face: [-92.8, 32.3] },
             { stay: [7758, 95, -2540] }
         ]
     },
@@ -444,14 +446,16 @@ module.exports = [
         match: '成熟收穫 緋紅蕈菇',
         steps: [
             { cmd: '/warp yuan_1217', wait: 5 },
-            { goto: [7758, 95, -2545] }
+            { goto: [7755, 95, -2546], face: [-92.8, 32.3] },
+            { stay: [7758, 95, -2545] }
         ]
     },
     {
         match: '成熟收穫 緋紅蕈根',
         steps: [
             { cmd: '/warp yuan_1217', wait: 5 },
-            { goto: [7758, 95, -2545] }
+            { goto: [7755, 95, -2546], face: [-92.8, 32.3] },
+            { stay: [7758, 95, -2545] }
         ]
     },
     { match: '地獄疙瘩塊', skip: true },

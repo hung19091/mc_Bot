@@ -13,5 +13,5 @@ module.exports = [
     { id: 'main', autoStart: true },
 
     // 第二個 BOT：把下面這行最前面的 // 拿掉，username 改成第二個帳號
-    // { id: 'bot2', username: '第二個帳號', autoStart: false, retreatOnDamage: true },
+    { id: 'bot2', username: 'HIRO_QQX', autoStart: false, retreatOnDamage: true },
 ];
