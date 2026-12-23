@@ -1,5 +1,5 @@
 // 存倉模組：把背包中非核心物資存進「倉儲區」告示牌旁的箱子。
-const { STORAGE_SIGN_KEYWORD } = require('../../config');
+const { STORAGE_SIGN_KEYWORD, WARP_BASE_COMMAND, TELEPORT_WAIT_MS } = require('../../config');
 const { findSignChest, runChestTransaction } = require('./signChest');
 const { isProtectedItem, isInventoryFull, isKeepItem, TOSS_CONFIG } = require('../core/items');
 const { sleep, errorMessage, notifyMaster } = require('../core/utils');
@@ -127,10 +127,13 @@ function tossYaw(bot, avoid) {
  * 背對 avoid、往空曠的方向斜上丟，丟完人走去 avoid 那邊，就不會又撿回來。
  * @returns {Promise<string[]>} 丟了什麼（例如 ['dirt×12']）
  */
-async function makeRoomByTossing(bot, slotsNeeded, avoid = null) {
+async function makeRoomByTossing(bot, slotsNeeded, avoid = null, keepNames = []) {
     const missing = slotsNeeded - bot.inventory.emptySlotCount();
     if (missing <= 0) return [];
-    const junk = bot.inventory.items().filter((item) => !isKeepItem(item)).sort((a, b) => a.count - b.count).slice(0, missing);
+    const junk = bot.inventory.items()
+        .filter((item) => !isKeepItem(item) && !keepNames.includes(item.name))
+        .sort((a, b) => a.count - b.count)
+        .slice(0, missing);
     if (junk.length === 0) return [];
     if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
     await bot.look(tossYaw(bot, avoid), TOSS_AWAY_CONFIG.pitch, true);
@@ -145,6 +148,47 @@ async function makeRoomByTossing(bot, slotsNeeded, avoid = null) {
         }
     }
     await sleep(TOSS_CONFIG.settleMs);
+    return tossed;
+}
+
+// 背包滿了要丟雜物時：先傳送到別處丟，丟完 /back 回來（不弄亂基地、出料口，也不會又撿回來）
+const TOSS_TRIP_CONFIG = {
+    tossWarp: '/warp HIRO_QQX', // 丟雜物的地方
+    backCommand: '/back',        // 丟完用這個回到傳送前的位置
+    movedMinDistance: 16,        // 傳送後離原地超過這麼遠才算有傳送到
+    backMaxDistance: 8,          // /back 後離原地超過這麼遠就當沒回來，改用回基地的 warp
+    warpWaitMs: TELEPORT_WAIT_MS
+};
+
+/**
+ * 傳送到 tossWarp 丟雜物，再 /back 回來；/back 沒回到原處就用回基地的 warp。
+ * 補給、存倉（倉儲全滿）、原地合成（背包滿了又沒材料）共用。
+ * @param {number} slotsNeeded 要空出幾格；Infinity 代表雜物全丟
+ * @param {{label?: string, reason?: string, keepNames?: string[]}} [options]
+ *   keepNames：這些也不丟（例如合成要用的材料）
+ * @returns {Promise<string[]>} 丟了什麼
+ */
+async function tossJunkElsewhere(bot, slotsNeeded, isCancelled = () => false, { label = '丟棄', reason = '背包滿了', keepNames = [] } = {}) {
+    const start = bot.entity.position.clone();
+    console.log(`🗑️ [${label}] ${reason}，先傳送去丟雜物：${TOSS_TRIP_CONFIG.tossWarp}`);
+    bot.chat(TOSS_TRIP_CONFIG.tossWarp);
+    await sleep(TOSS_TRIP_CONFIG.warpWaitMs);
+    if (isCancelled()) return [];
+    const moved = bot.entity.position.distanceTo(start) > TOSS_TRIP_CONFIG.movedMinDistance;
+    if (!moved) console.log(`⚠️ [${label}] ${TOSS_TRIP_CONFIG.tossWarp} 好像沒傳送到，就在原地丟`);
+
+    const tossed = await makeRoomByTossing(bot, slotsNeeded, null, keepNames);
+    console.log(tossed.length > 0 ? `🗑️ [${label}] 丟掉：${tossed.join('、')}` : `⚠️ [${label}] 身上沒有能丟的雜物`);
+    if (!moved || isCancelled()) return tossed;
+
+    console.log(`🔙 [${label}] 丟完回去：${TOSS_TRIP_CONFIG.backCommand}`);
+    bot.chat(TOSS_TRIP_CONFIG.backCommand);
+    await sleep(TOSS_TRIP_CONFIG.warpWaitMs);
+    if (!isCancelled() && bot.entity.position.distanceTo(start) > TOSS_TRIP_CONFIG.backMaxDistance) {
+        console.log(`⚠️ [${label}] ${TOSS_TRIP_CONFIG.backCommand} 沒回到原處，改用 ${WARP_BASE_COMMAND}`);
+        bot.chat(WARP_BASE_COMMAND);
+        await sleep(TOSS_TRIP_CONFIG.warpWaitMs);
+    }
     return tossed;
 }
 
@@ -228,10 +272,13 @@ async function storeAllItemsToSignChest(bot, keyword = STORAGE_SIGN_KEYWORD, isC
 
         // 沒有全部存進去：只要背包不再是滿的，仍可繼續工作
         const leftover = getStorableItems(bot).length;
-        if (chestRoom === false && bot.inventory.emptySlotCount() === 0) {
-            // 確定倉儲箱沒空格、身上也沒空位：丟掉雜物，只留必要物資與貴重物品
-            console.log(`🗑️ [儲存] 倉儲箱全滿、背包也沒空位（剩 ${leftover} 疊沒存進去），丟掉雜物，只留必要物資與貴重物品`);
-            const { tossed, kept } = await discardJunk(bot);
+        if (chestRoom === false && isInventoryFull(bot)) {
+            // 確定倉儲箱沒空格、背包也滿了（剩 2 格以內也算：之後拿個工作台就沒位子了）：
+            // 傳送去別處丟掉雜物，只留必要物資與貴重物品，丟完回來
+            const tossed = await tossJunkElsewhere(bot, Infinity, isCancelled, {
+                label: '儲存', reason: `倉儲箱全滿、背包也滿了（剩 ${leftover} 疊沒存進去）`
+            });
+            const kept = [...new Set(bot.inventory.items().map((item) => item.name))];
             const text = `🗑️ 倉儲箱全滿、背包也滿了，已丟掉：${tossed.join('、') || '（沒丟成）'}；留著：${kept.join('、') || '無'}。請清倉儲箱！`;
             console.log(`🗑️ [儲存] ${text}`);
             notifyMaster(bot, text);
@@ -250,4 +297,4 @@ async function storeAllItemsToSignChest(bot, keyword = STORAGE_SIGN_KEYWORD, isC
     }
 }
 
-module.exports = { storeAllItemsToSignChest, moveOffhandToInventory, discardJunk, chestHasEmptySlot, makeRoomByTossing, tossYaw };
+module.exports = { storeAllItemsToSignChest, moveOffhandToInventory, discardJunk, chestHasEmptySlot, makeRoomByTossing, tossYaw, tossJunkElsewhere, TOSS_TRIP_CONFIG };

@@ -134,3 +134,22 @@ test('tossYaw：背後是牆就轉 45 度找空曠的方向', () => {
     assert.ok(Math.abs(Math.abs(yaw) - Math.PI) > 0.1);       // 不是正後方
     assert.ok(Math.abs(Math.abs(yaw) - Math.PI) < Math.PI / 4 + 1e-9); // 只轉 45 度
 });
+
+test('makeRoomByTossing keepNames：合成要用的材料不丟', async () => {
+    const saved = { ...TOSS_CONFIG };
+    Object.assign(TOSS_CONFIG, { pauseMs: 0, settleMs: 0 });
+    try {
+        let items = [{ name: 'cobblestone', count: 3 }, { name: 'polished_basalt', count: 64 }, { name: 'crafting_table', count: 1 }];
+        const bot = {
+            currentWindow: null,
+            entity: { position: { x: 0, y: 64, z: 0 }, yaw: 0 },
+            inventory: { items: () => items, emptySlotCount: () => 0 },
+            look: async () => {},
+            tossStack: async (item) => { items = items.filter((it) => it !== item); }
+        };
+        assert.deepStrictEqual(await makeRoomByTossing(bot, Infinity, null, ['cobblestone']), ['polished_basalt×64']);
+        assert.deepStrictEqual(items.map((it) => it.name), ['cobblestone', 'crafting_table']);
+    } finally {
+        Object.assign(TOSS_CONFIG, saved);
+    }
+});

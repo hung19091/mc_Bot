@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { slotsNeededForSupplies, tossJunkElsewhere, SUPPLY_CONFIG } = require('./supplies');
+const { slotsNeededForSupplies } = require('./supplies');
+const { tossJunkElsewhere, TOSS_TRIP_CONFIG: SUPPLY_CONFIG } = require('./storage');
 const { TOSS_CONFIG } = require('../core/items');
 const { Vec3 } = require('vec3');
 

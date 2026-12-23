@@ -55,3 +55,42 @@ test('describeBag：列出空格是哪幾格、材料以外的東西、左手（
     assert.strictEqual(describeBag(bot, 'polished_basalt', true),
         '空格 1（槽 44）、basalt 2176 個、其他 diamond_pickaxe×1、左手 shield×1、能合成 是、→ 還有 1 格空、材料也還不夠任務用，繼續撿');
 });
+
+test('原地合成：背包滿了又沒材料，傳送去丟雜物（材料、工作台留著），丟完 /back 回來', async () => {
+    const { Vec3 } = require('vec3');
+    const { startCraftLoop, stopCraftLoop, CRAFT_CONFIG } = require('./craft');
+    const { TOSS_TRIP_CONFIG } = require('../mining/storage');
+    const { TOSS_CONFIG } = require('../core/items');
+    Object.assign(CRAFT_CONFIG, { checkEveryMs: 5, fullStuckMs: 0, syncEveryMs: 1e9, reportEveryMs: 1e9 });
+    Object.assign(TOSS_TRIP_CONFIG, { warpWaitMs: 0 });
+    Object.assign(TOSS_CONFIG, { pauseMs: 0, settleMs: 0 });
+
+    const SPOT = new Vec3(0, 64, 0);
+    let items = [
+        ...Array.from({ length: 34 }, () => ({ name: 'polished_basalt', count: 64 })),
+        { name: 'basalt', count: 2 }, { name: 'crafting_table', count: 1 }
+    ];
+    const chats = [];
+    const bot = {
+        registry,
+        entity: { position: SPOT.clone(), yaw: 0 },
+        currentWindow: null,
+        inventory: { emptySlotCount: () => 36 - items.length, items: () => items },
+        recipesFor: () => [],   // basalt 只有 2 個，合不了
+        recipesAll: () => [{ delta: [{ id: registry.itemsByName.basalt.id, count: -4 }, { id: registry.itemsByName.polished_basalt.id, count: 4 }] }],
+        look: async () => {},
+        tossStack: async (item) => { items = items.filter((it) => it !== item); },
+        chat(text) {
+            chats.push(text);
+            if (text === TOSS_TRIP_CONFIG.tossWarp) bot.entity.position = new Vec3(500, 70, 500);
+            if (text === TOSS_TRIP_CONFIG.backCommand) bot.entity.position = SPOT.clone();
+        }
+    };
+    assert.ok(startCraftLoop(bot, { item: 'polished_basalt', whenFull: true }));
+    const deadline = Date.now() + 2000;
+    while (!chats.includes('/back') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    stopCraftLoop();
+    assert.deepStrictEqual(chats, ['/warp HIRO_QQX', '/back']);
+    assert.deepStrictEqual(items.map((it) => it.name), ['basalt', 'crafting_table']);
+    assert.ok(bot.entity.position.equals(SPOT));
+});

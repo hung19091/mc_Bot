@@ -295,6 +295,30 @@ test('storeAllItemsToSignChest stops immediately when the chest is full', async 
     assert.equal(log.opens, 1);
 });
 
+test('storeAllItemsToSignChest：倉儲箱全滿、背包只剩 1 格也算滿，傳送去丟雜物再回來', async () => {
+    Object.assign(items.TOSS_CONFIG, { pauseMs: 0, settleMs: 0 });
+    Object.assign(storage.TOSS_TRIP_CONFIG, { warpWaitMs: 0 });
+    const inventory = [...TOOLS(), { name: 'polished_basalt', type: 7, count: 64 }];
+    const { bot, behaviours } = createBaseBot({ inventory, signText: 'HIRO_NAGA 倉儲區', emptySlots: 1 });
+    behaviours.push('full');
+    const open = bot.openChest.bind(bot);
+    // 箱子 54 格全滿
+    bot.openChest = async (block) => ({ ...(await open(block)), slots: new Array(54).fill({ name: 'stone' }), inventoryStart: 54 });
+    const chats = [];
+    const base = bot.entity.position.clone();
+    bot.chat = (text) => {
+        chats.push(text);
+        if (text === storage.TOSS_TRIP_CONFIG.tossWarp) bot.entity.position = new Vec3(500, 70, 500);
+        if (text === storage.TOSS_TRIP_CONFIG.backCommand) bot.entity.position = base.clone();
+    };
+    bot.look = async () => {};
+    bot.tossStack = async (item) => { inventory.splice(inventory.indexOf(item), 1); };
+
+    await storage.storeAllItemsToSignChest(bot);
+    assert.deepEqual(chats, ['/warp HIRO_QQX', '/back']);
+    assert.deepEqual(inventory.map((i) => i.name), ['iron_shovel', 'iron_pickaxe']); // 工具留著
+});
+
 test('tossAllItems drops every slot including armor and retries ignored tosses', async () => {
     Object.assign(items.TOSS_CONFIG, { pauseMs: 0, settleMs: 0 });
     const slots = new Array(46).fill(null);

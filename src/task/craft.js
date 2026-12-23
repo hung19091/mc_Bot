@@ -11,6 +11,7 @@ const { craftAll } = require('./harvest');
 const { syncInventory } = require('./inventoryCraft');
 const { setStandPaused } = require('./stand');
 const { readTask } = require('./shared');
+const { tossJunkElsewhere } = require('../mining/storage');
 
 const CRAFT_CONFIG = {
     checkEveryMs: 1000,
@@ -19,7 +20,9 @@ const CRAFT_CONFIG = {
     maxRoundsAway: 20,      // 離開去合成時，最多連續合成幾輪（每輪最多 16 批）
     awayFailCooldownMs: 60000, // 離開去合成卻一份都沒合成，隔這麼久再試，免得一直 /back 來回
     syncEveryMs: 60000,     // 等素材時，每隔這麼久跟伺服器對一次背包（BOT 以為的背包可能跟實際不一樣）
-    idleCraftMs: 180000     // whenFull 時背包這麼久都沒變化（素材沒在進來），材料夠就不等滿、先去合成
+    idleCraftMs: 180000,    // whenFull 時背包這麼久都沒變化（素材沒在進來），材料夠就不等滿、先去合成
+    fullStuckMs: 30000,     // 背包滿了又沒材料合成（什麼都撿不到）持續這麼久，就傳送去丟雜物
+    fullTossRetryMs: 300000 // 身上沒有雜物可丟時，隔這麼久再看一次（免得一直傳送）
 };
 
 let generation = 0;
@@ -173,6 +176,8 @@ async function craftLoop(bot, { item, whenFull, away, back }, isActive) {
     let lastSyncAt = Date.now();
     let lastBag = bagSignature(bot);
     let lastBagChangeAt = Date.now();
+    let fullSince = null;   // 背包滿了又不能合成，從什麼時候開始
+    let nextTossAt = 0;
     while (isActive()) {
         let crafted = 0;
         const bag = bagSignature(bot);
@@ -189,6 +194,28 @@ async function craftLoop(bot, { item, whenFull, away, back }, isActive) {
             const after = describeBag(bot, item, whenFull);
             if (before !== after) console.log(`🔄 [原地合成] 跟伺服器對過背包，跟 BOT 原本以為的不一樣：${before} ⇒ ${after}`);
             ready = whenFull ? readyWhenFull(bot, item) : canCraft(bot, item);
+        }
+        // 背包滿了又沒材料：什麼都撿不到，永遠等不到材料（實測卡 20 分鐘）。傳送去丟雜物（材料留著），丟完回定點
+        const stuckFull = !ready && isInventoryFull(bot) && !canCraft(bot, item);
+        fullSince = stuckFull ? fullSince ?? Date.now() : null;
+        if (stuckFull && Date.now() - fullSince >= CRAFT_CONFIG.fullStuckMs && Date.now() >= nextTossAt) {
+            console.log(`🎒 [原地合成] 背包滿了，材料卻不夠合成 ${item}，什麼都撿不到：${describeBag(bot, item, whenFull)}`);
+            setStandPaused(true);
+            let tossed = [];
+            try {
+                tossed = await tossJunkElsewhere(bot, Infinity, () => !isActive(), {
+                    label: '原地合成', reason: '背包滿了又沒材料', keepNames: materialNames(bot, item)
+                });
+            } finally {
+                setStandPaused(false);
+            }
+            if (tossed.length === 0) {
+                nextTossAt = Date.now() + CRAFT_CONFIG.fullTossRetryMs;
+                console.log(`⚠️ [原地合成] 沒有雜物可丟，${CRAFT_CONFIG.fullTossRetryMs / 60000} 分鐘後再看`);
+            }
+            fullSince = null;
+            lastBagChangeAt = Date.now();
+            continue;
         }
         if (!ready && whenFull && canCraft(bot, item) && Date.now() - lastBagChangeAt >= CRAFT_CONFIG.idleCraftMs) {
             console.log(`🎒 [原地合成] 背包 ${CRAFT_CONFIG.idleCraftMs / 60000} 分鐘沒變化（素材好像沒在進來），不等滿了先去合成：${describeBag(bot, item, whenFull)}`);
