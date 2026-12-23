@@ -13,8 +13,8 @@ const { sleep, errorMessage } = require('../core/utils');
 const MAKE_DEFAULTS = {
     STATION_SIGN: '合成區',
     STATION_COMMANDS: [{ cmd: '/warp HIRO_QQX_2', wait: 7 }, { cmd: '/homes CRAFT', wait: 7 }],
-    OUTPUT_SIGN: '合成成品',
-    MATERIAL_SIGNS: { stone: '合成石頭', redstone: '合成紅石', stick: '合成木棒' },
+    OUTPUT_SIGN: '成品',
+    MATERIAL_SIGNS: { stone: '石頭', redstone: '紅石', stick: '木棒' },
     ROUND_MAX: 128
 };
 
@@ -106,7 +106,8 @@ function fitBySpace(bot, recipe, limit) {
 
 /** 箱子操作：從告示牌箱子拿 name 最多 amount 個；順手拿一張工作台（wantTable）。回傳實際拿了多少，打不開回傳 null。 */
 async function takeFrom(bot, keyword, name, amount, isActive, wantTable = false) {
-    const { chest: chestBlock, reason } = findSignChest(bot, keyword);
+    // 合成區已經用「HIRO_NAGA 合成區」認過了，箱子上的告示牌只要有材料名稱就好
+    const { chest: chestBlock, reason } = findSignChest(bot, keyword, { requireOwner: false });
     if (!chestBlock) return { taken: null, reason };
     const before = countOf(bot, name);
     const tableBefore = countOf(bot, 'crafting_table');
@@ -144,7 +145,7 @@ async function takeFrom(bot, keyword, name, amount, isActive, wantTable = false)
 
 /** 箱子操作：把身上的 name 放 amount 個（Infinity 全放）進告示牌箱子。回傳放了多少，打不開回傳 null。 */
 async function putInto(bot, keyword, name, amount, isActive) {
-    const { chest: chestBlock, reason } = findSignChest(bot, keyword);
+    const { chest: chestBlock, reason } = findSignChest(bot, keyword, { requireOwner: false });
     if (!chestBlock) return { put: null, reason };
     const before = countOf(bot, name);
     const target = Math.max(0, before - amount);

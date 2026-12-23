@@ -62,12 +62,13 @@ function findAdjacentChest(bot, pos) {
  * 在附近尋找寫有擁有者與關鍵字的告示牌，回傳它旁邊的箱子。
  * @param {import('mineflayer').Bot} bot
  * @param {string} keyword
+ * @param {{requireOwner?: boolean}} [options] requireOwner：false 時告示牌只要有關鍵字就算（合成區的材料箱用）
  * @returns {{chest: any|null, reason?: string}}
  */
 // 每個關鍵字上次找到的告示牌座標：找不到時拿來對照，看是不是 BOT 沒站在平常的位置
 const lastFoundSigns = new Map();
 
-function findSignChest(bot, keyword) {
+function findSignChest(bot, keyword, { requireOwner = true } = {}) {
     const signIds = bot.registry.blocksArray
         .filter((block) => block.name.includes('sign'))
         .map((block) => block.id);
@@ -81,7 +82,7 @@ function findSignChest(bot, keyword) {
     let matchedSign = false;
     for (const pos of signPositions) {
         const text = getSignText(bot.blockAt(pos));
-        if (!text.includes(SIGN_OWNER) || !text.includes(keyword)) {
+        if ((requireOwner && !text.includes(SIGN_OWNER)) || !text.includes(keyword)) {
             continue;
         }
 
@@ -96,7 +97,7 @@ function findSignChest(bot, keyword) {
 
     let reason = matchedSign
         ? `找到「${keyword}」告示牌，但旁邊沒有箱子`
-        : `附近找不到「${SIGN_OWNER} ${keyword}」告示牌`;
+        : `附近找不到「${requireOwner ? `${SIGN_OWNER} ` : ''}${keyword}」告示牌`;
     if (!matchedSign) reason += describeWhereAmI(bot, keyword);
     return { chest: null, reason };
 }

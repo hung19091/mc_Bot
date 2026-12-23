@@ -13,7 +13,7 @@ module.exports = {
 
     // 自動合成（私訊或控制台：make 中繼器 256；不寫數量做到材料用完）：先看附近有沒有「HIRO_NAGA 合成區」告示牌，
     // 有就開工，沒有就依序送 STATION_COMMANDS 傳送到合成區（wait 是送出後等幾秒）。從告示牌箱子拿剛好夠的材料，
-    // 合成後放進成品箱，一輪一輪做。告示牌要直接貼在箱子上，寫 SIGN_OWNER（HIRO_NAGA）和下面的字。
+    // 合成後放進成品箱，一輪一輪做。箱子上的告示牌只要包含下面的字（石頭、紅石…），不用寫 HIRO_NAGA。
     // 合成要用工作台：BOT 身上沒有的話會從材料箱拿一張（任一個材料箱放一張就好）
     MAKE: {
         STATION_SIGN: '合成區',              // 合成區的告示牌（不用貼在箱子上，附近 16 格內看得到就好）
@@ -21,8 +21,8 @@ module.exports = {
             { cmd: '/warp HIRO_QQX_2', wait: 7 },
             { cmd: '/homes CRAFT', wait: 7 }
         ],
-        OUTPUT_SIGN: '合成成品',
-        MATERIAL_SIGNS: { stone: '合成石頭', redstone: '合成紅石', stick: '合成木棒' },
+        OUTPUT_SIGN: '成品',
+        MATERIAL_SIGNS: { stone: '石頭', redstone: '紅石', stick: '木棒' },
         ROUND_MAX: 128                       // 一輪最多做幾個（背包空間不夠會自動少做）
     },
 

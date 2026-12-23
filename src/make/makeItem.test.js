@@ -9,12 +9,12 @@ Object.assign(signChest.SIGN_CHEST_CONFIG, { afterOpenWaitMs: 0 });
 Object.assign(make.MAKE_TIMING, { actionPauseMs: 0, teleportWaitMs: 1 });
 
 const TYPES = { stone: 1, redstone: 2, stick: 3, redstone_torch: 4, repeater: 5, crafting_table: 6, cooked_beef: 7 };
-const SETTINGS = { STATION_SIGN: '合成區', STATION_COMMANDS: [{ cmd: '/warp HIRO_QQX_2', wait: 0 }, { cmd: '/homes CRAFT', wait: 0 }], OUTPUT_SIGN: '合成成品', MATERIAL_SIGNS: { stone: '合成石頭', redstone: '合成紅石', stick: '合成木棒' }, ROUND_MAX: 128 };
+const SETTINGS = { STATION_SIGN: '合成區', STATION_COMMANDS: [{ cmd: '/warp HIRO_QQX_2', wait: 0 }, { cmd: '/homes CRAFT', wait: 0 }], OUTPUT_SIGN: '成品', MATERIAL_SIGNS: { stone: '石頭', redstone: '紅石', stick: '木棒' }, ROUND_MAX: 128 };
 const REPEATER = make.findRecipe('中繼器');
 
 /** 背包和箱子都用 { 物品: 數量 } 表示；背包空格照每種物品佔幾疊算（36 格）。 */
 function createStation({ bag = {}, chests = {}, atStation = true } = {}) {
-    const keywords = ['合成石頭', '合成紅石', '合成木棒', '合成成品'];
+    const keywords = ['石頭', '紅石', '木棒', '成品'];
     const areaSign = new Vec3(20, 65, 3); // 「HIRO_NAGA 合成區」：單獨一塊，沒貼箱子
     const box = {};
     keywords.forEach((k) => { box[k] = { ...(chests[k] || {}) }; });
@@ -43,7 +43,7 @@ function createStation({ bag = {}, chests = {}, atStation = true } = {}) {
         findBlocks: () => (atStation ? [...signPos, areaSign] : []),
         blockAt(pos) {
             const s = signPos.findIndex((p) => p.equals(pos));
-            if (s >= 0) return { name: 'oak_sign', position: pos, getSignText: () => ['HIRO_NAGA', keywords[s]] };
+            if (s >= 0) return { name: 'oak_sign', position: pos, getSignText: () => [keywords[s]] }; // 箱子上的告示牌只寫材料名稱
             if (pos.equals(areaSign)) return { name: 'oak_sign', position: pos, getSignText: () => ['HIRO_NAGA', '合成區'] };
             const c = chestPos.findIndex((p) => p.equals(pos));
             if (c >= 0) return { name: 'chest', position: pos, keyword: keywords[c] };
@@ -106,35 +106,35 @@ test('fitBySpace：背包空的一輪做 128 個；空格少就少做', () => {
 test('makeRound：拿剛好的材料和工作台 → 火把 → 中繼器 → 放進成品箱；多的木棒先放回去', async () => {
     const { bot, bag, box } = createStation({
         bag: { stick: 300 },
-        chests: { 合成石頭: { stone: 1000 }, 合成紅石: { redstone: 1000 }, 合成木棒: { stick: 1000, crafting_table: 1 } }
+        chests: { 石頭: { stone: 1000 }, 紅石: { redstone: 1000 }, 木棒: { stick: 1000, crafting_table: 1 } }
     });
     const result = await make.makeRound(bot, REPEATER, 100, SETTINGS, () => true);
     assert.deepStrictEqual(result, { made: 100, stop: undefined });
-    assert.strictEqual(box.合成成品.repeater, 100);
+    assert.strictEqual(box.成品.repeater, 100);
     assert.strictEqual(bag.repeater, 0);
     assert.strictEqual(bag.stone, 0);
     assert.strictEqual(bag.redstone, 0); // 剛好用完：沒有被多做的火把吃掉
     assert.strictEqual(bag.stick, 0);
     assert.strictEqual(bag.crafting_table, 1);
-    assert.strictEqual(box.合成木棒.stick, 1000 + 100); // 身上 300 根只要 200，多的放回去
-    assert.strictEqual(box.合成木棒.crafting_table, 0); // 材料都夠也會去找工作台
+    assert.strictEqual(box.木棒.stick, 1000 + 100); // 身上 300 根只要 200，多的放回去
+    assert.strictEqual(box.木棒.crafting_table, 0); // 材料都夠也會去找工作台
 });
 
 test('makeRound：石頭不夠就照拿到的量少做，多拿的木棒放回去，回報材料用完', async () => {
     const { bot, bag, box } = createStation({
         bag: { crafting_table: 1 },
-        chests: { 合成石頭: { stone: 30 }, 合成紅石: { redstone: 1000 }, 合成木棒: { stick: 1000 } }
+        chests: { 石頭: { stone: 30 }, 紅石: { redstone: 1000 }, 木棒: { stick: 1000 } }
     });
     const result = await make.makeRound(bot, REPEATER, 64, SETTINGS, () => true);
     assert.strictEqual(result.made, 10);
     assert.match(result.stop, /材料用完了：stone/);
-    assert.strictEqual(box.合成成品.repeater, 10);
+    assert.strictEqual(box.成品.repeater, 10);
     assert.strictEqual(bag.stick, 0);
-    assert.strictEqual(box.合成木棒.stick, 1000 - 20);
+    assert.strictEqual(box.木棒.stick, 1000 - 20);
 });
 
 test('makeRound：沒有工作台、背包太滿、找不到合成站，都說明原因', async () => {
-    const noTable = createStation({ chests: { 合成石頭: { stone: 300 }, 合成紅石: { redstone: 300 }, 合成木棒: { stick: 300 } } });
+    const noTable = createStation({ chests: { 石頭: { stone: 300 }, 紅石: { redstone: 300 }, 木棒: { stick: 300 } } });
     assert.match((await make.makeRound(noTable.bot, REPEATER, 10, SETTINGS, () => true)).stop, /沒有工作台/);
     const full = createStation({ bag: Object.fromEntries(Array.from({ length: 35 }, (_, i) => [`junk${i}`, 64])) });
     assert.match((await make.makeRound(full.bot, REPEATER, 10, SETTINGS, () => true)).stop, /背包太滿/);
@@ -142,32 +142,32 @@ test('makeRound：沒有工作台、背包太滿、找不到合成站，都說�
 
 test('startMake：做到數量為止、材料還回去、回報；沒寫數量做到材料用完也算完成', async () => {
     const { bot, bag, box } = createStation({
-        chests: { 合成石頭: { stone: 1000 }, 合成紅石: { redstone: 1000 }, 合成木棒: { stick: 1000, crafting_table: 1 } }
+        chests: { 石頭: { stone: 1000 }, 紅石: { redstone: 1000 }, 木棒: { stick: 1000, crafting_table: 1 } }
     });
     const replies = [];
     let resumed = false;
     make.startMake(bot, REPEATER, 200, (t) => replies.push(t), { onDone: () => { resumed = true; } });
     assert.strictEqual(make.isMakeRunning(), true);
     for (let i = 0; i < 200 && make.isMakeRunning(); i++) await new Promise((r) => setTimeout(r, 5));
-    assert.strictEqual(box.合成成品.repeater, 200);
+    assert.strictEqual(box.成品.repeater, 200);
     assert.match(replies[0], /✅ 做好了：200 個紅石中繼器/);
     assert.strictEqual(resumed, true);
     assert.strictEqual(bag.stone || 0, 0);
 
     const small = createStation({
         bag: { crafting_table: 1 },
-        chests: { 合成石頭: { stone: 90 }, 合成紅石: { redstone: 1000 }, 合成木棒: { stick: 1000 } }
+        chests: { 石頭: { stone: 90 }, 紅石: { redstone: 1000 }, 木棒: { stick: 1000 } }
     });
     const out = [];
     make.startMake(small.bot, REPEATER, Infinity, (t) => out.push(t));
     for (let i = 0; i < 200 && make.isMakeRunning(); i++) await new Promise((r) => setTimeout(r, 5));
-    assert.strictEqual(small.box.合成成品.repeater, 30);
+    assert.strictEqual(small.box.成品.repeater, 30);
     assert.match(out[0], /✅ 做好了：30 個.*材料用完了/);
     assert.strictEqual(small.bag.redstone || 0, 0); // 剩的紅石放回去了
 });
 
 test('startMake：stop 停下來就不回報完成', async () => {
-    const { bot } = createStation({ chests: { 合成石頭: { stone: 1000 }, 合成紅石: { redstone: 1000 }, 合成木棒: { stick: 1000, crafting_table: 1 } } });
+    const { bot } = createStation({ chests: { 石頭: { stone: 1000 }, 紅石: { redstone: 1000 }, 木棒: { stick: 1000, crafting_table: 1 } } });
     const replies = [];
     make.startMake(bot, REPEATER, 1000, (t) => replies.push(t));
     assert.strictEqual(make.stopMake(), true);
