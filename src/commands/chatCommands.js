@@ -21,6 +21,8 @@ const PAY_PATTERN = /^payme(?:\s+(\S+))?$/i;
 const NOTIFY_PATTERN = /^notify(?:\s+(on|off))?$/i;
 // 建築模式：「bp」「bp load 關鍵字」「bp test 5」…，子指令交給 src/build/buildCommands.js
 const BUILD_PATTERN = /^bp(?:\s+(.*))?$/i;
+// 自動合成：「make 中繼器 256」「make 中繼器」（做到材料用完）；也可以打「合成 中繼器 256」
+const MAKE_PATTERN = /^(?:make|合成)(?:\s+(.*))?$/i;
 
 /**
  * 解析私訊；不是主人送的、或不是已知指令時回傳 null。
@@ -59,6 +61,8 @@ function parseCommandText(rawText) {
     if (notify) return { command: 'notify', text, args: (notify[1] || '').toLowerCase() };
     const build = BUILD_PATTERN.exec(text);
     if (build) return { command: 'bp', text, args: (build[1] || '').trim() };
+    const make = MAKE_PATTERN.exec(text);
+    if (make) return { command: 'make', text, args: (make[1] || '').trim() };
     const testRun = TEST_PATTERN.exec(text);
     if (testRun) return { command: 'test', text, args: testRun[1].trim() };
     const command = text.toLowerCase();

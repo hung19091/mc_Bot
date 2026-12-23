@@ -11,6 +11,16 @@ module.exports = {
     SET_HOME_COMMAND: '/sethome',          // 私訊 sethome 時 BOT 送出的指令（後面接 home 名稱）
     HOME_COMMAND: '/homes',                 // 傳送到 home 的指令，回報時組成 tasks.js 可用的 cmd
 
+    // 自動合成（私訊或控制台：make 中繼器 256；不寫數量做到材料用完）：傳送到合成站，從告示牌箱子拿剛好夠的材料，
+    // 合成後放進成品箱，一輪一輪做。告示牌要直接貼在箱子上，寫 SIGN_OWNER（HIRO_NAGA）和下面的字。
+    // 合成要用工作台：BOT 身上沒有的話會從材料箱拿一張（任一個材料箱放一張就好）
+    MAKE: {
+        STATION_WARP: '',                    // 到合成站的指令，例如 '/warp HIRO_QQX'；空白＝BOT 要已經站在合成站
+        OUTPUT_SIGN: '合成成品',
+        MATERIAL_SIGNS: { stone: '合成石頭', redstone: '合成紅石', stick: '合成木棒' },
+        ROUND_MAX: 128                       // 一輪最多做幾個（背包空間不夠會自動少做）
+    },
+
     // 受傷撤退（保護不能死的帳號）：開著時只要掉一次血，就停下手邊的事 → warp 回基地 → 任務模式再 /qskip 跳過
     // → 吃到飽食度滿、血回滿 → 繼續原本在做的事（任務、挖土、建築）。身上沒吃的會去裝備區箱子拿牛排。
     // 用控制台開的 BOT 照 bots.js 的 retreatOnDamage 決定開不開（沒寫才看這裡的 enabled）

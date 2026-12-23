@@ -21,6 +21,7 @@ const { installPanelBridge, reportMsaCode } = require('./src/core/panelBridge');
 const buildMode = require('./src/build/buildMode');
 const testRun = require('./src/task/testRun');
 const { installDamageRetreat } = require('./src/core/damageRetreat');
+const makeItem = require('./src/make/makeItem');
 
 // 1.20.4 的「震動」粒子（幽匿感測器）封包格式和 minecraft-protocol 對不上，每個都會印一行
 // 「Chunk size is … partial packet … world_particles」。粒子只是視覺效果，對 BOT 沒影響，只擋這一種；
@@ -67,6 +68,13 @@ function pauseActivity() {
       return { mode: 'build', resume: (bot) => buildMode.startBuild(bot, job.options, (text) => replyMaster(bot, text)) };
     }
     return { mode: 'build' };
+  }
+  if (makeItem.isMakeRunning()) {
+    const job = makeItem.currentMake();
+    makeItem.stopMake();
+    // 補滿血再接著做剩下的
+    const left = job.count === Infinity ? Infinity : job.count - job.made;
+    return { mode: 'make', resume: (bot) => { if (left > 0) makeItem.startMake(bot, job.recipe, left, (text) => replyMaster(bot, text)); } };
   }
   testRun.stopTaskTest();
   return { mode: 'idle' };
@@ -181,6 +189,9 @@ function installBotEventHandlers(bot) {
     const buildJob = buildMode.currentJob();
     if (buildJob && buildJob.kind === 'build') resumeBuildAfterReconnect = buildJob;
     buildMode.stopBuild();
+    // 自動合成：斷線就停（箱子操作做到一半不好接），印出做到哪裡
+    const make = makeItem.currentMake();
+    if (make && makeItem.stopMake()) console.log(`🛑 [合成] 斷線，停下${make.recipe.label}（做了 ${make.made} 個），重連後要再私訊 make`);
     scheduleReconnect();
   });
 }
@@ -216,6 +227,7 @@ function currentMode() {
   if (fsm.state.isLoopRunning) return 'mining';
   if (taskManager.isTaskLoopRunning()) return 'task';
   if (buildMode.isBuildRunning()) return 'build';
+  if (makeItem.isMakeRunning()) return 'make';
   return 'idle';
 }
 

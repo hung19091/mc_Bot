@@ -94,3 +94,10 @@ test('bp 建築指令：子指令整段當參數；bpx 不算', () => {
     assert.deepEqual(parse('BP load 小麥'), { command: 'bp', text: 'BP load 小麥', args: 'load 小麥' });
     assert.equal(parse('bpx').command, null);
 });
+
+test('parseCommandText：make／合成 帶參數', () => {
+    const { parseCommandText } = require('./chatCommands');
+    assert.deepStrictEqual(parseCommandText('make 中繼器 256'), { command: 'make', text: 'make 中繼器 256', args: '中繼器 256' });
+    assert.deepStrictEqual(parseCommandText('合成 中繼器'), { command: 'make', text: '合成 中繼器', args: '中繼器' });
+    assert.strictEqual(parseCommandText('make').args, '');
+});

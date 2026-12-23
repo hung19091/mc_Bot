@@ -16,9 +16,10 @@ const store = require('../task/store'); // 用 store.storeAtBase 呼叫，測試
 const { readTask } = require('../task/shared');
 const buildMode = require('../build/buildMode');
 const { handleBuildCommand } = require('../build/buildCommands');
+const makeItem = require('../make/makeItem');
 
-const HELP_SHORT = '可用指令：go、stop、storage、throw、board、task、here、reload、sethome、test、wp、payme、notify、bp（各指令說明見小黑窗）';
-const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）、payme 數字（執行 /pay 主人 數字，轉帳給主人）、notify [on|off]（開關 BOT 主動私訊你，預設關閉）、bp（建築模式，單打 bp 看用法）';
+const HELP_SHORT = '可用指令：go、stop、storage、throw、board、task、here、reload、sethome、test、wp、payme、notify、bp、make（各指令說明見小黑窗）';
+const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）、payme 數字（執行 /pay 主人 數字，轉帳給主人）、notify [on|off]（開關 BOT 主動私訊你，預設關閉）、bp（建築模式，單打 bp 看用法）、make 物品 [數量]（到合成站拿材料自動合成，放進成品箱，例如 make 中繼器 256；不寫數量做到材料用完）';
 
 function replyMaster(bot, text) {
   console.log(`↩️ [回覆主人] ${text}`); // 控制台和小黑窗也看得到回覆
@@ -103,6 +104,7 @@ buildMode.onJobEnded(({ bot, kind }) => afterBuildEnded(bot, kind));
 /** 挖土、任務、建築互斥：切到其他工作前先關掉任務模式（含試跑）與建築模式，也取消進行中的 storage 存倉。 */
 function stopTaskMode() {
   storeRun += 1;
+  if (makeItem.stopMake()) console.log('🛑 [合成] 已停止。');
   if (taskManager.isTaskLoopRunning()) taskManager.stopTaskLoop();
   testRun.stopTaskTest();
   buildMode.stopBuild();
@@ -111,6 +113,7 @@ function stopTaskMode() {
 /** 建築模式開工前：停掉挖土、任務（含試跑）、存倉，不動建築模式自己。 */
 function stopModesForBuild() {
   storeRun += 1;
+  if (makeItem.stopMake()) console.log('🛑 [合成] 已停止。');
   if (taskManager.isTaskLoopRunning()) taskManager.stopTaskLoop();
   testRun.stopTaskTest();
   if (fsm.state.isLoopRunning) fsm.stopLoop();
@@ -140,6 +143,29 @@ async function storeNow(bot) {
   } else {
     replyMaster(bot, stored ? '✅ 存倉完成，在基地待命。' : '⚠️ 存倉沒有完成。');
   }
+}
+
+/**
+ * make 指令：停下手邊的工作，到合成站拿材料、合成、放成品箱。原本在任務模式的話做完繼續任務。
+ * @param {import('mineflayer').Bot} bot
+ * @param {string} args 例如「中繼器 256」
+ */
+function startMakeJob(bot, args) {
+  const parsed = makeItem.parseMakeArgs(args);
+  if (parsed.error) {
+    replyMaster(bot, parsed.error);
+    return;
+  }
+  const resumeTask = taskManager.isTaskLoopRunning();
+  stopTaskMode();
+  if (fsm.state.isLoopRunning) fsm.stopLoop();
+  const onDone = resumeTask ? () => {
+    if (!bot.entity || taskManager.isTaskLoopRunning()) return;
+    taskManager.startTaskLoop(bot);
+    replyMaster(bot, '繼續任務模式。');
+  } : undefined;
+  const target = makeItem.startMake(bot, parsed.recipe, parsed.count, (text) => replyMaster(bot, text), { onDone });
+  replyMaster(bot, `收到，開始做${parsed.recipe.label}：${target}${resumeTask ? '，做完繼續任務模式' : ''}。`);
 }
 
 const WARP_NAME_PATTERN = /^[A-Za-z0-9_\-.]{1,32}$/;
@@ -446,6 +472,10 @@ function runCommand(bot, parsed) {
     case 'bp':
       handleBuildCommand(bot, parsed.args, { reply: (text) => replyMaster(bot, text), stopOtherModes: stopModesForBuild })
         .catch((err) => console.error('❌ [bp]', err));
+      return;
+
+    case 'make':
+      startMakeJob(bot, parsed.args);
       return;
 
     case 'sethome':

@@ -1,9 +1,9 @@
 // 控制台網頁：從 /api/events 收即時記錄和狀態，按鈕和輸入框送 /api/bots/:id/command。
-const MODE_TEXT = { mining: ["挖土中", "accent"], task: ["任務模式", "accent"], build: ["建築中", "accent"], retreat: ["受傷撤退中", "warn"], idle: ["待命", ""] };
+const MODE_TEXT = { mining: ["挖土中", "accent"], task: ["任務模式", "accent"], build: ["建築中", "accent"], retreat: ["受傷撤退中", "warn"], make: ["合成中", "accent"], idle: ["待命", ""] };
 const LOG_KEEP = 3000;
 
 const state = { bots: new Map(), active: localStorage.getItem("panel.active") || null, filter: "all", search: "", warnings: [] };
-const TAB_MODE = { mining: "挖土", task: "任務", build: "建築", retreat: "撤退", idle: "待命" };
+const TAB_MODE = { mining: "挖土", task: "任務", build: "建築", retreat: "撤退", make: "合成", idle: "待命" };
 const $ = (id) => document.getElementById(id);
 const cmdHistory = [];
 const itemNames = {};      // 物品 id → 中文名（控制台從遊戲語言檔讀的）
