@@ -8,7 +8,9 @@ const config = require('../../config');
 const { findSignChest, runChestTransaction, getSignText, SIGN_CHEST_CONFIG } = require('../mining/signChest');
 const { craftAll } = require('../task/harvest');
 const { getLastCraftFailure } = require('../task/tableCraft');
-const { sleep, errorMessage } = require('../core/utils');
+const { goals } = require('mineflayer-pathfinder');
+const { isCraftingWindow } = require('../task/portableTable');
+const { sleep, errorMessage, withTimeout, haltBot } = require('../core/utils');
 
 const MAKE_DEFAULTS = {
     STATION_SIGN: '合成區',
@@ -20,6 +22,10 @@ const MAKE_DEFAULTS = {
 
 const MAKE_TIMING = {
     teleportWaitMs: config.TELEPORT_WAIT_MS,
+    tableSearchDistance: 8,   // 合成區的工作台離 BOT 多遠內算數
+    tableReach: 4,            // 超過這個距離先走過去再點
+    tableOpenTimeoutMs: 4000,
+    tableSettleMs: 500,       // 打開後等一下：伺服器有時連開兩次，用現在開著的那個
     actionPauseMs: 300,
     spareSlots: 2 // 背包留幾格給合成時的成品、零頭
 };
@@ -184,6 +190,40 @@ function nearStationSign(bot, keyword) {
     });
 }
 
+/** 合成區放的工作台（BOT 附近 tableSearchDistance 格內），沒有回傳 null。 */
+function findStationTable(bot) {
+    const table = bot.registry.blocksByName && bot.registry.blocksByName.crafting_table;
+    if (!table || typeof bot.findBlock !== 'function') return null;
+    return bot.findBlock({ matching: table.id, maxDistance: MAKE_TIMING.tableSearchDistance }) || null;
+}
+
+/**
+ * 右鍵點合成區的工作台打開視窗（只有 make 用；任務照舊用手上的隨身工作台）。打不開回傳 null。
+ * @param {import('mineflayer').Bot} bot
+ * @param {any} block 工作台方塊
+ */
+async function openStationTable(bot, block) {
+    if (isCraftingWindow(bot.currentWindow)) return bot.currentWindow;
+    if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
+    try {
+        if (bot.entity.position.distanceTo(block.position.offset(0.5, 0.5, 0.5)) > MAKE_TIMING.tableReach) {
+            await withTimeout(bot.pathfinder.goto(new goals.GoalLookAtBlock(block.position, bot.world)), 15000, '走到工作台逾時')
+                .catch((err) => console.log(`⚠️ [合成] 走到工作台失敗，直接試著點：${errorMessage(err)}`));
+            haltBot(bot);
+        }
+        await withTimeout(bot.openBlock(block), MAKE_TIMING.tableOpenTimeoutMs, '工作台沒打開');
+        await sleep(MAKE_TIMING.tableSettleMs);
+        const window = bot.currentWindow;
+        if (isCraftingWindow(window)) return window;
+        if (window) bot.closeWindow(window);
+        console.log(`⚠️ [合成] 點了工作台，打開的不是工作台視窗（${window ? window.type : '沒有視窗'}）`);
+        return null;
+    } catch (err) {
+        console.log(`⚠️ [合成] 點合成區的工作台失敗：${errorMessage(err)}`);
+        return null;
+    }
+}
+
 /** 確認在合成區：附近有「HIRO_NAGA 合成區」告示牌就開工；沒有就依序送 STATION_COMMANDS 傳送過去再看一次。 */
 async function goToStation(bot, s, isActive) {
     if (nearStationSign(bot, s.STATION_SIGN)) return { ok: true };
@@ -226,21 +266,23 @@ async function makeRound(bot, recipe, want, s, isActive) {
     for (const [name, amount] of Object.entries(shortfall(bot, recipe, n))) {
         if (amount <= 0) continue;
         const keyword = s.MATERIAL_SIGNS[name] || name;
-        const wantTable = recipe.needsTable && countOf(bot, 'crafting_table') === 0;
+        const wantTable = recipe.needsTable && !findStationTable(bot) && countOf(bot, 'crafting_table') === 0;
         tableAsked ||= wantTable;
         const { taken, reason } = await takeFrom(bot, keyword, name, amount, isActive, wantTable);
         if (!isActive()) return { made: 0, stop: 'cancelled' };
         if (taken === null) return { made: 0, stop: reason };
         if (taken < amount) shortages.push(`${name}（箱子只拿到 ${taken}／要 ${amount}）`);
     }
+    // 合成區放了工作台就直接點它；沒有才用手上的隨身工作台（身上沒有就從材料箱拿）
+    const stationTable = recipe.needsTable ? findStationTable(bot) : null;
     // 材料都夠、沒開到放工作台的那個箱子：一個一個材料箱找工作台
     for (const keyword of Object.values(s.MATERIAL_SIGNS)) {
-        if (!recipe.needsTable || countOf(bot, 'crafting_table') > 0 || !isActive()) break;
+        if (!recipe.needsTable || stationTable || countOf(bot, 'crafting_table') > 0 || !isActive()) break;
         tableAsked = true;
         await takeFrom(bot, keyword, 'crafting_table', 1, isActive);
     }
-    if (recipe.needsTable && countOf(bot, 'crafting_table') === 0) {
-        return { made: 0, stop: `身上沒有工作台${tableAsked ? '，材料箱裡也沒有' : ''}：請在任一個材料箱放一張工作台` };
+    if (recipe.needsTable && !stationTable && countOf(bot, 'crafting_table') === 0) {
+        return { made: 0, stop: `合成區附近沒有工作台，身上也沒有${tableAsked ? '、材料箱裡也沒有' : ''}：請在合成區放一張工作台` };
     }
     // 材料不夠：照拿到的量重算，多的木棒放回去
     if (shortages.length > 0) {
@@ -255,7 +297,9 @@ async function makeRound(bot, recipe, want, s, isActive) {
     const before = countOf(bot, recipe.made);
     for (const item of recipe.craft) {
         if (!isActive()) return { made: 0, stop: 'cancelled' };
-        await deps.craftAll(bot, item, { logLabel: '合成' }); // 材料剛好，做完就停；中間材料已經夠的話沒有材料可做，直接跳過
+        // 材料剛好，做完就停；中間材料已經夠的話沒有材料可做，直接跳過
+        const tableOptions = stationTable ? { openTable: (b) => openStationTable(b, stationTable), tableAvailable: () => true } : {};
+        await deps.craftAll(bot, item, { logLabel: '合成', ...tableOptions });
     }
     const made = countOf(bot, recipe.made) - before;
     if (made <= 0) {
@@ -347,5 +391,5 @@ const currentMake = () => (state.job ? { ...state.job } : null);
 
 module.exports = {
     startMake, stopMake, isMakeRunning, currentMake, parseMakeArgs, findRecipe,
-    shortfall, fitBySpace, makeRound, goToStation, MAKE_RECIPES, MAKE_TIMING, settings, deps
+    shortfall, fitBySpace, makeRound, goToStation, findStationTable, openStationTable, MAKE_RECIPES, MAKE_TIMING, settings, deps
 };

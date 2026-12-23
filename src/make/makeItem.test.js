@@ -6,14 +6,14 @@ const make = require('./makeItem');
 
 Object.assign(signChest.CHEST_RETRY_CONFIG, { settleMs: 0, verifyTimeoutMs: 50 });
 Object.assign(signChest.SIGN_CHEST_CONFIG, { afterOpenWaitMs: 0 });
-Object.assign(make.MAKE_TIMING, { actionPauseMs: 0, teleportWaitMs: 1 });
+Object.assign(make.MAKE_TIMING, { actionPauseMs: 0, teleportWaitMs: 1, tableSettleMs: 0 });
 
 const TYPES = { stone: 1, redstone: 2, stick: 3, redstone_torch: 4, repeater: 5, crafting_table: 6, cooked_beef: 7 };
 const SETTINGS = { STATION_SIGN: '合成區', STATION_COMMANDS: [{ cmd: '/warp HIRO_QQX_2', wait: 0 }, { cmd: '/homes CRAFT', wait: 0 }], OUTPUT_SIGN: '成品', MATERIAL_SIGNS: { stone: '石頭', redstone: '紅石', stick: '木棒' }, ROUND_MAX: 128 };
 const REPEATER = make.findRecipe('中繼器');
 
 /** 背包和箱子都用 { 物品: 數量 } 表示；背包空格照每種物品佔幾疊算（36 格）。 */
-function createStation({ bag = {}, chests = {}, atStation = true } = {}) {
+function createStation({ bag = {}, chests = {}, atStation = true, placedTable = false } = {}) {
     const keywords = ['石頭', '紅石', '木棒', '成品'];
     const areaSign = new Vec3(20, 65, 3); // 「HIRO_NAGA 合成區」：單獨一塊，沒貼箱子
     const box = {};
@@ -28,7 +28,8 @@ function createStation({ bag = {}, chests = {}, atStation = true } = {}) {
         to[name] = (to[name] || 0) + n;
     };
     const bot = {
-        registry: { blocksArray: [{ name: 'oak_sign', id: 50 }] },
+        registry: { blocksArray: [{ name: 'oak_sign', id: 50 }], blocksByName: { crafting_table: { id: 60 } } },
+        findBlock: ({ matching }) => (placedTable && matching === 60 ? { name: 'crafting_table', position: new Vec3(4, 64, 1) } : null),
         entity: { position: new Vec3(3, 64, 0) },
         inventory: {
             items: () => list(bag),
@@ -61,21 +62,23 @@ function createStation({ bag = {}, chests = {}, atStation = true } = {}) {
         }
     };
     // 假的合成：材料剛好用完（跟真的一批批合成一樣，能做多少做多少）
-    make.deps.craftAll = async (b, item) => {
+    const craftCalls = [];
+    make.deps.craftAll = async (b, item, options = {}) => {
+        craftCalls.push({ item, options });
         if (item === 'redstone_torch') {
             const n = Math.min(bag.stick || 0, bag.redstone || 0);
             bag.stick -= n; bag.redstone -= n;
             bag.redstone_torch = (bag.redstone_torch || 0) + n;
             return n;
         }
-        if (!bag.crafting_table) return 0;
+        if (!(options.tableAvailable ? options.tableAvailable(b) : bag.crafting_table)) return 0;
         const n = Math.min(Math.floor((bag.redstone_torch || 0) / 2), bag.redstone || 0, Math.floor((bag.stone || 0) / 3));
         bag.redstone_torch -= 2 * n; bag.redstone -= n; bag.stone -= 3 * n;
         bag.repeater = (bag.repeater || 0) + n;
         return n;
     };
     make.deps.getLastCraftFailure = () => null;
-    return { bot, bag, box };
+    return { bot, bag, box, craftCalls };
 }
 
 test('parseMakeArgs：物品別名、數量、不寫數量做到材料用完、錯的回用法', () => {
@@ -186,4 +189,37 @@ test('goToStation：附近有合成區告示牌就開工；沒有就依序 /warp
     const lost = createStation({ atStation: false });
     const result = await make.goToStation(lost.bot, { ...SETTINGS, STATION_COMMANDS: [{ cmd: '/warp HIRO_QQX_2', wait: 0 }] }, () => true);
     assert.match(result.reason, /還是看不到「HIRO_NAGA 合成區」告示牌/);
+});
+
+test('makeRound：合成區放了工作台就直接點它，不從材料箱拿工作台', async () => {
+    const { bot, bag, box, craftCalls } = createStation({
+        placedTable: true,
+        chests: { 石頭: { stone: 1000 }, 紅石: { redstone: 1000 }, 木棒: { stick: 1000, crafting_table: 1 } }
+    });
+    const result = await make.makeRound(bot, REPEATER, 64, SETTINGS, () => true);
+    assert.strictEqual(result.made, 64);
+    assert.strictEqual(bag.crafting_table || 0, 0);
+    assert.strictEqual(box.木棒.crafting_table, 1);
+    const repeater = craftCalls.find((c) => c.item === 'repeater');
+    assert.strictEqual(typeof repeater.options.openTable, 'function');
+    assert.strictEqual(repeater.options.tableAvailable(), true);
+});
+
+test('openStationTable：右鍵點工作台，打開工作台視窗才算；太遠先走過去', async () => {
+    const table = { name: 'crafting_table', position: new Vec3(10, 64, 0) };
+    let walked = false;
+    const bot = {
+        entity: { position: new Vec3(0, 64, 0) },
+        currentWindow: null,
+        pathfinder: { goto: async () => { walked = true; }, setGoal() { } },
+        clearControlStates() { },
+        async openBlock(block) { assert.strictEqual(block, table); this.currentWindow = { type: 'minecraft:crafting', inventoryStart: 10 }; return this.currentWindow; },
+        closeWindow() { this.currentWindow = null; }
+    };
+    assert.strictEqual((await make.openStationTable(bot, table)).type, 'minecraft:crafting');
+    assert.strictEqual(walked, true);
+    bot.currentWindow = null;
+    bot.openBlock = async function () { this.currentWindow = { type: 'minecraft:generic_9x3', inventoryStart: 27 }; };
+    assert.strictEqual(await make.openStationTable(bot, table), null);
+    assert.strictEqual(bot.currentWindow, null); // 不是工作台就關掉
 });

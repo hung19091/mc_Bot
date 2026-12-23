@@ -365,12 +365,13 @@ async function collectDrops(bot, position, isActive) {
  * @param {{logLabel?: string, craftOnce?: (bot: object, recipe: object) => Promise<number>}} [options]
  *   craftOnce：合成一批、回傳做了幾份（給測試替換）
  */
-async function craftAll(bot, itemName, { logLabel = label, craftOnce = craftInInventory, openTable = openPortableTable, tableCraft = craftInTable } = {}) {
+// tableAvailable：有沒有工作台可用（預設看身上有沒有工作台，用隨身工作台）；合成區放了工作台時由 make 傳進來
+async function craftAll(bot, itemName, { logLabel = label, craftOnce = craftInInventory, openTable = openPortableTable, tableCraft = craftInTable, tableAvailable = null } = {}) {
     const item = bot.registry.itemsByName[itemName];
     let crafted = 0;
     for (let i = 0; i < HARVEST_CONFIG.craftMaxPerRound; i++) {
         let [recipe] = bot.recipesFor(item.id, null, 1, null); // null：不用工作台，背包 2×2 就能合
-        if (!recipe && hasItem(bot, PORTABLE_TABLE_CONFIG.item)) {
+        if (!recipe && (tableAvailable ? tableAvailable(bot) : hasItem(bot, PORTABLE_TABLE_CONFIG.item))) {
             [recipe] = bot.recipesFor(item.id, null, 1, true); // 3×3 配方：身上有工作台就用隨身工作台
         }
         if (!recipe) break;
