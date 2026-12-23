@@ -22,6 +22,7 @@ const buildMode = require('./src/build/buildMode');
 const testRun = require('./src/task/testRun');
 const { installDamageRetreat } = require('./src/core/damageRetreat');
 const makeItem = require('./src/make/makeItem');
+const { handleAuthError } = require('./src/core/authHelp');
 
 // 1.20.4 的「震動」粒子（幽匿感測器）封包格式和 minecraft-protocol 對不上，每個都會印一行
 // 「Chunk size is … partial packet … world_particles」。粒子只是視覺效果，對 BOT 沒影響，只擋這一種；
@@ -153,6 +154,8 @@ function installBotEventHandlers(bot) {
 
   bot.on('error', (err) => {
     if (err.message && err.message.includes('Read error')) return;
+    // 登入的微軟帳號沒有 Java 版：印說明、刪掉錯的登入快取，下次啟動重新給登入代碼
+    if (handleAuthError(err, config.BOT_OPTIONS.username)) return;
     console.log('❌ [BOT錯誤]：', err);
   });
 
