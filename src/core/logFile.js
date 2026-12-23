@@ -7,7 +7,8 @@ const fs = require('fs');
 const path = require('path');
 
 const LOG_CONFIG = {
-    dir: path.join(__dirname, '..', '..', 'logs')
+    // 控制台同時開兩個 BOT 時，第二個 BOT 的記錄放在 logs/帳號名稱/（由控制台用 MC_BOT_LOG_DIR 指定）
+    dir: process.env.MC_BOT_LOG_DIR || path.join(__dirname, '..', '..', 'logs')
 };
 
 const ANSI_PATTERN = /\x1b\[[0-9;]*[A-Za-z]/g;

@@ -2,7 +2,8 @@
 const MODE_TEXT = { mining: ["挖土中", "accent"], task: ["任務模式", "accent"], build: ["建築中", "accent"], idle: ["待命", ""] };
 const LOG_KEEP = 3000;
 
-const state = { bots: new Map(), active: localStorage.getItem("panel.active") || null, filter: "all", search: "" };
+const state = { bots: new Map(), active: localStorage.getItem("panel.active") || null, filter: "all", search: "", warnings: [] };
+const TAB_MODE = { mining: "挖土", task: "任務", build: "建築", idle: "待命" };
 const $ = (id) => document.getElementById(id);
 const cmdHistory = [];
 let historyIndex = -1;
@@ -83,6 +84,18 @@ function renderTabs() {
     const dot = document.createElement("span");
     dot.className = `dot${bot.status?.online ? " on" : bot.running ? " starting" : ""}`;
     button.append(dot, document.createTextNode(bot.label));
+    // 分頁上就看得到在做什麼；要登入的掛 🔑（不用切過去才知道）
+    const mode = document.createElement("span");
+    mode.className = "tab-mode";
+    mode.textContent = bot.status?.online ? TAB_MODE[bot.status.mode] || "—" : bot.running ? "連線中" : "未啟動";
+    button.append(mode);
+    if (bot.msa) {
+      const key = document.createElement("span");
+      key.className = "tab-key";
+      key.title = "需要微軟登入";
+      key.textContent = "🔑";
+      button.append(key);
+    }
     button.addEventListener("click", () => selectBot(bot.id));
     tabs.append(button);
   }
@@ -134,6 +147,7 @@ function renderStatus() {
 
   const msa = bot.msa;
   $("msa").hidden = !msa;
+  $("msa").querySelector("strong").textContent = `${bot.label} 需要微軟登入`;
   if (msa) {
     $("msa-link").href = msa.uri;
     $("msa-link").textContent = msa.uri;
@@ -173,9 +187,22 @@ function applyBot(data) {
   state.bots.set(data.id, { ...old, ...data, logs: data.logs || old?.logs || [] });
 }
 
+function renderWarnings() {
+  const el = $("warnings");
+  el.textContent = "";
+  for (const text of state.warnings) {
+    const div = document.createElement("div");
+    div.textContent = `⚠️ ${text}`;
+    el.append(div);
+  }
+  el.hidden = state.warnings.length === 0;
+}
+
 async function loadState() {
   const res = await fetch("/api/state");
   const data = await res.json();
+  state.warnings = data.warnings || [];
+  renderWarnings();
   state.bots.clear();
   for (const bot of data.bots) applyBot(bot);
   if (!state.bots.has(state.active)) state.active = data.bots[0]?.id ?? null;
@@ -198,7 +225,9 @@ function connect() {
     if (event.type === "log") appendLog(event.bot, event.entry);
     else if (event.type === "status") {
       const bot = state.bots.get(event.bot);
+      const modeChanged = bot && bot.status?.mode !== event.status.mode;
       if (bot) bot.status = event.status;
+      if (modeChanged) renderTabs();
       if (event.bot === state.active) renderStatus();
     } else if (event.type === "bot") {
       applyBot(event.bot);

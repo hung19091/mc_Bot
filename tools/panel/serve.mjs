@@ -2,13 +2,16 @@
 //   node tools/panel/serve.mjs            啟動 BOT 並打開瀏覽器（或直接雙擊根目錄的「啟動控制台.bat」）
 //   node tools/panel/serve.mjs --no-open  只啟動，不開瀏覽器
 // 不需要安裝任何套件。BOT 的輸出照樣印在這個小黑窗（備用），也照樣寫進 logs/日期.txt（BOT 自己寫）。
-// 環境變數（測試用）：PANEL_PORT 連接埠、PANEL_BOT_SCRIPT 換成別的 BOT 程式、PANEL_NO_AUTOSTART=1 不自動啟動 BOT。
+// 要開哪些 BOT 寫在根目錄的 bots.js（最多兩個，每個一個分頁）。
+// 環境變數（測試用）：PANEL_PORT 連接埠、PANEL_BOT_SCRIPT 換成別的 BOT 程式、PANEL_BOTS_FILE 換成別的 bots.js、
+// PANEL_NO_AUTOSTART=1 不自動啟動 BOT。
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { resolveBotList } from "./botList.mjs";
 
 const PANEL_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(PANEL_DIR, "..", "..");
@@ -25,15 +28,29 @@ const PANEL = {
 
 const STATIC = { "/": ["index.html", "text/html"], "/style.css": ["style.css", "text/css"], "/app.js": ["app.js", "text/javascript"] };
 
-/** 第一階段只有一個 BOT（config.js 的帳號）；第二階段會改成從設定讀多個。 */
+const warnings = []; // bots.js 寫錯的地方，網頁上方也會顯示
+
+/** 讀 bots.js：要開哪些 BOT（最多兩個）。寫錯的略過並提醒；一個都不對就用 config.js 的帳號開一個。 */
 function loadBotList() {
-  let username = "BOT";
+  let defaultUsername = "BOT";
   try {
-    username = require(join(ROOT, "config.js")).BOT_OPTIONS.username;
+    defaultUsername = require(join(ROOT, "config.js")).BOT_OPTIONS.username;
   } catch {
     // config.js 讀不到就用預設名稱，BOT 程式自己會報錯
   }
-  return [{ id: "main", label: username, script: process.env.PANEL_BOT_SCRIPT || join(ROOT, "index.js") }];
+  const file = process.env.PANEL_BOTS_FILE || join(ROOT, "bots.js");
+  let entries;
+  try {
+    entries = require(file);
+  } catch (err) {
+    if (err.code !== "MODULE_NOT_FOUND") warnings.push(`bots.js 讀不出來（${err.message}），先用 config.js 的帳號開一個 BOT`);
+  }
+  const script = process.env.PANEL_BOT_SCRIPT || join(ROOT, "index.js");
+  let { bots, errors } = resolveBotList(entries, { defaultUsername, root: ROOT, script });
+  warnings.push(...errors);
+  if (bots.length === 0) ({ bots } = resolveBotList(undefined, { defaultUsername, root: ROOT, script }));
+  for (const text of warnings) console.log(`⚠️ [控制台] ${text}`);
+  return bots;
 }
 
 /** 把一段段輸出湊成一整行一整行。 */
@@ -66,6 +83,9 @@ const bots = new Map(loadBotList().map((spec) => [spec.id, {
   ...spec, child: null, status: null, msa: null, logs: [], wantRunning: false, restartTimer: null
 }]));
 
+/** 開兩個 BOT 時，小黑窗每行前面加帳號名稱，分得出是誰的。 */
+const consolePrefix = (bot) => (bots.size > 1 ? `[${bot.label}] ` : "");
+
 function addLog(bot, text, stream = "out") {
   const entry = { t: timeText(), text, stream };
   bot.logs.push(entry);
@@ -75,13 +95,13 @@ function addLog(bot, text, stream = "out") {
 
 /** 控制台自己的訊息：印在小黑窗，也進網頁記錄。 */
 function panelLog(bot, text) {
-  process.stdout.write(`${text}\n`);
+  process.stdout.write(`${consolePrefix(bot)}${text}\n`);
   addLog(bot, text, "panel");
 }
 
 function publicBot(bot, logLimit = 0) {
   return {
-    id: bot.id, label: bot.label, running: Boolean(bot.child), status: bot.status, msa: bot.msa,
+    id: bot.id, label: bot.label, running: Boolean(bot.child), status: bot.status, msa: bot.msa, autoStart: bot.autoStart,
     logs: logLimit ? bot.logs.slice(-logLimit) : undefined
   };
 }
@@ -94,14 +114,18 @@ function startBot(bot) {
   if (bot.child) return false;
   panelLog(bot, `🖥️ [控制台] 啟動 ${bot.label}...`);
   const child = spawn(process.execPath, [bot.script], {
-    cwd: ROOT, stdio: ["ignore", "pipe", "pipe", "ipc"], env: { ...process.env, MC_BOT_PANEL: "1" }, windowsHide: true
+    cwd: ROOT,
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
+    // 帳號和記錄檔資料夾交給 BOT 程式（index.js、logFile.js 會讀），其他設定照 config.js
+    env: { ...process.env, MC_BOT_PANEL: "1", MC_BOT_USERNAME: bot.username, ...(bot.logDir ? { MC_BOT_LOG_DIR: bot.logDir } : {}) },
+    windowsHide: true
   });
   bot.child = child;
   bot.status = null;
   for (const [stream, name] of [[child.stdout, "out"], [child.stderr, "err"]]) {
     stream.setEncoding("utf8");
     const splitter = createLineSplitter((line) => {
-      (name === "err" ? process.stderr : process.stdout).write(`${line}\n`); // 小黑窗備用
+      (name === "err" ? process.stderr : process.stdout).write(`${consolePrefix(bot)}${line}\n`); // 小黑窗備用
       addLog(bot, line, name);
     });
     stream.on("data", (chunk) => splitter.push(chunk));
@@ -173,7 +197,7 @@ const server = createServer(async (req, res) => {
       return send(200, await readFile(join(WEB, file), "utf8"), type);
     }
     if (req.method === "GET" && path === "/api/state") {
-      return send(200, { bots: [...bots.values()].map((bot) => publicBot(bot, PANEL.logSendOnOpen)) });
+      return send(200, { warnings, bots: [...bots.values()].map((bot) => publicBot(bot, PANEL.logSendOnOpen)) });
     }
     if (req.method === "GET" && path === "/api/events") {
       res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", connection: "keep-alive" });
@@ -229,7 +253,12 @@ server.on("error", (err) => {
 server.listen(PANEL.port, "127.0.0.1", () => {
   const url = `http://127.0.0.1:${PANEL.port}/`;
   console.log(`🖥️ [控制台] 已啟動：${url}（關閉這個視窗，BOT 也會一起下線）`);
-  if (!process.env.PANEL_NO_AUTOSTART) for (const bot of bots.values()) startBot(bot);
+  if (!process.env.PANEL_NO_AUTOSTART) {
+    for (const bot of bots.values()) {
+      if (bot.autoStart) startBot(bot);
+      else panelLog(bot, `🖥️ [控制台] ${bot.label} 設定成不自動啟動（bots.js autoStart: false），要用時到分頁按「啟動 BOT」`);
+    }
+  }
   if (!process.argv.includes("--no-open")) {
     spawn("cmd", ["/c", "start", "", url], { detached: true, stdio: "ignore" }).unref();
   }

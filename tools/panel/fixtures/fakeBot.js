@@ -1,6 +1,6 @@
-// 控制台整合測試用的假 BOT：回報狀態、把收到的指令印出來，控制台關掉就結束。
-console.log('假 BOT 啟動');
-const report = () => process.send({ type: 'status', status: { online: true, username: 'FAKE', mode: 'idle', notify: false } });
+// 控制台整合測試用的假 BOT：回報狀態（帳號用控制台給的）、把收到的指令印出來，控制台關掉就結束。
+console.log(`假 BOT 啟動，記錄資料夾：${process.env.MC_BOT_LOG_DIR || '預設'}`);
+const report = () => process.send({ type: 'status', status: { online: true, username: process.env.MC_BOT_USERNAME, mode: 'idle', notify: false } });
 process.send({ type: 'msa', uri: 'https://microsoft.com/link', code: 'ABCD1234' });
 report();
 process.on('message', (message) => {

@@ -56,6 +56,19 @@ body {
 .conn.ok { color: var(--ok); }
 .conn.bad { color: var(--bad); }
 
+/* bots.js 寫錯的提醒 */
+.warnings {
+  margin: 14px 20px 0; padding: 12px 18px; border-radius: var(--radius);
+  background: rgba(255, 107, 107, 0.1); border: 1px solid rgba(255, 107, 107, 0.4); color: #ffb3b3;
+}
+.warnings[hidden] { display: none; }
+.warnings div + div { margin-top: 4px; }
+
+/* 分頁上的小字：在做什麼 */
+.tab-mode { font-size: 11px; color: var(--muted); padding: 1px 7px; border-radius: 999px; background: #262b36; }
+.tab.active .tab-mode { background: #2d3341; }
+.tab-key { font-size: 12px; }
+
 /* 微軟登入提示 */
 .msa {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
@@ -64,6 +77,7 @@ body {
 }
 .msa[hidden] { display: none; }
 .msa div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.msa strong span { color: var(--warn); }
 .msa a { color: var(--warn); }
 .msa code { font-size: 18px; letter-spacing: 2px; padding: 4px 10px; border-radius: 8px; background: var(--panel); }
 

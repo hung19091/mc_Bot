@@ -6,6 +6,8 @@ const { pathfinder, Movements } = require('mineflayer-pathfinder');
 
 // 入口：建立 BOT、安裝事件、斷線重連。私訊指令在 src/commands，挖土在 src/mining，任務在 src/task。
 const config = require('./config');
+// 控制台同時開兩個 BOT 時，第二個 BOT 用控制台指定的帳號登入（bots.js），其他設定照 config.js
+if (process.env.MC_BOT_USERNAME) config.BOT_OPTIONS.username = process.env.MC_BOT_USERNAME;
 const fsm = require('./src/mining/fsm');
 const taskManager = require('./src/task/taskManager');
 const { handleChatMessage, runPanelCommand, announceTaskReload, replyMaster } = require('./src/commands/masterCommands');

@@ -25,19 +25,25 @@ async function waitFor(check, timeoutMs = 5000) {
   throw new Error("等太久");
 }
 
-const getState = async () => (await (await fetch(`${BASE}/api/state`)).json()).bots[0];
+const getAll = async (base = BASE) => (await fetch(`${base}/api/state`)).json();
+const getState = async () => (await getAll()).bots[0];
+
+function startPanel(t, port, botsFile) {
+  const server = spawn(process.execPath, [join(HERE, "serve.mjs"), "--no-open"], {
+    env: { ...process.env, PANEL_PORT: String(port), PANEL_BOT_SCRIPT: join(HERE, "fixtures", "fakeBot.js"), PANEL_BOTS_FILE: join(HERE, "fixtures", botsFile) },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  const out = { text: "" };
+  server.stdout.on("data", (d) => { out.text += d; });
+  server.stderr.on("data", (d) => { out.text += d; });
+  t.after(() => server.kill());
+  return out;
+}
 const post = (path, body = {}, headers = { "content-type": "application/json" }) =>
   fetch(`${BASE}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
 
 test("控制台：自動啟動 BOT、收狀態和登入代碼、送指令、擋掉不安全的請求、關閉 BOT", async (t) => {
-  const server = spawn(process.execPath, [join(HERE, "serve.mjs"), "--no-open"], {
-    env: { ...process.env, PANEL_PORT: String(PORT), PANEL_BOT_SCRIPT: join(HERE, "fixtures", "fakeBot.js") },
-    stdio: ["ignore", "pipe", "pipe"]
-  });
-  let output = "";
-  server.stdout.on("data", (d) => { output += d; });
-  server.stderr.on("data", (d) => { output += d; });
-  t.after(() => server.kill());
+  const out = startPanel(t, PORT, "oneBot.js");
 
   // 網頁
   const page = await waitFor(async () => (await fetch(`${BASE}/`)).text());
@@ -46,14 +52,15 @@ test("控制台：自動啟動 BOT、收狀態和登入代碼、送指令、擋�
   // 自動啟動 BOT，收到狀態；登入成功後代碼清掉
   const bot = await waitFor(async () => { const b = await getState(); return b.status?.online && b; });
   assert.strictEqual(bot.running, true);
-  assert.strictEqual(bot.status.username, "FAKE");
+  assert.strictEqual(bot.status.username, "FAKE_ONE"); // 帳號由控制台交給 BOT 程式
   assert.strictEqual(bot.msa, null);
-  assert.ok(bot.logs.some((entry) => entry.text === "假 BOT 啟動"));
+  assert.ok(bot.logs.some((entry) => entry.text === "假 BOT 啟動，記錄資料夾：預設")); // 第一個 BOT 照舊寫 logs/
 
   // 送指令 → BOT 收到，記錄回到網頁
   assert.strictEqual((await post(`/api/bots/main/command`, { text: "go" })).status, 200);
   await waitFor(async () => (await getState()).logs.some((entry) => entry.text === "收到指令：go"));
-  assert.match(output, /收到指令：go/); // 小黑窗也印
+  assert.match(out.text, /收到指令：go/); // 小黑窗也印
+  assert.doesNotMatch(out.text, /\[FAKE_ONE\] /); // 只有一個 BOT 時不加帳號前綴
 
   // 安全檢查：不是 JSON、Host 不對、空指令
   assert.strictEqual((await post(`/api/bots/main/command`, { text: "go" }, { "content-type": "text/plain" })).status, 415);
@@ -76,4 +83,25 @@ test("控制台：自動啟動 BOT、收狀態和登入代碼、送指令、擋�
   // 再啟動
   await post(`/api/bots/main/start`);
   await waitFor(async () => (await getState()).status?.online);
+});
+
+test("控制台：兩個 BOT 各一個分頁；超過兩個略過並提醒；不自動啟動的要按啟動；第二個用自己的帳號和記錄資料夾", async (t) => {
+  const port = PORT + 1;
+  const base = `http://127.0.0.1:${port}`;
+  const out = startPanel(t, port, "twoBots.js");
+  const state = await waitFor(async () => { const s = await getAll(base); return s.bots[0].status?.online && s; });
+  assert.deepStrictEqual(state.bots.map((b) => b.id), ["main", "bot2"]);
+  assert.ok(state.warnings.some((w) => w.includes("最多同時開 2 個")));
+  assert.strictEqual(state.bots[1].running, false);                     // autoStart: false
+
+  await fetch(`${base}/api/bots/bot2/start`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  const second = await waitFor(async () => { const b = (await getAll(base)).bots[1]; return b.status?.online && b; });
+  assert.strictEqual(second.status.username, "FAKE_TWO");
+  assert.ok(second.logs.some((e) => /記錄資料夾：.*logs[\\/]FAKE_TWO$/.test(e.text)));
+
+  // 指令只送到指定的 BOT；小黑窗每行前面有帳號，分得出是誰
+  await fetch(`${base}/api/bots/bot2/command`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "storage" }) });
+  await waitFor(async () => (await getAll(base)).bots[1].logs.some((e) => e.text === "收到指令：storage"));
+  assert.ok(!(await getAll(base)).bots[0].logs.some((e) => e.text === "收到指令：storage"));
+  assert.match(out.text, /\[FAKE_TWO\] 收到指令：storage/);
 });
