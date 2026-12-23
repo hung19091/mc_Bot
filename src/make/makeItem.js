@@ -5,13 +5,14 @@
 // 如果背包裡木棒比需要的多，就會多做火把、把中繼器要用的紅石吃掉。所以每輪開始先把多的木棒放回去，
 // 再照「這輪要做幾個」補到剛好。
 const config = require('../../config');
-const { findSignChest, runChestTransaction } = require('../mining/signChest');
+const { findSignChest, runChestTransaction, getSignText, SIGN_CHEST_CONFIG } = require('../mining/signChest');
 const { craftAll } = require('../task/harvest');
 const { getLastCraftFailure } = require('../task/tableCraft');
 const { sleep, errorMessage } = require('../core/utils');
 
 const MAKE_DEFAULTS = {
-    STATION_WARP: '',
+    STATION_SIGN: '合成區',
+    STATION_COMMANDS: [{ cmd: '/warp HIRO_QQX_2', wait: 7 }, { cmd: '/homes CRAFT', wait: 7 }],
     OUTPUT_SIGN: '合成成品',
     MATERIAL_SIGNS: { stone: '合成石頭', redstone: '合成紅石', stick: '合成木棒' },
     ROUND_MAX: 128
@@ -172,16 +173,29 @@ async function putInto(bot, keyword, name, amount, isActive) {
     return { put, full: !result.ok };
 }
 
-/** 確認站在合成站（看得到成品箱告示牌）；看不到就傳送過去。 */
+/** 附近有沒有「HIRO_NAGA 合成區」告示牌（不用貼在箱子上）。 */
+function nearStationSign(bot, keyword) {
+    const signIds = bot.registry.blocksArray.filter((block) => block.name.includes('sign')).map((block) => block.id);
+    const positions = bot.findBlocks({ matching: signIds, maxDistance: SIGN_CHEST_CONFIG.signSearchDistance, count: SIGN_CHEST_CONFIG.signSearchCount });
+    return positions.some((pos) => {
+        const text = getSignText(bot.blockAt(pos));
+        return text.includes(config.SIGN_OWNER) && text.includes(keyword);
+    });
+}
+
+/** 確認在合成區：附近有「HIRO_NAGA 合成區」告示牌就開工；沒有就依序送 STATION_COMMANDS 傳送過去再看一次。 */
 async function goToStation(bot, s, isActive) {
-    if (findSignChest(bot, s.OUTPUT_SIGN).chest) return { ok: true };
-    if (!s.STATION_WARP) return { ok: false, reason: `附近 16 格看不到「${config.SIGN_OWNER} ${s.OUTPUT_SIGN}」告示牌，config.js 的 MAKE.STATION_WARP 也還沒設定合成站在哪` };
-    console.log(`🌀 [合成] 傳送到合成站：${s.STATION_WARP}`);
-    bot.chat(s.STATION_WARP);
-    await sleep(MAKE_TIMING.teleportWaitMs);
-    if (!isActive()) return { ok: false, reason: 'cancelled' };
-    const found = findSignChest(bot, s.OUTPUT_SIGN);
-    return found.chest ? { ok: true } : { ok: false, reason: `傳送 ${s.STATION_WARP} 後還是${found.reason}` };
+    if (nearStationSign(bot, s.STATION_SIGN)) return { ok: true };
+    const label = `「${config.SIGN_OWNER} ${s.STATION_SIGN}」告示牌`;
+    if (!s.STATION_COMMANDS || s.STATION_COMMANDS.length === 0) return { ok: false, reason: `附近 16 格看不到${label}，config.js 的 MAKE.STATION_COMMANDS 也沒設定怎麼過去` };
+    for (const { cmd, wait } of s.STATION_COMMANDS) {
+        console.log(`🌀 [合成] 附近沒有${label}，傳送到合成區：${cmd}`);
+        bot.chat(cmd);
+        await sleep(wait === undefined ? MAKE_TIMING.teleportWaitMs : wait * 1000);
+        if (!isActive()) return { ok: false, reason: 'cancelled' };
+    }
+    if (nearStationSign(bot, s.STATION_SIGN)) return { ok: true };
+    return { ok: false, reason: `送了 ${s.STATION_COMMANDS.map((c) => c.cmd).join('、')} 後附近還是看不到${label}` };
 }
 
 /** 把身上這個配方的材料（不含中間材料）放回各自的箱子。 */
@@ -332,5 +346,5 @@ const currentMake = () => (state.job ? { ...state.job } : null);
 
 module.exports = {
     startMake, stopMake, isMakeRunning, currentMake, parseMakeArgs, findRecipe,
-    shortfall, fitBySpace, makeRound, MAKE_RECIPES, MAKE_TIMING, settings, deps
+    shortfall, fitBySpace, makeRound, goToStation, MAKE_RECIPES, MAKE_TIMING, settings, deps
 };

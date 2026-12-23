@@ -9,12 +9,13 @@ Object.assign(signChest.SIGN_CHEST_CONFIG, { afterOpenWaitMs: 0 });
 Object.assign(make.MAKE_TIMING, { actionPauseMs: 0, teleportWaitMs: 1 });
 
 const TYPES = { stone: 1, redstone: 2, stick: 3, redstone_torch: 4, repeater: 5, crafting_table: 6, cooked_beef: 7 };
-const SETTINGS = { STATION_WARP: '', OUTPUT_SIGN: '合成成品', MATERIAL_SIGNS: { stone: '合成石頭', redstone: '合成紅石', stick: '合成木棒' }, ROUND_MAX: 128 };
+const SETTINGS = { STATION_SIGN: '合成區', STATION_COMMANDS: [{ cmd: '/warp HIRO_QQX_2', wait: 0 }, { cmd: '/homes CRAFT', wait: 0 }], OUTPUT_SIGN: '合成成品', MATERIAL_SIGNS: { stone: '合成石頭', redstone: '合成紅石', stick: '合成木棒' }, ROUND_MAX: 128 };
 const REPEATER = make.findRecipe('中繼器');
 
 /** 背包和箱子都用 { 物品: 數量 } 表示；背包空格照每種物品佔幾疊算（36 格）。 */
-function createStation({ bag = {}, chests = {} } = {}) {
+function createStation({ bag = {}, chests = {}, atStation = true } = {}) {
     const keywords = ['合成石頭', '合成紅石', '合成木棒', '合成成品'];
+    const areaSign = new Vec3(20, 65, 3); // 「HIRO_NAGA 合成區」：單獨一塊，沒貼箱子
     const box = {};
     keywords.forEach((k) => { box[k] = { ...(chests[k] || {}) }; });
     const signPos = keywords.map((_, i) => new Vec3(i * 2, 65, 3));
@@ -35,11 +36,15 @@ function createStation({ bag = {}, chests = {} } = {}) {
         },
         pathfinder: { movements: null, setGoal() { }, goto: () => Promise.resolve() },
         chats: [],
-        chat(text) { this.chats.push(text); },
-        findBlocks: () => signPos,
+        chat(text) {
+            this.chats.push(text);
+            if (text === '/homes CRAFT') atStation = true; // 傳送到合成區就看得到告示牌
+        },
+        findBlocks: () => (atStation ? [...signPos, areaSign] : []),
         blockAt(pos) {
             const s = signPos.findIndex((p) => p.equals(pos));
             if (s >= 0) return { name: 'oak_sign', position: pos, getSignText: () => ['HIRO_NAGA', keywords[s]] };
+            if (pos.equals(areaSign)) return { name: 'oak_sign', position: pos, getSignText: () => ['HIRO_NAGA', '合成區'] };
             const c = chestPos.findIndex((p) => p.equals(pos));
             if (c >= 0) return { name: 'chest', position: pos, keyword: keywords[c] };
             return { name: 'air', position: pos };
@@ -169,4 +174,16 @@ test('startMake：stop 停下來就不回報完成', async () => {
     await new Promise((r) => setTimeout(r, 50));
     assert.deepStrictEqual(replies, []);
     assert.strictEqual(make.isMakeRunning(), false);
+});
+
+test('goToStation：附近有合成區告示牌就開工；沒有就依序 /warp HIRO_QQX_2、/homes CRAFT 再看一次', async () => {
+    const here = createStation();
+    assert.deepStrictEqual(await make.goToStation(here.bot, SETTINGS, () => true), { ok: true });
+    assert.deepStrictEqual(here.bot.chats, []);
+    const away = createStation({ atStation: false });
+    assert.deepStrictEqual(await make.goToStation(away.bot, SETTINGS, () => true), { ok: true });
+    assert.deepStrictEqual(away.bot.chats, ['/warp HIRO_QQX_2', '/homes CRAFT']);
+    const lost = createStation({ atStation: false });
+    const result = await make.goToStation(lost.bot, { ...SETTINGS, STATION_COMMANDS: [{ cmd: '/warp HIRO_QQX_2', wait: 0 }] }, () => true);
+    assert.match(result.reason, /還是看不到「HIRO_NAGA 合成區」告示牌/);
 });
