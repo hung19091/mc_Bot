@@ -180,6 +180,34 @@ async function putInto(bot, keyword, name, amount, isActive) {
     return { put, full: !result.ok };
 }
 
+/**
+ * 為什麼找不到能用的配方：缺哪些材料（身上幾個／要幾個）、要工作台但沒有。都不缺回傳 null。
+ * 測試的假 bot 沒有 recipesAll，也回傳 null。
+ */
+function whyCannotCraft(bot, itemName, tableOk) {
+    const item = bot.registry.itemsByName && bot.registry.itemsByName[itemName];
+    if (!item || typeof bot.recipesAll !== 'function') return null;
+    const [recipe] = bot.recipesAll(item.id, null, true);
+    if (!recipe) return `找不到 ${itemName} 的配方資料`;
+    const parts = [];
+    if (recipe.requiresTable && !tableOk) parts.push('要工作台，但身上沒有、合成區也沒找到');
+    const missing = recipe.delta.filter((d) => d.count < 0).map((d) => {
+        const name = bot.registry.items[d.id] ? bot.registry.items[d.id].name : d.id;
+        const have = countOf(bot, name);
+        return have < -d.count ? `${name} 身上 ${have}／要 ${-d.count}` : null;
+    }).filter(Boolean);
+    if (missing.length > 0) parts.push(`材料不夠：${missing.join('、')}`);
+    return parts.length > 0 ? parts.join('；') : null;
+}
+
+/** 背包內容一行（除錯用）。 */
+function describeBag(bot) {
+    const counts = {};
+    for (const it of bot.inventory.items()) counts[it.name] = (counts[it.name] || 0) + it.count;
+    const text = Object.entries(counts).map(([name, count]) => `${name}×${count}`).join('、');
+    return text || '空的';
+}
+
 /** 附近有沒有「HIRO_NAGA 合成區」告示牌（不用貼在箱子上）。 */
 function nearStationSign(bot, keyword) {
     const signIds = bot.registry.blocksArray.filter((block) => block.name.includes('sign')).map((block) => block.id);
@@ -303,7 +331,11 @@ async function makeRound(bot, recipe, want, s, isActive) {
     }
     const made = countOf(bot, recipe.made) - before;
     if (made <= 0) {
-        const why = deps.getLastCraftFailure();
+        // 根本沒找到能用的配方時 craftAll 不會印任何東西（也沒有 lastFailure），這裡自己查缺什麼
+        const tableOk = Boolean(stationTable) || countOf(bot, 'crafting_table') > 0;
+        const missing = whyCannotCraft(bot, recipe.made, !recipe.needsTable || tableOk);
+        const why = missing || deps.getLastCraftFailure();
+        console.log(`🔍 [合成] ${recipe.label}沒做出來：${why || '（沒有記下原因）'}；身上：${describeBag(bot)}`);
         return { made: 0, stop: `合成${recipe.label}沒成功${why ? `：${String(why).split('\n')[0]}` : '（詳見小黑窗）'}` };
     }
     console.log(`🔨 [合成] 這輪做了 ${made} 個${recipe.label}`);
