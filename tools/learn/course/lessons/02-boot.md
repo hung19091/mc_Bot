@@ -70,6 +70,15 @@ at: function runPanelCommand
 note: 跟私訊一樣交給 runCommand；回覆也照樣私訊主人，並印在小黑窗和控制台。
 ```
 
+### 背包畫面
+右邊切到「背包」可以看 BOT 身上每一格：裝備、副手、背包、快捷欄（選中的那格會亮框），工具有耐久條，右邊列出每種物品的合計。物品的中文名稱和圖示直接讀你電腦上遊戲的檔案（啟動器的繁中語言檔、client.jar 裡的圖），不放進專案；找不到遊戲檔就顯示英文 id。箱子、盾牌這類遊戲裡用 3D 模型畫的東西沒有平面圖，用文字方塊代替。
+
+```code
+file: tools/panel/gameAssets.mjs
+at: export function findGameAssets
+note: 從 config.js 的 Litematica 資料夾往上找到啟動器（Prism），再找官方啟動器的 .minecraft。
+```
+
 ### 同時開兩個 BOT
 要開哪些 BOT 寫在根目錄的 `bots.js`，最多兩個，每個一個分頁。第一個不寫帳號就用 config.js 的；第二個寫 `username`，可以加 `autoStart: false` 打開控制台時先不啟動。其他設定（主人 ID、伺服器、tasks.js、箱子告示牌）兩個共用。
 

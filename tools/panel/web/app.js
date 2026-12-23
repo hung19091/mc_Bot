@@ -6,6 +6,10 @@ const state = { bots: new Map(), active: localStorage.getItem("panel.active") ||
 const TAB_MODE = { mining: "挖土", task: "任務", build: "建築", retreat: "撤退", idle: "待命" };
 const $ = (id) => document.getElementById(id);
 const cmdHistory = [];
+const itemNames = {};      // 物品 id → 中文名（控制台從遊戲語言檔讀的）
+const missingIcons = new Set();
+let activeView = localStorage.getItem("panel.view") || "log";
+let lastInventoryKey = "";
 let historyIndex = -1;
 
 /** 一行記錄屬於哪一類（決定顏色和篩選）。 */
@@ -104,9 +108,148 @@ function renderTabs() {
 function selectBot(id) {
   state.active = id;
   localStorage.setItem("panel.active", id);
+  lastInventoryKey = "";
   renderTabs();
   renderStatus();
   renderLog();
+  renderViews();
+}
+
+// ---- 右邊畫面切換（即時記錄／背包…） ----
+function selectView(view) {
+  if (!document.getElementById(`view-${view}`)) view = "log";
+  activeView = view;
+  localStorage.setItem("panel.view", view);
+  document.querySelectorAll(".view-tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.view === view));
+  document.querySelectorAll(".view").forEach((el) => { el.hidden = el.id !== `view-${view}`; });
+  lastInventoryKey = "";
+  if (view === "log") renderLog();
+  renderViews();
+}
+
+function renderViews() {
+  if (activeView === "inv") renderInventory();
+}
+
+// ---- 背包 ----
+const itemName = (id) => itemNames[id] || id;
+
+/** 沒有圖示時的文字方塊：顏色由 id 決定，同一種物品顏色固定。 */
+function textIcon(id) {
+  const el = document.createElement("span");
+  el.className = "txt-icon";
+  let hash = 0;
+  for (const ch of id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  el.style.background = `hsl(${hash % 360} 45% 32%)`;
+  el.textContent = itemName(id).slice(0, 2);
+  return el;
+}
+
+function iconElement(id) {
+  if (missingIcons.has(id)) return textIcon(id);
+  const img = document.createElement("img");
+  img.className = "icon";
+  img.alt = "";
+  img.src = `/api/item-icon/${id}.png`;
+  img.addEventListener("error", () => {
+    missingIcons.add(id);
+    img.replaceWith(textIcon(id));
+  });
+  return img;
+}
+
+function durabilityColor(dur) {
+  return `hsl(${Math.round(dur * 120)} 80% 50%)`;
+}
+
+function slotElement(item, { selected = false, hint = "", extraClass = "" } = {}) {
+  const div = document.createElement("div");
+  div.className = `slot${item ? " filled" : ""}${selected ? " selected" : ""}${item?.ench ? " ench" : ""}${extraClass ? ` ${extraClass}` : ""}`;
+  if (!item) {
+    if (hint) {
+      const span = document.createElement("span");
+      span.className = "empty-hint";
+      span.textContent = hint;
+      div.append(span);
+    }
+    return div;
+  }
+  div.title = `${itemName(item.name)}（${item.name}）×${item.count}${item.dur !== undefined ? `\n耐久剩 ${Math.round(item.dur * 100)}%` : ""}${item.ench ? "\n有附魔" : ""}`;
+  div.append(iconElement(item.name));
+  if (item.count > 1) {
+    const count = document.createElement("span");
+    count.className = "count";
+    count.textContent = item.count;
+    div.append(count);
+  }
+  if (item.dur !== undefined && item.dur < 1) {
+    const bar = document.createElement("div");
+    bar.className = "dur";
+    const fill = document.createElement("i");
+    fill.style.width = `${Math.max(4, item.dur * 100)}%`;
+    fill.style.background = durabilityColor(item.dur);
+    bar.append(fill);
+    div.append(bar);
+  }
+  return div;
+}
+
+function renderInventory() {
+  const s = activeBot()?.status;
+  const inv = s?.online ? s.inventory : null;
+  $("inv-empty").hidden = Boolean(inv);
+  $("inv").hidden = !inv;
+  if (!inv) return;
+  const search = $("inv-search").value.trim().toLowerCase();
+  const key = JSON.stringify(inv) + search;
+  if (key === lastInventoryKey) return; // 沒變就不重畫（每秒都會收到狀態）
+  lastInventoryKey = key;
+
+  const armor = $("inv-armor");
+  armor.textContent = "";
+  ["頭", "身", "腿", "腳"].forEach((hint, i) => armor.append(slotElement(inv.slots[5 + i], { hint })));
+  armor.append(slotElement(inv.slots[45], { hint: "副手", extraClass: "offhand" }));
+
+  const main = $("inv-main");
+  main.textContent = "";
+  for (let i = 9; i <= 35; i += 1) main.append(slotElement(inv.slots[i]));
+  const hotbar = $("inv-hotbar");
+  hotbar.textContent = "";
+  for (let i = 36; i <= 44; i += 1) hotbar.append(slotElement(inv.slots[i], { selected: inv.selected === i - 36, hint: String(i - 35) }));
+
+  // 合計：同一種物品加起來，數量多的在前面
+  const totals = new Map();
+  for (const item of inv.slots) {
+    if (!item) continue;
+    const t = totals.get(item.name) || { count: 0, stacks: 0 };
+    t.count += item.count;
+    t.stacks += 1;
+    totals.set(item.name, t);
+  }
+  const list = $("inv-list");
+  list.textContent = "";
+  const rows = [...totals.entries()]
+    .filter(([id]) => !search || id.includes(search) || itemName(id).toLowerCase().includes(search))
+    .sort((a, b) => b[1].count - a[1].count);
+  for (const [id, t] of rows) {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = itemName(id);
+    const idEl = document.createElement("span");
+    idEl.className = "id";
+    idEl.textContent = itemNames[id] ? id : "";
+    const num = document.createElement("span");
+    num.className = "num";
+    num.textContent = t.count.toLocaleString();
+    const stacks = document.createElement("span");
+    stacks.className = "stacks";
+    stacks.textContent = `${t.stacks} 格`;
+    li.append(iconElement(id), name, idEl, num, stacks);
+    list.append(li);
+  }
+  const used = inv.slots.slice(9, 45).filter(Boolean).length;
+  $("inv-total").textContent = `${totals.size} 種・背包用了 ${used} / 36 格`;
 }
 
 const setPill = (el, text, kind = "") => { el.textContent = text; el.className = `pill ${kind}`; };
@@ -228,7 +371,10 @@ function connect() {
       const modeChanged = bot && bot.status?.mode !== event.status.mode;
       if (bot) bot.status = event.status;
       if (modeChanged) renderTabs();
-      if (event.bot === state.active) renderStatus();
+      if (event.bot === state.active) {
+        renderStatus();
+        renderViews();
+      }
     } else if (event.type === "bot") {
       applyBot(event.bot);
       renderTabs();
@@ -300,8 +446,22 @@ $("search").addEventListener("input", (e) => {
   searchTimer = setTimeout(() => { state.search = e.target.value.trim().toLowerCase(); renderLog(); }, 200);
 });
 
+$("views").addEventListener("click", (e) => {
+  const tab = e.target.closest(".view-tab");
+  if (tab) selectView(tab.dataset.view);
+});
+$("inv-search").addEventListener("input", () => renderInventory());
+
+fetch("/api/item-names").then((res) => res.json()).then((names) => {
+  Object.assign(itemNames, names);
+  lastInventoryKey = "";
+  renderViews();
+}).catch(() => { /* 沒有中文名就顯示英文 id */ });
+
 $("msa-copy").addEventListener("click", () => {
   navigator.clipboard.writeText($("msa-code").textContent).then(() => toast("代碼已複製"));
 });
 
+// 網址加 ?view=inv 可以直接打開某個畫面
+selectView(new URLSearchParams(location.search).get("view") || activeView);
 connect();

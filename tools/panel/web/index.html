@@ -106,8 +106,13 @@
 
     <section class="col">
       <article class="card log-card">
+        <nav class="views" id="views">
+          <button class="view-tab active" data-view="log">即時記錄</button>
+          <button class="view-tab" data-view="inv">背包</button>
+        </nav>
+
+        <div class="view" id="view-log">
         <div class="log-head">
-          <h2>即時記錄</h2>
           <div class="chips" id="filters">
             <button class="chip active" data-filter="all">全部</button>
             <button class="chip" data-filter="error">錯誤</button>
@@ -119,6 +124,27 @@
           <label class="toggle"><input type="checkbox" id="autoscroll" checked> 自動捲動</label>
         </div>
         <div class="log" id="log"></div>
+        </div>
+
+        <div class="view" id="view-inv" hidden>
+          <div class="inv-empty" id="inv-empty">BOT 不在線，看不到背包</div>
+          <div class="inv" id="inv">
+            <div class="inv-slots">
+              <h2>裝備・副手</h2>
+              <div class="inv-row" id="inv-armor"></div>
+              <h2>背包</h2>
+              <div class="inv-grid" id="inv-main"></div>
+              <h2>快捷欄</h2>
+              <div class="inv-grid" id="inv-hotbar"></div>
+            </div>
+            <div class="inv-summary">
+              <h2>合計 <span id="inv-total"></span></h2>
+              <input class="search" id="inv-search" placeholder="找物品…">
+              <ul class="inv-list" id="inv-list"></ul>
+            </div>
+          </div>
+        </div>
+
         <form class="cmdline" id="cmdline">
           <input id="cmd-input" autocomplete="off" placeholder="輸入指令，跟私訊 BOT 一樣（例如 go、payme 100）；/ 開頭直接送出遊戲指令（例如 /warp HIRO_QQX_2）">
           <button class="btn primary">送出</button>

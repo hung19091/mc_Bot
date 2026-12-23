@@ -9,6 +9,30 @@ const PANEL_CONFIG = {
 const round1 = (value) => Math.round(value * 10) / 10;
 
 /**
+ * 背包快照（控制台背包畫面用）：slots 照遊戲的背包視窗編號，5~8 盔甲、9~35 背包、36~44 快捷欄、45 副手。
+ * 每格 null 或 { name, count, dur（剩幾成耐久，0~1，沒耐久的不給）, ench（有附魔） }。
+ * @param {import('mineflayer').Bot} bot
+ */
+function collectInventory(bot) {
+    const slots = bot.inventory && Array.isArray(bot.inventory.slots) ? bot.inventory.slots : [];
+    return {
+        selected: typeof bot.quickBarSlot === 'number' ? bot.quickBarSlot : null,
+        slots: Array.from({ length: 46 }, (_, index) => {
+            const item = slots[index];
+            if (!item) return null;
+            const entry = { name: item.name, count: item.count };
+            if (item.maxDurability) entry.dur = Math.max(0, Math.round((1 - (item.durabilityUsed || 0) / item.maxDurability) * 100) / 100);
+            try {
+                if (Array.isArray(item.enchants) && item.enchants.length > 0) entry.ench = true;
+            } catch {
+                // 有些版本讀附魔會丟錯，當作沒附魔
+            }
+            return entry;
+        })
+    };
+}
+
+/**
  * 給控制台顯示的狀態（純資料，可以直接 JSON 化）。
  * @param {import('mineflayer').Bot|null} bot
  * @param {{mode: string, notify: boolean, username: string}} extra
@@ -26,6 +50,11 @@ function collectStatus(bot, { mode, notify, username }) {
     status.emptySlots = bot.inventory && typeof bot.inventory.emptySlotCount === 'function' ? bot.inventory.emptySlotCount() : null;
     status.held = bot.heldItem ? `${bot.heldItem.name}×${bot.heldItem.count}` : null;
     status.ping = bot.player && typeof bot.player.ping === 'number' ? bot.player.ping : null;
+    try {
+        status.inventory = collectInventory(bot);
+    } catch {
+        status.inventory = null; // 背包讀不到不影響其他狀態
+    }
 
     let info = null;
     try {
@@ -112,4 +141,4 @@ function reportMsaCode(data, proc = process) {
     if (typeof proc.send === 'function' && proc.connected) proc.send({ type: 'msa', uri, code });
 }
 
-module.exports = { installPanelBridge, collectStatus, handlePanelMessage, reportMsaCode, PANEL_CONFIG };
+module.exports = { installPanelBridge, collectStatus, collectInventory, handlePanelMessage, reportMsaCode, PANEL_CONFIG };

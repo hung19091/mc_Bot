@@ -12,6 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { resolveBotList } from "./botList.mjs";
+import { findGameAssets, loadItemNames, openZip, createIconReader } from "./gameAssets.mjs";
 
 const PANEL_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(PANEL_DIR, "..", "..");
@@ -29,6 +30,27 @@ const PANEL = {
 const STATIC = { "/": ["index.html", "text/html"], "/style.css": ["style.css", "text/css"], "/app.js": ["app.js", "text/javascript"] };
 
 const warnings = []; // bots.js 寫錯的地方，網頁上方也會顯示
+
+/** 背包畫面的物品中文名稱和圖示，讀自己電腦上的遊戲檔；找不到就顯示英文 id。 */
+function loadGameAssets() {
+  let litematicaDir;
+  try {
+    litematicaDir = require(join(ROOT, "config.js")).BUILD?.LITEMATICA_CONFIG_DIR;
+  } catch {
+    litematicaDir = undefined;
+  }
+  try {
+    const found = process.env.PANEL_NO_GAME_ASSETS ? { langFile: null, clientJar: null } : findGameAssets({ litematicaDir, appData: process.env.APPDATA });
+    const names = loadItemNames(found.langFile);
+    const icon = createIconReader(found.clientJar ? openZip(found.clientJar) : null);
+    if (!found.langFile || !found.clientJar) console.log(`ℹ️ [控制台] 找不到遊戲的${found.langFile ? "" : "中文語言檔"}${!found.langFile && !found.clientJar ? "和" : ""}${found.clientJar ? "" : "圖示"}，背包畫面改顯示英文 id`);
+    return { names, icon };
+  } catch (err) {
+    console.log(`⚠️ [控制台] 讀遊戲檔失敗（${err.message}），背包畫面改顯示英文 id`);
+    return { names: {}, icon: () => null };
+  }
+}
+const gameAssets = loadGameAssets();
 
 /** 讀 bots.js：要開哪些 BOT（最多兩個）。寫錯的略過並提醒；一個都不對就用 config.js 的帳號開一個。 */
 function loadBotList() {
@@ -195,6 +217,16 @@ const server = createServer(async (req, res) => {
     if (req.method === "GET" && STATIC[path]) {
       const [file, type] = STATIC[path];
       return send(200, await readFile(join(WEB, file), "utf8"), type);
+    }
+    if (req.method === "GET" && path === "/api/item-names") {
+      return send(200, gameAssets.names);
+    }
+    const iconPath = /^\/api\/item-icon\/([a-z0-9_]+)\.png$/.exec(path);
+    if (req.method === "GET" && iconPath) {
+      const png = gameAssets.icon(iconPath[1]);
+      if (!png) return send(404, { error: "沒有圖示" });
+      res.writeHead(200, { "content-type": "image/png", "cache-control": "max-age=86400" });
+      return res.end(png);
     }
     if (req.method === "GET" && path === "/api/state") {
       return send(200, { warnings, bots: [...bots.values()].map((bot) => publicBot(bot, PANEL.logSendOnOpen)) });

@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { EventEmitter } = require('events');
 const { Vec3 } = require('vec3');
-const { collectStatus, handlePanelMessage, installPanelBridge, reportMsaCode } = require('./panelBridge');
+const { collectStatus, collectInventory, handlePanelMessage, installPanelBridge, reportMsaCode } = require('./panelBridge');
 
 const extra = { mode: 'task', notify: false, username: 'HIRO_NAGA' };
 
@@ -67,4 +67,18 @@ test('reportMsaCode：有控制台就把網址和代碼送過去', () => {
     const sent = [];
     reportMsaCode({ verification_uri: 'https://microsoft.com/link', user_code: 'ABCD1234' }, { connected: true, send: (m) => sent.push(m) });
     assert.deepStrictEqual(sent, [{ type: 'msa', uri: 'https://microsoft.com/link', code: 'ABCD1234' }]);
+});
+
+test('collectInventory：46 格照背包視窗編號，帶耐久、附魔、選中的快捷欄', () => {
+    const slots = [];
+    slots[9] = { name: 'cobblestone', count: 64 };
+    slots[36] = { name: 'diamond_pickaxe', count: 1, maxDurability: 1561, durabilityUsed: 390, enchants: [{ name: 'efficiency', lvl: 5 }] };
+    slots[45] = { name: 'shield', count: 1, maxDurability: 336, durabilityUsed: 0, get enchants() { throw new Error('不支援'); } };
+    const inv = collectInventory({ inventory: { slots }, quickBarSlot: 0 });
+    assert.strictEqual(inv.slots.length, 46);
+    assert.strictEqual(inv.selected, 0);
+    assert.deepStrictEqual(inv.slots[9], { name: 'cobblestone', count: 64 });
+    assert.deepStrictEqual(inv.slots[36], { name: 'diamond_pickaxe', count: 1, dur: 0.75, ench: true });
+    assert.deepStrictEqual(inv.slots[45], { name: 'shield', count: 1, dur: 1 });
+    assert.strictEqual(inv.slots[10], null);
 });
