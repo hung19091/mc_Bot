@@ -8,13 +8,14 @@ const { pathfinder, Movements } = require('mineflayer-pathfinder');
 const config = require('./config');
 const fsm = require('./src/mining/fsm');
 const taskManager = require('./src/task/taskManager');
-const { handleChatMessage, announceTaskReload, replyMaster } = require('./src/commands/masterCommands');
+const { handleChatMessage, runPanelCommand, announceTaskReload, replyMaster } = require('./src/commands/masterCommands');
 const { reloadTaskRules, watchTaskRules } = require('./src/task/taskRules');
 const { installSidebarTracker } = require('./src/core/scoreboard');
 const { chatToText } = require('./src/core/windowText');
 const { installFlightTracker } = require('./src/task/flight');
 const { installPlayerInputSync } = require('./src/core/playerInput');
-const { notifyMaster, installChatGuard } = require('./src/core/utils');
+const { notifyMaster, installChatGuard, isMasterNotifyEnabled } = require('./src/core/utils');
+const { installPanelBridge, reportMsaCode } = require('./src/core/panelBridge');
 const buildMode = require('./src/build/buildMode');
 
 // 1.20.4 的「震動」粒子（幽匿感測器）封包格式和 minecraft-protocol 對不上，每個都會印一行
@@ -44,7 +45,9 @@ let resumeBuildAfterReconnect = null;
  * @returns {import('mineflayer').Bot}
  */
 function createBotInstance() {
-  const bot = mineflayer.createBot(config.BOT_OPTIONS);
+  // 由控制台啟動時，微軟登入代碼也送到控制台顯示（小黑窗一樣印）
+  const options = hasPanel ? { ...config.BOT_OPTIONS, onMsaCode: (data) => reportMsaCode(data) } : config.BOT_OPTIONS;
+  const bot = mineflayer.createBot(options);
   currentBot = bot;
   installChatGuard(bot); // 訊息太長只送精簡版（超過 768 bytes 會被踢下線）
   bot.loadPlugin(pathfinder);
@@ -166,6 +169,23 @@ function logChatMessage(msg, position) {
 
   console.log(`💬 [聊天:${position}] ${msg}`);
 }
+
+/** 目前在做什麼（給控制台顯示）。 */
+function currentMode() {
+  if (fsm.state.isLoopRunning) return 'mining';
+  if (taskManager.isTaskLoopRunning()) return 'task';
+  if (buildMode.isBuildRunning()) return 'build';
+  return 'idle';
+}
+
+// 由控制台（tools/panel/serve.mjs）啟動時：每秒回報狀態、接收按鈕指令；直接跑 node index.js 時不會裝
+const hasPanel = installPanelBridge({
+  getBot: () => currentBot,
+  getMode: currentMode,
+  isNotifyOn: isMasterNotifyEnabled,
+  username: config.BOT_OPTIONS.username,
+  runCommand: runPanelCommand
+});
 
 // 任務規則：啟動時讀一次，之後存檔自動更新（不用重開 BOT）
 announceTaskReload(null, reloadTaskRules());

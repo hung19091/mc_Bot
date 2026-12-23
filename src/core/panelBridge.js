@@ -1,0 +1,115 @@
+// 控制台橋接：BOT 由控制台（tools/panel/serve.mjs）啟動時，透過 IPC 每秒回報狀態、接收按鈕和輸入框送來的指令。
+// 直接執行 node index.js（小黑窗模式）時沒有 IPC（process.send 不存在），這裡什麼都不做。
+const { readTask } = require('../task/shared');
+
+const PANEL_CONFIG = {
+    statusIntervalMs: 1000
+};
+
+const round1 = (value) => Math.round(value * 10) / 10;
+
+/**
+ * 給控制台顯示的狀態（純資料，可以直接 JSON 化）。
+ * @param {import('mineflayer').Bot|null} bot
+ * @param {{mode: string, notify: boolean, username: string}} extra
+ */
+function collectStatus(bot, { mode, notify, username }) {
+    const online = Boolean(bot && bot.entity);
+    const status = { online, username, mode, notify, at: Date.now() };
+    if (!online) return status;
+
+    const { x, y, z } = bot.entity.position;
+    status.position = { x: round1(x), y: round1(y), z: round1(z) };
+    status.dimension = bot.game && bot.game.dimension ? String(bot.game.dimension).replace(/^minecraft:/, '') : null;
+    status.health = typeof bot.health === 'number' ? round1(bot.health) : null;
+    status.food = typeof bot.food === 'number' ? bot.food : null;
+    status.emptySlots = bot.inventory && typeof bot.inventory.emptySlotCount === 'function' ? bot.inventory.emptySlotCount() : null;
+    status.held = bot.heldItem ? `${bot.heldItem.name}×${bot.heldItem.count}` : null;
+    status.ping = bot.player && typeof bot.player.ping === 'number' ? bot.player.ping : null;
+
+    let info = null;
+    try {
+        info = readTask(bot);
+    } catch {
+        info = null; // 側邊欄讀不到就不顯示任務
+    }
+    status.emeralds = info ? info.emeralds : null;
+    status.task = info && info.taskName ? {
+        name: info.taskName,
+        target: info.targetName || info.target || '',
+        progress: info.progress,
+        total: info.total,
+        status: info.status,
+        cooldownMs: info.cooldownMs
+    } : null;
+    return status;
+}
+
+/**
+ * 處理控制台送來的一則訊息。指令跟私訊一樣交給 runCommand；/ 開頭的直接當遊戲指令送出。
+ * @param {{type: string, text?: string}} message
+ * @param {{getBot: () => any, runCommand: (bot: any, text: string) => void}} hooks
+ */
+function handlePanelMessage(message, { getBot, runCommand }) {
+    if (!message || message.type !== 'command') return;
+    const text = String(message.text || '').trim();
+    if (!text) return;
+    const bot = getBot();
+    if (!bot || !bot.entity) {
+        console.log(`⚠️ [控制台] BOT 還沒上線，指令沒送出：${text}`);
+        return;
+    }
+    if (text.startsWith('/')) {
+        console.log(`🖥️ [控制台] 送出遊戲指令：${text}`);
+        bot.chat(text);
+        return;
+    }
+    runCommand(bot, text);
+}
+
+/**
+ * 由控制台啟動時才裝：定時回報狀態、接收指令；控制台關掉（IPC 斷了）BOT 程式跟著結束。
+ * @param {{getBot: () => any, getMode: () => string, isNotifyOn: () => boolean, username: string,
+ *          runCommand: (bot: any, text: string) => void}} hooks
+ * @returns {boolean} 是否有裝（有控制台）
+ */
+function installPanelBridge(hooks, proc = process) {
+    if (typeof proc.send !== 'function') return false;
+    const send = (message) => {
+        try {
+            if (proc.connected) proc.send(message);
+        } catch {
+            // 控制台剛好關掉，不影響 BOT
+        }
+    };
+    const report = () => send({
+        type: 'status',
+        status: collectStatus(hooks.getBot(), { mode: hooks.getMode(), notify: hooks.isNotifyOn(), username: hooks.username })
+    });
+    const timer = setInterval(report, PANEL_CONFIG.statusIntervalMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    proc.on('message', (message) => {
+        try {
+            handlePanelMessage(message, hooks);
+        } catch (err) {
+            console.error('❌ [控制台] 指令執行失敗：', err);
+        }
+        report();
+    });
+    proc.on('disconnect', () => {
+        console.log('🖥️ [控制台] 控制台已關閉，BOT 跟著下線。');
+        process.exit(0);
+    });
+    report();
+    return true;
+}
+
+/** 微軟登入代碼：印在小黑窗（備用），有控制台的話也送過去顯示。 */
+function reportMsaCode(data, proc = process) {
+    const uri = data && (data.verification_uri || data.verificationUri);
+    const code = data && (data.user_code || data.userCode);
+    console.log(`🔑 [登入] 請到 ${uri} 輸入代碼 ${code} 完成微軟登入`);
+    if (typeof proc.send === 'function' && proc.connected) proc.send({ type: 'msa', uri, code });
+}
+
+module.exports = { installPanelBridge, collectStatus, handlePanelMessage, reportMsaCode, PANEL_CONFIG };

@@ -131,6 +131,19 @@ test('notify：預設關閉，主動私訊不送；私訊 notify 切換，回覆
     setMasterNotify(false);
 });
 
+test('控制台指令跟私訊走同一套：notify on 一樣切換並回覆主人', () => {
+    const { runPanelCommand } = require('./masterCommands');
+    const chats = [];
+    const bot = { entity: {}, chat: (text) => chats.push(text) };
+    setMasterNotify(false);
+    runPanelCommand(bot, '  notify on ');
+    assert.strictEqual(isMasterNotifyEnabled(), true);
+    assert.match(chats.pop(), /^\/m HIRO_QQX .*已開啟主動私訊/);
+    runPanelCommand(bot, '');           // 空的不做事
+    assert.strictEqual(chats.length, 0);
+    setMasterNotify(false);
+});
+
 // ---------- 全部蓋結束後：回基地，等一下自動開始任務模式 ----------
 
 function withAfterBuild(fn) {

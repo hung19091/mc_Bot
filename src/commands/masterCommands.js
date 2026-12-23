@@ -7,7 +7,7 @@ const { tossAllItems } = require('../core/items');
 const { readSidebar } = require('../core/scoreboard');
 const { toMinecraftAngles, setMasterNotify, isMasterNotifyEnabled, notifyMaster, chatToMaster } = require('../core/utils');
 const { reloadTaskRules, describeReload } = require('../task/taskRules');
-const { parseMasterMessage, isMasterTeleportRequest } = require('./chatCommands');
+const { parseMasterMessage, parseCommandText, isMasterTeleportRequest } = require('./chatCommands');
 const { setHome } = require('./homes');
 const testRun = require('../task/testRun');
 const { getTaskRules } = require('../task/taskRules');
@@ -21,7 +21,8 @@ const HELP_SHORT = '可用指令：go、stop、storage、throw、board、task、
 const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）、payme 數字（執行 /pay 主人 數字，轉帳給主人）、notify [on|off]（開關 BOT 主動私訊你，預設關閉）、bp（建築模式，單打 bp 看用法）';
 
 function replyMaster(bot, text) {
-  chatToMaster(bot, text); // 太長會切段：超過 768 bytes 會被伺服器踢下線
+  console.log(`↩️ [回覆主人] ${text}`); // 控制台和小黑窗也看得到回覆
+  chatToMaster(bot, text); // 太長只送精簡版：超過 768 bytes 會被伺服器踢下線
 }
 
 /**
@@ -358,6 +359,23 @@ function handleChatMessage(bot, msg, position) {
   if (!parsed) return;
 
   console.log(`📨 [指令] 主人私訊：${parsed.text}`);
+  runCommand(bot, parsed);
+}
+
+/**
+ * 控制台按鈕／輸入框送來的指令：跟主人私訊走同一套流程（回覆一樣私訊主人，也印在小黑窗）。
+ * @param {import('mineflayer').Bot} bot
+ * @param {string} text 例如 'go'、'payme 100'
+ */
+function runPanelCommand(bot, text) {
+  const parsed = parseCommandText(text);
+  if (!parsed.text) return;
+  console.log(`🖥️ [控制台] 指令：${parsed.text}`);
+  runCommand(bot, parsed);
+}
+
+/** 執行解析好的指令（私訊和控制台共用）。 */
+function runCommand(bot, parsed) {
   // 主人下了會動到工作的指令（bp status 只是查詢），就不自動開始任務模式
   if (!PASSIVE_COMMANDS.has(parsed.command) && !(parsed.command === 'bp' && /^status\b/i.test(String(parsed.args || '').trim()))) {
     cancelAfterBuild(`主人私訊 ${parsed.text}`);
@@ -441,4 +459,4 @@ function handleChatMessage(bot, msg, position) {
   }
 }
 
-module.exports = { handleChatMessage, replyMaster, announceTaskReload, storeNow, payMaster, PAY_CONFIG, afterBuildEnded, cancelAfterBuild };
+module.exports = { handleChatMessage, runPanelCommand, replyMaster, announceTaskReload, storeNow, payMaster, PAY_CONFIG, afterBuildEnded, cancelAfterBuild };

@@ -40,7 +40,15 @@ function parseMasterMessage(msg, position, masterId) {
         return null;
     }
 
-    const text = match[2].trim();
+    return parseCommandText(match[2]);
+}
+
+/**
+ * 指令文字（私訊內容，或控制台按鈕／輸入框送來的）解析成 { command, text, args }；認不得的 command 是 null。
+ * @param {string} rawText
+ */
+function parseCommandText(rawText) {
+    const text = String(rawText).trim();
     const setHome = SET_HOME_PATTERN.exec(text);
     if (setHome) return { command: 'sethome', text, args: setHome[1] || '' };
     const warp = WARP_PATTERN.exec(text);
@@ -72,4 +80,4 @@ function isMasterTeleportRequest(msg, position, masterId) {
     return Boolean(match) && match[1] === masterId;
 }
 
-module.exports = { parseMasterMessage, isMasterTeleportRequest, COMMANDS };
+module.exports = { parseMasterMessage, parseCommandText, isMasterTeleportRequest, COMMANDS };

@@ -53,6 +53,26 @@ q: 連續重連失敗 3 次後，第 4 次要等多久？（RECONNECT_BASE_DELAY
 why: 第 1 次 15×2⁰、第 2 次 15×2¹、第 3 次 15×2²＝60、第 4 次 15×2³＝120 秒，還沒到 300 秒上限。
 ```
 
+## 控制台（網頁介面）
+雙擊「啟動控制台.bat」會開一個本機網頁 http://127.0.0.1:8790/：看狀態（在線、模式、任務進度、綠寶石、血量、位置）、按按鈕下指令、看即時記錄。原本的「啟動BOT.bat」照樣能用，是不開網頁的備用方式。
+
+控制台本身不連伺服器，它把 index.js 當成另一個程式啟動，兩邊用 IPC（程式之間的訊息通道）講話：BOT 每秒回報一次狀態；按鈕送來的指令跟私訊走同一套流程，所以私訊 BOT 的功能完全不受影響。BOT 的輸出照樣印在控制台的小黑窗，也照樣寫進 logs/。
+
+```code
+file: src/core/panelBridge.js
+at: function installPanelBridge
+note: 直接跑 node index.js 時沒有 IPC（process.send 不存在），這裡什麼都不做；控制台關掉（IPC 斷了），BOT 程式跟著結束。
+```
+
+```code
+file: src/commands/masterCommands.js
+at: function runPanelCommand
+note: 跟私訊一樣交給 runCommand；回覆也照樣私訊主人，並印在小黑窗和控制台。
+```
+
+BOT 程式意外結束（崩潰）時，控制台 10 秒後自動重開；按「關閉 BOT」的不會重開。網頁只接受本機連線，送指令也只收 JSON，別的網站沒辦法偷偷叫 BOT 做事。
+
+
 ## 被踢出時印出原因
 ```code
 file: index.js

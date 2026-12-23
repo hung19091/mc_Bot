@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mc_Bot 控制台</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">⛏</span>
+      <span class="brand-name">mc_Bot 控制台</span>
+    </div>
+    <nav class="tabs" id="tabs" role="tablist"></nav>
+    <div class="conn" id="conn" title="跟控制台的連線">連線中…</div>
+  </header>
+
+  <div class="msa" id="msa" hidden>
+    <div>
+      <strong>需要微軟登入</strong>
+      <span>請打開 <a id="msa-link" target="_blank" rel="noopener"></a>，輸入代碼</span>
+      <code id="msa-code"></code>
+    </div>
+    <button class="btn" id="msa-copy">複製代碼</button>
+  </div>
+
+  <main class="layout">
+    <section class="col">
+      <article class="card status-card">
+        <div class="status-head">
+          <div>
+            <div class="bot-name" id="bot-name">—</div>
+            <div class="pills">
+              <span class="pill" id="online-pill">離線</span>
+              <span class="pill" id="mode-pill">—</span>
+              <span class="pill subtle" id="notify-pill">私訊 —</span>
+            </div>
+          </div>
+          <div class="process-btns">
+            <button class="btn" id="start-bot">啟動 BOT</button>
+            <button class="btn ghost" id="stop-bot">關閉 BOT</button>
+          </div>
+        </div>
+
+        <div class="task" id="task">
+          <div class="task-name" id="task-name">沒有任務</div>
+          <div class="task-target" id="task-target"></div>
+          <div class="bar"><div class="bar-fill" id="task-bar"></div></div>
+          <div class="task-progress" id="task-progress"></div>
+        </div>
+
+        <dl class="stats">
+          <div><dt>綠寶石</dt><dd id="emeralds">—</dd></div>
+          <div><dt>血量</dt><dd id="health">—</dd></div>
+          <div><dt>飢餓</dt><dd id="food">—</dd></div>
+          <div><dt>背包空格</dt><dd id="slots">—</dd></div>
+          <div class="wide"><dt>位置</dt><dd id="position">—</dd></div>
+          <div class="wide"><dt>手上</dt><dd id="held">—</dd></div>
+        </dl>
+      </article>
+
+      <article class="card">
+        <h2>工作</h2>
+        <div class="btn-grid">
+          <button class="btn primary" data-cmd="task">任務模式<small>task</small></button>
+          <button class="btn primary" data-cmd="go">開始挖土<small>go</small></button>
+          <button class="btn danger" data-cmd="stop">停止<small>stop</small></button>
+          <button class="btn" data-cmd="storage">回倉存物<small>storage</small></button>
+        </div>
+        <h2>工具</h2>
+        <div class="btn-grid">
+          <button class="btn" data-cmd="reload">重讀 tasks.js<small>reload</small></button>
+          <button class="btn" data-cmd="board">印出側邊欄<small>board</small></button>
+          <button class="btn" data-cmd="here">我的位置<small>here</small></button>
+          <button class="btn" id="notify-toggle">主動私訊<small id="notify-small">notify</small></button>
+          <button class="btn" data-cmd="bp status">建築進度<small>bp status</small></button>
+          <button class="btn danger ghost" data-cmd="throw" data-confirm="停止工作並丟出身上所有物品？">丟出全部<small>throw</small></button>
+        </div>
+        <h2>要填參數的</h2>
+        <form class="param" data-template="payme {0}">
+          <label>轉帳給主人</label>
+          <input name="0" inputmode="numeric" pattern="[0-9]+" placeholder="金額" required>
+          <button class="btn">payme</button>
+        </form>
+        <form class="param" data-template="wp {0}">
+          <label>傳送</label>
+          <input name="0" placeholder="傳送點名稱" required>
+          <button class="btn">wp</button>
+        </form>
+        <form class="param" data-template="test {0} {1}">
+          <label>試跑規則</label>
+          <input name="0" placeholder="關鍵字" required>
+          <input name="1" class="short" inputmode="numeric" placeholder="秒數">
+          <button class="btn">test</button>
+        </form>
+        <form class="param" data-template="sethome {0}">
+          <label>設定 home</label>
+          <input name="0" placeholder="名稱（可空白）">
+          <button class="btn">sethome</button>
+        </form>
+      </article>
+    </section>
+
+    <section class="col">
+      <article class="card log-card">
+        <div class="log-head">
+          <h2>即時記錄</h2>
+          <div class="chips" id="filters">
+            <button class="chip active" data-filter="all">全部</button>
+            <button class="chip" data-filter="error">錯誤</button>
+            <button class="chip" data-filter="task">任務</button>
+            <button class="chip" data-filter="chat">聊天</button>
+            <button class="chip" data-filter="command">指令</button>
+          </div>
+          <input class="search" id="search" placeholder="搜尋…">
+          <label class="toggle"><input type="checkbox" id="autoscroll" checked> 自動捲動</label>
+        </div>
+        <div class="log" id="log"></div>
+        <form class="cmdline" id="cmdline">
+          <input id="cmd-input" autocomplete="off" placeholder="輸入指令，跟私訊 BOT 一樣（例如 go、payme 100）；/ 開頭直接送出遊戲指令（例如 /warp HIRO_QQX_2）">
+          <button class="btn primary">送出</button>
+        </form>
+      </article>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" hidden></div>
+  <script src="/app.js"></script>
+</body>
+</html>
