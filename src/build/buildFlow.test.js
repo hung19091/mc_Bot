@@ -375,6 +375,72 @@ test('材料站靠近盒子：搆得到不動；先走，走不到才飛（飛�
     }
 });
 
+/** 材料站地板：glass 是玻璃走道（Y=45），其他格是綠寶石；盒子在 Y=45。 */
+function glassStation({ glass, start }) {
+    const world = {};
+    for (let x = -6; x <= 6; x++) for (let z = -6; z <= 12; z++) world[`${x},45,${z}`] = { name: 'emerald_block', boundingBox: 'block' };
+    for (const [x, z] of glass) world[`${x},45,${z}`] = { name: 'glass', boundingBox: 'block' };
+    const bot = worldBot(world);
+    bot.registry = require('prismarine-registry')('1.20.4');
+    bot.entity.position = start.clone();
+    bot.clearControlStates = () => { };
+    bot.goals = [];
+    bot.pathfinder = {
+        movements: 'default',
+        setMovements(m) { this.movements = m; },
+        stop() { },
+        setGoal() { },
+        goto: async (goal) => {
+            bot.goals.push(goal);
+            bot.usedMovements = bot.pathfinder.movements;
+            bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5);
+        }
+    };
+    return bot;
+}
+
+test('材料站站位：已經踩在玻璃上又搆得到盒子就不動', async () => {
+    const bot = glassStation({ glass: [[0, 0], [0, 1], [0, 2]], start: new Vec3(0.5, 46, 1.5) });
+    const result = await materials.nav.standOnGlassNear(bot, new Vec3(2, 45, 1), () => true);
+    assert.deepStrictEqual(result, { ok: true });
+    assert.strictEqual(bot.goals.length, 0);
+});
+
+test('材料站站位：搆不到就沿著玻璃走到離盒子最近的那塊玻璃，只准踩玻璃，走完把走法設定還回去', async () => {
+    // 玻璃走道 x=0、z=0..10；盒子在 (2, 45, 9)；BOT 在走道另一頭 z=0
+    const glass = Array.from({ length: 11 }, (_, z) => [0, z]);
+    const bot = glassStation({ glass, start: new Vec3(0.5, 46, 0.5) });
+    const box = new Vec3(2, 45, 9);
+    assert.deepStrictEqual(materials.findStandSpot(bot, box).feet, new Vec3(0.5, 46, 9.5));
+    const result = await materials.nav.standOnGlassNear(bot, box, () => true);
+    assert.deepStrictEqual(result, { ok: true });
+    assert.deepStrictEqual([bot.goals[0].x, bot.goals[0].y, bot.goals[0].z], [0, 46, 9]);
+    // 用的走法：腳下是玻璃的格子成本 0、不是玻璃的 100（不會走下去）
+    const step = bot.usedMovements.exclusionStep.bind(bot.usedMovements);
+    assert.strictEqual(step({ position: new Vec3(0, 46, 5) }), 0);
+    assert.strictEqual(step({ position: new Vec3(1, 46, 5) }), 100);
+    assert.strictEqual(bot.pathfinder.movements, 'default');
+});
+
+test('材料站站位：附近沒有玻璃就照舊辦法走／飛過去', async () => {
+    const hover = require('./hover');
+    const movement = require('../task/movement');
+    const bot = glassStation({ glass: [], start: new Vec3(0.5, 46, 0.5) });
+    const calls = [];
+    const restores = [
+        override(materials.STATION_CONFIG, { approach: true }),
+        override(hover, { canReachFrom: () => calls.includes('walk') }),
+        override(movement, { planAndWalk: async () => { calls.push('walk'); return { ok: true }; } })
+    ];
+    try {
+        const result = await materials.nav.approachBox(bot, new Vec3(2, 45, 9), () => true);
+        assert.deepStrictEqual(result, { ok: true });
+        assert.deepStrictEqual(calls, ['walk']);
+    } finally {
+        restores.forEach((r) => r());
+    }
+});
+
 test('材料站：開不了盒（逾時）不是缺貨，不請主人補貨', withStation(async () => {
     const restore = override(signChest, { runChestTransaction: async () => ({ ok: false, reason: '無法開啟箱子' }) });
     try {

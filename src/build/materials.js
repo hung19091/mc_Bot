@@ -4,8 +4,10 @@ const config = require('../../config');
 const signChest = require('../mining/signChest'); // 用 signChest.runChestTransaction 呼叫，測試才換得掉
 const hover = require('./hover');
 const movement = require('../task/movement');
-const { goals } = require('mineflayer-pathfinder');
-const { waitForCondition, withTimeout, errorMessage } = require('../core/utils');
+const { goals, Movements } = require('mineflayer-pathfinder');
+const { Vec3 } = require('vec3');
+const { isSpaceClear } = require('../task/flight');
+const { waitForCondition, withTimeout, errorMessage, haltBot } = require('../core/utils');
 
 const STATION_CONFIG = {
     searchDistance: 64,  // 找樣品方塊的範圍
@@ -17,9 +19,12 @@ const STATION_CONFIG = {
     // 位置：跟界伏盒同一個 z、高一格、x 差 ±2 格
     restockButton: 'birch_button',
     buttonOffsets: [[2, 1, 0], [-2, 1, 0]],
-    buttonReach: 4.3,           // 眼睛離按鈕這麼近才按，太遠先走過去
-    buttonWalkTimeoutMs: 8000,
-    approach: true              // 開盒前先確定搆得到（走不過去就飛、/cgm）；測試關掉
+    approach: true,             // 開盒、按按鈕前先站好；測試關掉
+    // 站位：材料站踩在玻璃上就搆得到所有盒子和按鈕，只在玻璃上走（地板有凹槽，踩下去會卡住）
+    standBlock: 'glass',        // 腳下是這種方塊（在 standY − 1 那層）的位置才站
+    standSearch: 10,            // 以盒子為中心，往外找幾格內的玻璃
+    standReach: 5.5,            // 眼睛到盒子／按鈕中心這麼近就不用再走（伺服器允許的距離比原版手長寬一點）
+    standWalkTimeoutMs: 15000
 };
 
 // 物品和放在地上的方塊名稱不一樣的：樣品用地上的方塊找。紅石粉灑在地板上面，所以多找上面一層
@@ -122,29 +127,112 @@ async function takeFromBox(bot, box, name, goalTotal, isActive) {
 
     function openAndTake() {
         return signChest.runChestTransaction(bot, box, {
-        label: '材料站',
-        isCancelled: () => !isActive(),
-        work: async (window) => {
-            available = window.containerItems().filter((it) => it.name === name).reduce((sum, it) => sum + it.count, 0);
-            const have = countItem(bot, name);
-            took = Math.max(0, Math.min(goalTotal - have, available, freeSpaceFor(bot, name)));
-            goal = have + took;
-            console.log(`📦 [建築] 界伏盒 ${box.position} 有 ${name} × ${available}，拿 ${took}｜開盒時 ${describeBotSpot(bot, box.position)}`);
-            if (took > 0) await window.withdraw(bot.registry.itemsByName[name].id, null, took);
-            return undefined;
-        },
-        isDone: () => countItem(bot, name) >= goal
+            label: '材料站',
+            navigate: !STATION_CONFIG.approach, // 已經站好了（踩在玻璃上），開盒前不要再走
+            isCancelled: () => !isActive(),
+            work: async (window) => {
+                available = window.containerItems().filter((it) => it.name === name).reduce((sum, it) => sum + it.count, 0);
+                const have = countItem(bot, name);
+                took = Math.max(0, Math.min(goalTotal - have, available, freeSpaceFor(bot, name)));
+                goal = have + took;
+                console.log(`📦 [建築] 界伏盒 ${box.position} 有 ${name} × ${available}，拿 ${took}｜開盒時 ${describeBotSpot(bot, box.position)}`);
+                if (took > 0) await window.withdraw(bot.registry.itemsByName[name].id, null, took);
+                return undefined;
+            },
+            isDone: () => countItem(bot, name) >= goal
         });
     }
 }
 
+const EYE_HEIGHT = 1.62;
+
+function eyeDistance(feet, target) {
+    return feet.offset(0, EYE_HEIGHT, 0).distanceTo(target.offset(0.5, 0.5, 0.5));
+}
+
+/** 腳下（standY − 1 那層）是玻璃。 */
+function isOnStandBlock(bot, feet = bot.entity.position) {
+    const below = bot.blockAt(feet.floored().offset(0, -1, 0));
+    return Boolean(below) && below.name === STATION_CONFIG.standBlock;
+}
+
 /**
- * 走到手搆得到盒子的地方。材料站地板高高低低（有凹槽），pathfinder 有時跳不上一格就卡住：
- * 先走，走不到就交給建築的 getWithinReach（飛過去 → /cgm → 再走一次）。
+ * target（盒子或按鈕）附近、眼睛離它最近的玻璃站位（腳的位置，格子正中央，身體塞得下）；找不到回傳 null。
+ * @returns {{feet: Vec3, distance: number}|null}
+ */
+function findStandSpot(bot, target) {
+    const y = station().standY - 1;
+    const r = STATION_CONFIG.standSearch;
+    let best = null;
+    for (let dx = -r; dx <= r; dx++) {
+        for (let dz = -r; dz <= r; dz++) {
+            const block = bot.blockAt(new Vec3(target.x + dx, y, target.z + dz));
+            if (!block || block.name !== STATION_CONFIG.standBlock) continue;
+            const feet = new Vec3(target.x + dx + 0.5, y + 1, target.z + dz + 0.5);
+            if (!isSpaceClear(bot, feet)) continue;
+            const distance = eyeDistance(feet, target);
+            if (!best || distance < best.distance) best = { feet, distance };
+        }
+    }
+    return best;
+}
+
+/** 只踩玻璃走到 feet：每一步落腳處不是玻璃的成本設到最高，pathfinder 就不會走下去。走完把原本的走法設定還回去。 */
+async function walkOnStandBlock(bot, feet) {
+    const previous = bot.pathfinder.movements;
+    const movements = new Movements(bot);
+    movements.canDig = false;
+    movements.allow1by1towers = false;
+    movements.scafoldingBlocks = [];
+    movements.allowParkour = false;
+    // exclusionAreasStep 拿到的是腳站的那一格，看它底下那格是不是玻璃
+    movements.exclusionAreasStep.push((block) => (isOnStandBlock(bot, block.position) ? 0 : 100));
+    bot.pathfinder.setMovements(movements);
+    try {
+        haltBot(bot);
+        await withTimeout(bot.pathfinder.goto(new goals.GoalBlock(Math.floor(feet.x), Math.floor(feet.y), Math.floor(feet.z))),
+            STATION_CONFIG.standWalkTimeoutMs, 'NavigationTimeout');
+        return { ok: true };
+    } catch (err) {
+        return { ok: false, reason: errorMessage(err) };
+    } finally {
+        haltBot(bot);
+        if (previous) bot.pathfinder.setMovements(previous);
+    }
+}
+
+/**
+ * 站到玻璃上手搆得到 target 的地方：已經站在玻璃上、又搆得到就不動；不然沿著玻璃走到離它最近的那塊玻璃。
+ * @returns {Promise<{ok: boolean, reason?: string}>}
+ */
+async function standOnGlassNear(bot, target, isActive) {
+    if (isOnStandBlock(bot) && eyeDistance(bot.entity.position, target) <= STATION_CONFIG.standReach) return { ok: true };
+    const spot = findStandSpot(bot, target);
+    if (!spot) return { ok: false, reason: `${target} 附近 ${STATION_CONFIG.standSearch} 格內沒有 ${STATION_CONFIG.standBlock} 可以站` };
+    if (spot.distance > STATION_CONFIG.standReach) {
+        return { ok: false, reason: `離 ${target} 最近的 ${STATION_CONFIG.standBlock} 也有 ${spot.distance.toFixed(1)} 格，搆不到` };
+    }
+    const walk = await walkOnStandBlock(bot, spot.feet);
+    if (!isActive()) return { ok: false, reason: '已停止' };
+    const now = bot.entity.position;
+    if (isOnStandBlock(bot) && eyeDistance(now, target) <= STATION_CONFIG.standReach) {
+        console.log(`📦 [材料站] 沿著玻璃走到 ${fmt(now)}，搆得到 ${target}`);
+        return { ok: true };
+    }
+    return { ok: false, reason: `沿著玻璃走到 ${spot.feet} 失敗（${walk.reason || '走完還是搆不到'}）` };
+}
+
+/**
+ * 站到搆得到盒子的地方：先照主人說的「踩在玻璃上就搆得到」，沿著玻璃走；
+ * 玻璃這條路不行，才用舊辦法：走過去，走不到就交給建築的 getWithinReach（飛過去 → /cgm → 再走一次）。
  * @returns {Promise<{ok: boolean, flying?: boolean, reason?: string}>} flying：還浮在空中，開完盒要落地
  */
 async function approachBox(bot, boxPos, isActive) {
-    if (!STATION_CONFIG.approach || hover.canReachFrom(bot.entity.position, boxPos)) return { ok: true };
+    if (!STATION_CONFIG.approach) return { ok: true };
+    const glass = await standOnGlassNear(bot, boxPos, isActive);
+    if (glass.ok || !isActive()) return glass;
+    console.log(`⚠️ [材料站] ${glass.reason}｜${describeBotSpot(bot, boxPos)}，改用走的／飛的`);
+    if (hover.canReachFrom(bot.entity.position, boxPos)) return { ok: true };
     const walk = await movement.planAndWalk(bot, new hover.GoalReachCell(boxPos), isActive);
     if (!isActive()) return { ok: false, reason: '已停止' };
     if (hover.canReachFrom(bot.entity.position, boxPos)) return { ok: true };
@@ -156,7 +244,7 @@ async function approachBox(bot, boxPos, isActive) {
 }
 
 // 用物件包起來呼叫，測試才換得掉
-const nav = { approachBox };
+const nav = { approachBox, standOnGlassNear };
 
 function isShulkerBox(block) {
     return Boolean(block) && block.name.endsWith('shulker_box');
@@ -207,13 +295,9 @@ async function pressRestockButton(bot, boxPos, isActive) {
         console.log(`📦 [材料站] 盒子旁邊找不到補貨按鈕（${STATION_CONFIG.restockButton}，應該在 ${spots}）`);
         return { popped: false, reason: '找不到補貨按鈕' };
     }
-    const eye = () => bot.entity.position.offset(0, 1.62, 0);
-    if (eye().distanceTo(button.position.offset(0.5, 0.5, 0.5)) > STATION_CONFIG.buttonReach && bot.pathfinder) {
-        try {
-            await withTimeout(bot.pathfinder.goto(new goals.GoalLookAtBlock(button.position, bot.world)), STATION_CONFIG.buttonWalkTimeoutMs, 'NavigationTimeout');
-        } catch (err) {
-            console.log(`⚠️ [材料站] 走到補貨按鈕失敗，直接試著按：${errorMessage(err)}`);
-        }
+    if (STATION_CONFIG.approach) {
+        const glass = await nav.standOnGlassNear(bot, button.position, isActive);
+        if (!glass.ok) console.log(`⚠️ [材料站] 走到補貨按鈕旁邊失敗，直接試著按：${glass.reason}`);
     }
     if (!isActive()) return { popped: false, reason: '已停止' };
     try {
@@ -330,4 +414,4 @@ async function takeFromStation(bot, name, boxPos, before, goalTotal, isActive) {
     return { ok: false, got, reason: restock || error || '沒拿到材料', restock };
 }
 
-module.exports = { STATION_CONFIG, fetchMaterial, findMaterialBox, findRestockButton, countItem, freeSpaceFor, MARKER_BLOCKS, nav };
+module.exports = { STATION_CONFIG, fetchMaterial, findMaterialBox, findRestockButton, findStandSpot, countItem, freeSpaceFor, MARKER_BLOCKS, nav };

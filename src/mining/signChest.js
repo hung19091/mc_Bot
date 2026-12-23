@@ -123,7 +123,16 @@ function describeWhereAmI(bot, keyword) {
  * @param {() => boolean} [isCancelled]
  * @returns {Promise<any|null>} 開啟的箱子視窗，失敗或取消時為 null
  */
-async function openChestNearby(bot, chestBlock, isCancelled = () => false) {
+async function openChestNearby(bot, chestBlock, isCancelled = () => false, { navigate = true } = {}) {
+    if (navigate) await walkToChest(bot, chestBlock, isCancelled);
+    if (isCancelled()) {
+        return null;
+    }
+    return openChestHere(bot, chestBlock, isCancelled);
+}
+
+/** 走到看得到箱子、手搆得到的地方（走不到就算了，照樣試著開）。 */
+async function walkToChest(bot, chestBlock, isCancelled) {
     const movements = bot.pathfinder.movements;
     const saved = movements && {
         canDig: movements.canDig,
@@ -154,11 +163,10 @@ async function openChestNearby(bot, chestBlock, isCancelled = () => false) {
             Object.assign(movements, saved);
         }
     }
+}
 
-    if (isCancelled()) {
-        return null;
-    }
-
+/** 站在原地開箱子（跳出規章畫面會自動點同意）。 */
+async function openChestHere(bot, chestBlock, isCancelled) {
     try {
         let chest = await bot.openChest(chestBlock);
         await sleep(SIGN_CHEST_CONFIG.afterOpenWaitMs);
@@ -228,8 +236,10 @@ async function acceptRules(bot, window) {
  *   label: string,
  *   isCancelled?: () => boolean,
  *   work: (chest: any, attempt: number) => Promise<string|void>,
- *   isDone: () => boolean
+ *   isDone: () => boolean,
+ *   navigate?: boolean
  * }} options
+ *   navigate：false 代表呼叫端已經站好了，開箱前不要再走（預設會先走到箱子旁邊）
  *   work 回傳字串代表無法靠重試解決（例如箱子沒貨），會立即停止並以該字串作為原因
  * @returns {Promise<{ok: boolean, reason?: 'cancelled'|'open_failed'|'unverified'|string}>}
  */
@@ -243,7 +253,7 @@ async function runChestTransaction(bot, chestBlock, options) {
             return { ok: false, reason: 'cancelled' };
         }
 
-        const chest = await openChestNearby(bot, chestBlock, isCancelled);
+        const chest = await openChestNearby(bot, chestBlock, isCancelled, { navigate: options.navigate !== false });
         if (!chest) {
             reason = isCancelled() ? 'cancelled' : 'open_failed';
             continue;
