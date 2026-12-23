@@ -376,8 +376,8 @@ function runPanelCommand(bot, text) {
 
 /** 執行解析好的指令（私訊和控制台共用）。 */
 function runCommand(bot, parsed) {
-  // 主人下了會動到工作的指令（bp status 只是查詢），就不自動開始任務模式
-  if (!PASSIVE_COMMANDS.has(parsed.command) && !(parsed.command === 'bp' && /^status\b/i.test(String(parsed.args || '').trim()))) {
+  // 主人下了會動到工作的指令（bp status／check／wrong 只是查詢），就不自動開始任務模式
+  if (!PASSIVE_COMMANDS.has(parsed.command) && !(parsed.command === 'bp' && /^(status|check|wrong|錯|蓋錯)(\s|$)/i.test(String(parsed.args || '').trim()))) {
     cancelAfterBuild(`主人私訊 ${parsed.text}`);
   }
 

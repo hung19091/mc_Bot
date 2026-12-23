@@ -16,6 +16,7 @@ const { displayName, isBuildable, itemForBlock, NOTE_BLOCK } = require('./blockN
 const site = require('./site');
 const jobs = require('./jobs');
 const spectator = require('./spectator');
+const wrongBlocks = require('./wrongBlocks');
 
 // 傳方塊名稱就好：紅石粉在身上是 redstone 物品，這裡會換算
 const countItem = (bot, block) => materials.countItem(bot, itemForBlock(block));
@@ -525,7 +526,7 @@ async function runBuild(bot, options, isActive, reply) {
         const job = planAll();
         console.log(`🔍 [建築] 第 ${round} 輪：${job.summary}`);
         if (job.pool.length === 0) {
-            finishBuild(reply, name, job, failures);
+            finishBuild(reply, name, job, failures, { bot, bp });
             return false;
         }
         const pool = job.pool.filter(workable);
@@ -601,7 +602,7 @@ function lastFailures(failures, limit) {
     return [...failures.values()].slice(-limit).map((f) => `${f.label}：${f.reason}`).join('｜') || '沒有';
 }
 
-function finishBuild(reply, name, job, failures) {
+function finishBuild(reply, name, job, failures, { bot, bp } = {}) {
     const skippedList = [...failures.values()].filter((f) => f.count >= BUILD_CONFIG.maxFailuresPerCell);
     setProgress(`${name}能做的都做完了：正確 ${job.done}/${job.total}。${job.summary}`);
     reply(`✅ ${state.progress}`);
@@ -609,6 +610,11 @@ function finishBuild(reply, name, job, failures) {
         reply(`⚠️ 跳過 ${skippedList.length} 格（試了 ${BUILD_CONFIG.maxFailuresPerCell} 次都失敗，詳細在小黑窗）：`
             + skippedList.slice(0, 5).map((f) => f.label).join('、') + (skippedList.length > 5 ? '…' : ''));
         for (const f of skippedList) console.log(`⚠️ [建築] 跳過 ${f.label}：${f.reason}`);
+    }
+    // 現場有別的方塊佔住的格子 BOT 不拆：提醒主人有幾格、去哪看座標
+    if (bot && bp) {
+        const count = wrongBlocks.surveyWrongBlocks(bot, bp).wrong.length;
+        if (count > 0) reply(`🧱 ${wrongBlocks.wrongHint(count)}`);
     }
 }
 

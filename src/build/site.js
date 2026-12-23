@@ -2,6 +2,7 @@
 const config = require('../../config');
 const { waitForCondition } = require('../core/utils');
 const { surveyNoteBlocks, surveyAlignment, describeNoteSurvey } = require('./survey');
+const { surveyWrongBlocks, wrongHint } = require('./wrongBlocks');
 const safeMode = require('./safeMode'); // 用 safeMode.ensureSafeMode 呼叫，測試才換得掉
 
 const SITE_CONFIG = {
@@ -52,11 +53,13 @@ function inspect(bot, bp) {
     const alignment = surveyAlignment(bot, bp);
     const notes = surveyNoteBlocks(bot, bp);
     const ratio = alignment.checked > 0 ? alignment.matched / alignment.checked : 0;
-    return { alignment, ratio, notes };
+    const wrong = surveyWrongBlocks(bot, bp).wrong.length;
+    return { alignment, ratio, notes, wrong };
 }
 
-function describeInspect({ alignment, ratio, notes }) {
-    return `全部方塊吻合 ${alignment.matched}/${alignment.checked}（${Math.round(ratio * 100)}%，沒載入 ${alignment.unloaded}）｜${describeNoteSurvey(notes)}`;
+function describeInspect({ alignment, ratio, notes, wrong = 0 }) {
+    const hint = wrongHint(wrong);
+    return `全部方塊吻合 ${alignment.matched}/${alignment.checked}（${Math.round(ratio * 100)}%，沒載入 ${alignment.unloaded}）｜${hint ? `${hint}｜` : ''}${describeNoteSurvey(notes)}`;
 }
 
 /**

@@ -1,6 +1,7 @@
 // 私訊 bp 指令：
 //   bp load [關鍵字]  重新讀 Litematica 投影（沒關鍵字就用開著的那個），回報原點、範圍、方塊數
 //   bp check          只看不動：現場跟藍圖比對（吻合度、音階盒各種狀況）
+//   bp wrong          蓋錯的格子（藍圖要 A、現場是別的方塊）：私訊最近的 10 格座標，全部印在小黑窗。BOT 不拆
 //   bp test [方塊] [個數] [懸空]  測試模式：只做一種方塊（沒寫是音階盒），做完個數（預設 config.BUILD.TEST_COUNT）就停；
 //                                 加「懸空」只做底下還沒蓋的。例：bp test、bp test 沙子 1、bp test 5 懸空
 //   bp build [方塊…]  全部蓋：一輪一輪拿材料、蓋到藍圖裡這些方塊全部完成。
@@ -11,10 +12,11 @@
 const config = require('../../config');
 const buildMode = require('./buildMode');
 const { describeBlueprint } = require('./blueprint');
+const { reportWrongBlocks } = require('./wrongBlocks');
 const { errorMessage } = require('../core/utils');
 const { resolveBlockName, supportedText, NOTE_BLOCK, isAllWord } = require('./blockNames');
 
-const USAGE = 'bp 指令：bp load [關鍵字]（讀 Litematica 投影）、bp check（比對現場，不動手）、bp test [方塊] [個數] [懸空]（只做一種方塊，沒寫是音階盒，例：bp test 沙子 1）、'
+const USAGE = 'bp 指令：bp load [關鍵字]（讀 Litematica 投影）、bp check（比對現場，不動手）、bp wrong（蓋錯的座標）、bp test [方塊] [個數] [懸空]（只做一種方塊，沒寫是音階盒，例：bp test 沙子 1）、'
     + 'bp build [方塊…]（全部蓋；沒寫或寫「全部」是 BOT 會放的全部，例：bp 全部、bp 音階盒、bp build 石頭 玻璃）、bp status（進度）、bp stop';
 const MAX_TEST_COUNT = 64;
 
@@ -93,10 +95,17 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
                 say(`📐 ${describeBlueprint(bp)}`);
                 return;
             }
-            case 'check': {
+            case 'check':
+            case 'wrong':
+            case '錯':
+            case '蓋錯': {
                 const bp = buildMode.getBlueprint() || await buildMode.reloadBlueprint('', { dimension: bot.game && bot.game.dimension });
                 if (!buildMode.isAtSite(bot, bp)) {
                     say(`我在 ${bot.game.dimension}，離藍圖 ${Math.round(buildMode.distanceToSite(bot, bp))} 格（藍圖在 ${bp.dimension}），看不到現場。`);
+                    return;
+                }
+                if (sub.toLowerCase() !== 'check') {
+                    say(reportWrongBlocks(bot, bp).text);
                     return;
                 }
                 const report = buildMode.inspect(bot, bp);
