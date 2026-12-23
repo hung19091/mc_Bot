@@ -107,10 +107,22 @@ function conciseChatText(text, prefix = '') {
 
 /** 私訊主人：只送一則精簡版，太長的話全文印在小黑窗。 */
 function chatToMaster(bot, text) {
+    // BOT 登入的就是主人帳號（例如控制台第二個 BOT 用本尊）：私訊自己會被當成主人指令，回覆又私訊自己，無限循環。
+    // 這時只印在小黑窗（控制台也看得到）
+    if (isMasterAccount(bot)) {
+        console.log(`📝 [不私訊自己] ${text}`);
+        return;
+    }
     const prefix = `/m ${MY_MASTER_ID} `;
     const concise = conciseChatText(text, prefix);
     if (concise.cut) console.log(`📝 [私訊全文] ${text}`);
     bot.chat(prefix + concise.text);
+}
+
+/** BOT 登入的帳號就是主人本人。 */
+function isMasterAccount(bot) {
+    const name = bot && (bot.username || (bot.player && bot.player.username));
+    return Boolean(name) && String(name).toLowerCase() === String(MY_MASTER_ID).toLowerCase();
 }
 
 /**
@@ -179,6 +191,7 @@ module.exports = {
     errorMessage,
     notifyMaster,
     chatToMaster,
+    isMasterAccount,
     conciseChatText,
     installChatGuard,
     CHAT_LIMIT,

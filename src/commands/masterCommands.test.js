@@ -221,3 +221,17 @@ test('全部蓋結束：建築模式自己結束才通知；bp stop 停下的不
         config.BUILD.AFTER_BUILD = savedAfter;
     }
 });
+
+test('BOT 就是主人帳號：自己私訊自己的訊息不當指令，回覆也不私訊（以前會無限循環）', () => {
+    const { handleChatMessage, replyMaster } = require('./masterCommands');
+    const sent = [];
+    const self = { username: 'HIRO_QQX', chat: (text) => sent.push(text) };
+    handleChatMessage(self, '[HIRO_QQX -> 你] board', 'system');
+    handleChatMessage(self, '[HIRO_QQX -> 你] 可用指令：go、stop', 'system');
+    replyMaster(self, '收到');
+    assert.deepStrictEqual(sent, []);
+
+    const bot = { username: 'HIRO_NAGA', chat: (text) => sent.push(text) };
+    replyMaster(bot, '收到');
+    assert.deepStrictEqual(sent, ['/m HIRO_QQX 收到']); // 一般 BOT 照舊私訊主人
+});

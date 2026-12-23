@@ -5,7 +5,7 @@ const fsm = require('../mining/fsm');
 const taskManager = require('../task/taskManager');
 const { tossAllItems } = require('../core/items');
 const { readSidebar } = require('../core/scoreboard');
-const { toMinecraftAngles, setMasterNotify, isMasterNotifyEnabled, notifyMaster, chatToMaster } = require('../core/utils');
+const { toMinecraftAngles, setMasterNotify, isMasterNotifyEnabled, notifyMaster, chatToMaster, isMasterAccount } = require('../core/utils');
 const { reloadTaskRules, describeReload } = require('../task/taskRules');
 const { parseMasterMessage, parseCommandText, isMasterTeleportRequest } = require('./chatCommands');
 const { setHome } = require('./homes');
@@ -381,6 +381,9 @@ function handleChatMessage(bot, msg, position) {
     return;
   }
 
+  // BOT 就是主人帳號：「主人私訊」其實是自己送給自己的（回覆的回顯），不能當指令，不然會無限循環。
+  // 這個 BOT 只能用控制台下指令
+  if (isMasterAccount(bot)) return;
   const parsed = parseMasterMessage(msg, position, config.MY_MASTER_ID);
   if (!parsed) return;
 
