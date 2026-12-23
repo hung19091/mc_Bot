@@ -110,6 +110,7 @@
           <button class="view-tab active" data-view="log">即時記錄</button>
           <button class="view-tab" data-view="inv">背包</button>
           <button class="view-tab" data-view="income">收入</button>
+          <button class="view-tab" data-view="rules">任務規則</button>
         </nav>
 
         <div class="view" id="view-log">
@@ -184,6 +185,23 @@
               </div>
             </div>
           </div>
+        </div>
+
+        <div class="view" id="view-rules" hidden>
+          <div class="rules-head">
+            <div class="chips" id="rules-filter">
+              <button class="chip active" data-kind="all">全部</button>
+              <button class="chip" data-kind="steps">執行步驟</button>
+              <button class="chip" data-kind="skip">跳過</button>
+              <button class="chip" data-kind="idle">原地等</button>
+              <button class="chip" data-kind="pending">待新增區</button>
+            </div>
+            <input class="search" id="rules-search" placeholder="找任務、物品、指令…">
+            <button class="btn ghost small" id="rules-reload" title="重新讀 tasks.js（只是看，BOT 存檔時會自己更新）">重新整理</button>
+          </div>
+          <div class="rules-current" id="rules-current"></div>
+          <div class="rules-errors" id="rules-errors" hidden></div>
+          <div class="rules-list" id="rules-list"></div>
         </div>
 
         <form class="cmdline" id="cmdline">

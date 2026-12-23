@@ -267,6 +267,34 @@ input.short { flex: 0 0 72px; }
 .tbl td.num, .tbl th.num { text-align: right; }
 .tbl td.dim { color: var(--muted); }
 
+/* 任務規則 */
+.rules-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.rules-head .search { flex: 1 1 200px; }
+.btn.small { flex-direction: row; padding: 6px 12px; font-size: 12px; }
+.rules-current { padding: 10px 14px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); margin-bottom: 10px; font-size: 13px; }
+.rules-current strong { color: var(--accent-2); }
+.rules-current.none strong { color: var(--warn); }
+.rules-errors { padding: 10px 14px; border-radius: 10px; margin-bottom: 10px; border: 1px solid rgba(255, 107, 107, 0.5); background: rgba(255, 107, 107, 0.08); color: var(--bad); font-size: 13px; }
+.rules-errors.warn { border-color: rgba(245, 183, 78, 0.5); background: rgba(245, 183, 78, 0.08); color: var(--warn); }
+.rules-errors div + div { margin-top: 4px; }
+.rules-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 4px; }
+.rule { padding: 10px 14px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+.rule.current { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(91, 140, 255, 0.25); }
+.rule-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rule-no { color: #596075; font-size: 11px; font-family: Consolas, monospace; min-width: 52px; }
+.rule-match { font-weight: 600; }
+.rule-match .and { color: var(--muted); font-weight: 400; margin: 0 4px; }
+.tag { padding: 1px 8px; border-radius: 999px; font-size: 11px; border: 1px solid var(--line); color: var(--muted); }
+.tag.steps { color: var(--accent-2); border-color: rgba(91, 140, 255, 0.4); }
+.tag.skip { color: var(--muted); }
+.tag.idle { color: var(--chat); border-color: rgba(180, 156, 255, 0.4); }
+.tag.pending { color: var(--warn); border-color: rgba(245, 183, 78, 0.5); }
+.tag.now { color: var(--ok); border-color: rgba(62, 207, 142, 0.5); }
+.rule-steps { margin: 8px 0 0; padding-left: 22px; color: var(--text); font-size: 12.5px; line-height: 1.7; }
+.rule-steps li::marker { color: #596075; font-size: 11px; }
+.step-kind { color: var(--accent-2); font-weight: 600; margin-right: 6px; }
+.step-opt { color: var(--muted); font-size: 11.5px; margin-left: 6px; font-family: Consolas, "Microsoft JhengHei", monospace; }
+
 /* 提示 */
 .toast {
   position: fixed; right: 20px; bottom: 20px; max-width: 420px;

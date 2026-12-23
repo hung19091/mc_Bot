@@ -14,6 +14,7 @@ import { createRequire } from "node:module";
 import { resolveBotList } from "./botList.mjs";
 import { findGameAssets, loadItemNames, openZip, createIconReader } from "./gameAssets.mjs";
 import { readIncome, firstLogDate } from "./income.mjs";
+import { readTaskList } from "./taskList.mjs";
 
 const PANEL_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(PANEL_DIR, "..", "..");
@@ -236,6 +237,10 @@ const server = createServer(async (req, res) => {
       const days = Math.min(90, Math.max(1, Number(new URL(req.url, "http://x").searchParams.get("days")) || 7));
       const dir = bot.logDir || join(ROOT, "logs");
       return send(200, { ...readIncome(dir, days), firstDate: firstLogDate(dir) });
+    }
+    if (req.method === "GET" && path === "/api/tasks") {
+      // 每次都重讀 tasks.js（跟 BOT 一樣的檢查），存檔後重新整理就看得到
+      return send(200, readTaskList(require(join(ROOT, "src", "task", "taskRules.js"))));
     }
     if (req.method === "GET" && path === "/api/state") {
       return send(200, { warnings, bots: [...bots.values()].map((bot) => publicBot(bot, PANEL.logSendOnOpen)) });

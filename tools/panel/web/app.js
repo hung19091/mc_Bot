@@ -117,6 +117,7 @@ function selectBot(id) {
 
 // ---- 右邊畫面切換（即時記錄／背包…） ----
 function selectView(view) {
+  if (view === "rules") rulesView.data = null; // 切過來時重讀 tasks.js（可能剛改過）
   if (!document.getElementById(`view-${view}`)) view = "log";
   activeView = view;
   localStorage.setItem("panel.view", view);
@@ -130,6 +131,7 @@ function selectView(view) {
 function renderViews() {
   if (activeView === "inv") renderInventory();
   if (activeView === "income") loadIncome();
+  if (activeView === "rules") renderRules();
 }
 
 // ---- 收入 ----
@@ -323,6 +325,171 @@ function drawBars(container, buckets) {
     hit.addEventListener("blur", () => { tip.hidden = true; });
   });
   container.append(svg, tip);
+}
+
+// ---- 任務規則 ----
+const rulesView = { data: null, loading: false, kind: "all", key: "" };
+const STEP_KINDS = [
+  ["cmd", "指令"], ["goto", "走到"], ["stay", "站定"], ["click", "點選"], ["take", "拿取"], ["store", "存倉"],
+  ["farm", "定點採收"], ["harvest", "採集"], ["dig", "挖"], ["craft", "合成"], ["bonemeal", "骨粉"], ["attack", "攻擊"],
+  ["fish", "釣魚"], ["breed", "繁殖"], ["face", "轉向"], ["wait", "等待"]
+];
+const removeSpaces = (text) => String(text).replace(/\s+/g, "");
+
+/** 規則裡的值轉成好讀的文字：物品 id 換中文、座標加括號。 */
+function valueText(value) {
+  if (value === true) return "";
+  if (Array.isArray(value)) {
+    if (value.length > 0 && value.every((v) => typeof v === "number")) return `(${value.join(", ")})`;
+    if (value.every(Array.isArray)) return value.map(valueText).join(" → ");
+    return value.map(valueText).join("、");
+  }
+  if (typeof value === "string") return itemNames[value] ? `${itemNames[value]}` : value;
+  if (value && typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+function stepElement(step) {
+  const li = document.createElement("li");
+  const kind = STEP_KINDS.find(([key]) => key in step) || [Object.keys(step)[0], Object.keys(step)[0]];
+  const head = document.createElement("span");
+  head.className = "step-kind";
+  head.textContent = kind[1];
+  li.append(head, document.createTextNode(kind[0] === "wait" ? `${step.wait} 秒` : valueText(step[kind[0]])));
+  const options = Object.entries(step).filter(([key]) => key !== kind[0]);
+  if (options.length) {
+    const opt = document.createElement("span");
+    opt.className = "step-opt";
+    opt.textContent = options.map(([key, value]) => (key === "wait" ? `等 ${value} 秒` : value === true ? key : `${key}: ${valueText(value)}`)).join("・");
+    li.append(opt);
+  }
+  return li;
+}
+
+const ruleKind = (rule) => (rule.skip ? "skip" : rule.idle ? "idle" : "steps");
+const KIND_TEXT = { skip: "跳過", idle: "原地等", steps: "執行步驟" };
+
+/** 跟 BOT 一樣找第一條符合目前任務的規則（taskInfo.findTaskRule）。 */
+function matchingRule(rules, task) {
+  if (!task) return null;
+  const haystack = removeSpaces(`${task.name}${task.target}`);
+  return rules.find(({ rule }) => {
+    const keywords = [].concat(rule.match);
+    return keywords.length > 0 && keywords.every((k) => haystack.includes(removeSpaces(k)));
+  }) || null;
+}
+
+async function loadRules() {
+  if (rulesView.loading) return;
+  rulesView.loading = true;
+  try {
+    const res = await fetch("/api/tasks");
+    rulesView.data = await res.json();
+    rulesView.key = "";
+  } catch (err) {
+    rulesView.data = { ok: false, errors: [`讀不到 tasks.js：${err.message}`], warnings: [], rules: [] };
+  } finally {
+    rulesView.loading = false;
+  }
+  renderRules();
+}
+
+function renderRules() {
+  const data = rulesView.data;
+  if (!data) {
+    loadRules();
+    return;
+  }
+  const task = activeBot()?.status?.online ? activeBot().status.task : null;
+  const current = matchingRule(data.rules, task);
+  const search = $("rules-search").value.trim().toLowerCase();
+  const key = `${rulesView.kind}|${search}|${current?.index ?? ""}|${task ? `${task.name}${task.target}` : ""}|${Object.keys(itemNames).length}|${data.rules.length}`;
+  if (key === rulesView.key) return; // 每秒的狀態沒改到什麼就不重畫
+  rulesView.key = key;
+
+  const cur = $("rules-current");
+  cur.textContent = "";
+  cur.className = `rules-current${task && !current ? " none" : ""}`;
+  if (!task) {
+    cur.textContent = `${activeBot()?.label ?? "BOT"} 目前沒有任務。共 ${data.rules.length} 條規則`;
+  } else {
+    const strong = document.createElement("strong");
+    strong.textContent = current ? `第 ${current.index + 1} 條（tasks.js 第 ${current.line ?? "?"} 行）・${KIND_TEXT[ruleKind(current.rule)]}` : "沒有設定";
+    cur.append(document.createTextNode(`目前任務 ${task.name}／${task.target} → `), strong);
+    if (!current) cur.append(document.createTextNode("（20 分鐘內沒設定會自動加到待新增區並跳過）"));
+  }
+
+  const errorBox = $("rules-errors");
+  const problems = data.ok ? data.warnings : data.errors;
+  errorBox.hidden = problems.length === 0;
+  errorBox.className = `rules-errors${data.ok ? " warn" : ""}`;
+  errorBox.textContent = "";
+  for (const text of problems) {
+    const div = document.createElement("div");
+    div.textContent = `${data.ok ? "⚠️" : "❌ tasks.js 有錯，BOT 還在用改壞之前的規則："} ${text}`;
+    errorBox.append(div);
+  }
+
+  const list = $("rules-list");
+  list.textContent = "";
+  const shown = data.rules.filter(({ rule, pending }) => {
+    const kind = ruleKind(rule);
+    if (rulesView.kind === "pending" ? !pending : rulesView.kind !== "all" && kind !== rulesView.kind) return false;
+    if (!search) return true;
+    const text = JSON.stringify(rule).toLowerCase();
+    return text.includes(search) || valueText(rule.steps || []).toLowerCase().includes(search)
+      || JSON.stringify(rule.steps || []).split(/[^a-z_]+/).some((id) => itemNames[id]?.toLowerCase().includes(search));
+  });
+  for (const { index, line, pending, rule } of shown) {
+    const card = document.createElement("div");
+    card.className = `rule${current && current.index === index ? " current" : ""}`;
+    const top = document.createElement("div");
+    top.className = "rule-top";
+    const no = document.createElement("span");
+    no.className = "rule-no";
+    no.textContent = `#${index + 1}${line ? `・${line} 行` : ""}`;
+    no.title = `tasks.js 第 ${line ?? "?"} 行`;
+    const match = document.createElement("span");
+    match.className = "rule-match";
+    [].concat(rule.match).forEach((m, i) => {
+      if (i > 0) {
+        const and = document.createElement("span");
+        and.className = "and";
+        and.textContent = "＋";
+        match.append(and);
+      }
+      match.append(document.createTextNode(m));
+    });
+    const kind = ruleKind(rule);
+    const tags = [[KIND_TEXT[kind], kind]];
+    if (rule.storeAfter) tags.push(["完成後存倉", ""]);
+    if (pending) tags.push(["待新增區", "pending"]);
+    if (current && current.index === index) tags.push(["目前任務用這條", "now"]);
+    top.append(no, match);
+    for (const [text, cls] of tags) {
+      const tag = document.createElement("span");
+      tag.className = `tag ${cls}`;
+      tag.textContent = text;
+      top.append(tag);
+    }
+    card.append(top);
+    if (Array.isArray(rule.steps) && rule.steps.length) {
+      const ol = document.createElement("ol");
+      ol.className = "rule-steps";
+      for (const step of rule.steps) ol.append(stepElement(step));
+      card.append(ol);
+    }
+    list.append(card);
+  }
+  if (shown.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "chart-empty";
+    empty.textContent = "沒有符合的規則";
+    list.append(empty);
+  }
+  if (current && !search && rulesView.kind === "all") {
+    list.querySelector(".rule.current")?.scrollIntoView({ block: "nearest" });
+  }
 }
 
 // ---- 背包 ----
@@ -645,6 +812,15 @@ $("views").addEventListener("click", (e) => {
   if (tab) selectView(tab.dataset.view);
 });
 $("inv-search").addEventListener("input", () => renderInventory());
+$("rules-search").addEventListener("input", () => renderRules());
+$("rules-reload").addEventListener("click", () => loadRules());
+$("rules-filter").addEventListener("click", (e) => {
+  const chip = e.target.closest(".chip");
+  if (!chip) return;
+  rulesView.kind = chip.dataset.kind;
+  document.querySelectorAll("#rules-filter .chip").forEach((c) => c.classList.toggle("active", c === chip));
+  renderRules();
+});
 $("income-range").addEventListener("click", (e) => {
   const chip = e.target.closest(".chip");
   if (!chip) return;

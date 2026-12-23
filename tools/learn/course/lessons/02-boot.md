@@ -88,6 +88,15 @@ at: export function parseIncomeLog
 note: 同一筆可能出現好幾次（收入行、私訊關閉時的那行、聊天回顯），用「任務名＋賺多少＋餘額」認出來只算一次。
 ```
 
+### 任務規則
+右邊切到「任務規則」列出 tasks.js 每一條：符合什麼字、跳過／原地等／執行步驟、每一步做什麼（物品換成中文名），還有在檔案第幾行、是不是在待新增區。上方會顯示目前任務套用哪一條（跟 BOT 一樣由上往下找第一個符合的），沒有設定的話用黃字提醒。這裡只是看，改規則還是改 tasks.js，存檔後 BOT 自己會更新，網頁按「重新整理」就看得到。
+
+```code
+file: tools/panel/taskList.mjs
+at: export function locateRules
+note: 規則照順序一條一個 match:，用第幾個 match: 對到行號；對不上才用 match 的文字去檔案裡找。
+```
+
 ### 同時開兩個 BOT
 要開哪些 BOT 寫在根目錄的 `bots.js`，最多兩個，每個一個分頁。第一個不寫帳號就用 config.js 的；第二個寫 `username`，可以加 `autoStart: false` 打開控制台時先不啟動。其他設定（主人 ID、伺服器、tasks.js、箱子告示牌）兩個共用。
 
