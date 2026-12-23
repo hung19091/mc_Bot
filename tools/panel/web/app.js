@@ -400,10 +400,12 @@ function renderRules() {
     loadRules();
     return;
   }
-  const task = activeBot()?.status?.online ? activeBot().status.task : null;
+  const rawTask = activeBot()?.status?.online ? activeBot().status.task : null;
+  // 只有進行中的任務要套規則；冷卻中、還沒接任務這些不用設定
+  const task = rawTask && (!rawTask.status || rawTask.status === "active") ? rawTask : null;
   const current = matchingRule(data.rules, task);
   const search = $("rules-search").value.trim().toLowerCase();
-  const key = `${rulesView.kind}|${search}|${current?.index ?? ""}|${task ? `${task.name}${task.target}` : ""}|${Object.keys(itemNames).length}|${data.rules.length}`;
+  const key = `${rulesView.kind}|${search}|${current?.index ?? ""}|${task ? `${task.name}${task.target}` : rawTask?.status === "cooldown" ? Math.ceil((rawTask.cooldownMs || 0) / 60000) : ""}|${Object.keys(itemNames).length}|${data.rules.length}`;
   if (key === rulesView.key) return; // 每秒的狀態沒改到什麼就不重畫
   rulesView.key = key;
 
@@ -411,7 +413,10 @@ function renderRules() {
   cur.textContent = "";
   cur.className = `rules-current${task && !current ? " none" : ""}`;
   if (!task) {
-    cur.textContent = `${activeBot()?.label ?? "BOT"} 目前沒有任務。共 ${data.rules.length} 條規則`;
+    const idle = rawTask?.status === "cooldown"
+      ? `冷卻中${rawTask.cooldownMs ? `，還要 ${Math.ceil(rawTask.cooldownMs / 60000)} 分鐘` : ""}，不用設定`
+      : "目前沒有進行中的任務";
+    cur.textContent = `${activeBot()?.label ?? "BOT"} ${idle}。共 ${data.rules.length} 條規則`;
   } else {
     const strong = document.createElement("strong");
     strong.textContent = current ? `第 ${current.index + 1} 條（tasks.js 第 ${current.line ?? "?"} 行）・${KIND_TEXT[ruleKind(current.rule)]}` : "沒有設定";
