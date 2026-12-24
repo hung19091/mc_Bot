@@ -1,6 +1,7 @@
 // 控制台橋接：BOT 由控制台（tools/panel/serve.mjs）啟動時，透過 IPC 每秒回報狀態、接收按鈕和輸入框送來的指令。
 // 直接執行 node index.js（小黑窗模式）時沒有 IPC（process.send 不存在），這裡什麼都不做。
 const { readTask } = require('../task/shared');
+const { runInventoryAction } = require('./inventoryActions');
 
 const PANEL_CONFIG = {
     statusIntervalMs: 1000
@@ -21,6 +22,7 @@ function collectInventory(bot) {
             const item = slots[index];
             if (!item) return null;
             const entry = { name: item.name, count: item.count };
+            if (bot.registry && bot.registry.foodsByName && bot.registry.foodsByName[item.name]) entry.food = true; // 右鍵選單有「吃」
             if (item.maxDurability) entry.dur = Math.max(0, Math.round((1 - (item.durabilityUsed || 0) / item.maxDurability) * 100) / 100);
             try {
                 if (Array.isArray(item.enchants) && item.enchants.length > 0) entry.ench = true;
@@ -79,7 +81,17 @@ function collectStatus(bot, { mode, notify, username }) {
  * @param {{type: string, text?: string}} message
  * @param {{getBot: () => any, runCommand: (bot: any, text: string) => void}} hooks
  */
-function handlePanelMessage(message, { getBot, runCommand }) {
+function handlePanelMessage(message, { getBot, runCommand, inventoryAction = runInventoryAction }) {
+    if (message && message.type === 'inventory') {
+        // 背包畫面的右鍵選單：丟掉、拿到手上、穿上…
+        const bot = getBot();
+        if (!bot || !bot.entity) {
+            console.log('⚠️ [控制台] BOT 還沒上線，背包動作沒做');
+            return;
+        }
+        console.log(`🖥️ [控制台] 背包動作：${message.action} 第 ${message.slot} 格（${message.name || '?'}）`);
+        return inventoryAction(bot, { action: message.action, slot: message.slot, name: message.name });
+    }
     if (!message || message.type !== 'command') return;
     const text = String(message.text || '').trim();
     if (!text) return;
@@ -118,12 +130,17 @@ function installPanelBridge(hooks, proc = process) {
     const timer = setInterval(report, PANEL_CONFIG.statusIntervalMs);
     if (typeof timer.unref === 'function') timer.unref();
     proc.on('message', (message) => {
+        let pending;
         try {
-            handlePanelMessage(message, hooks);
+            pending = handlePanelMessage(message, hooks);
         } catch (err) {
             console.error('❌ [控制台] 指令執行失敗：', err);
         }
         report();
+        // 背包動作做完再回報一次，網頁馬上看到背包變了
+        if (pending && typeof pending.then === 'function') {
+            pending.catch((err) => console.error('❌ [控制台] 背包動作失敗：', err)).finally(report);
+        }
     });
     proc.on('disconnect', () => {
         console.log('🖥️ [控制台] 控制台已關閉，BOT 跟著下線。');

@@ -497,6 +497,60 @@ function renderRules() {
   }
 }
 
+// ---- 背包右鍵選單 ----
+const ARMOR_SLOTS = new Set([5, 6, 7, 8, 45]);
+const wearable = (name) => /_helmet$|_chestplate$|_leggings$|_boots$|^elytra$|_head$|^carved_pumpkin$/.test(name);
+
+/** 這格可以做的事（跟 BOT 那邊 inventoryActions.allowedActions 同一套規則）。 */
+function slotActions(item, slot) {
+  const actions = [["toss", `丟掉整組（${item.count} 個）`]];
+  if (item.count > 1) actions.push(["tossOne", "丟一個"]);
+  if (ARMOR_SLOTS.has(slot)) return [...actions, ["unequip", "脫下，放回背包"]];
+  actions.push(["hand", "拿到手上"], ["offhand", "放到副手"]);
+  if (wearable(item.name)) actions.push(["wear", "穿上"]);
+  if (item.food) actions.push(["use", "吃"]);
+  return actions;
+}
+
+function closeSlotMenu() {
+  document.querySelector(".ctx-menu")?.remove();
+}
+
+function openSlotMenu(e, slot) {
+  const s = activeBot()?.status;
+  const item = s?.online && s.inventory ? s.inventory.slots[slot] : null;
+  closeSlotMenu();
+  if (!item) return;
+  const menu = document.createElement("div");
+  menu.className = "ctx-menu";
+  const title = document.createElement("div");
+  title.className = "ctx-title";
+  title.textContent = `${itemName(item.name)} ×${item.count}`;
+  menu.append(title);
+  for (const [action, text] of slotActions(item, slot)) {
+    const button = document.createElement("button");
+    button.textContent = text;
+    if (action.startsWith("toss")) button.className = "danger";
+    button.addEventListener("click", async () => {
+      closeSlotMenu();
+      if (action === "toss" && !confirm(`丟掉 ${itemName(item.name)} ×${item.count}？丟在 BOT 腳邊，可能會被撿回來或被別人撿走。`)) return;
+      try {
+        await post(`/api/bots/${activeBot().id}/inventory`, { action, slot, name: item.name });
+        toast(`已送出：${text}（結果看即時記錄）`);
+      } catch (err) {
+        toast(`沒送出：${err.message}`, true);
+      }
+    });
+    menu.append(button);
+  }
+  document.body.append(menu);
+  // 選單不要超出視窗
+  const { innerWidth: w, innerHeight: h } = window;
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = `${Math.min(e.clientX, w - rect.width - 8)}px`;
+  menu.style.top = `${Math.min(e.clientY, h - rect.height - 8)}px`;
+}
+
 // ---- 背包 ----
 const itemName = (id) => itemNames[id] || id;
 
@@ -528,8 +582,9 @@ function durabilityColor(dur) {
   return `hsl(${Math.round(dur * 120)} 80% 50%)`;
 }
 
-function slotElement(item, { selected = false, hint = "", extraClass = "" } = {}) {
+function slotElement(item, { selected = false, hint = "", extraClass = "", slot = null } = {}) {
   const div = document.createElement("div");
+  if (slot !== null) div.dataset.slot = String(slot);
   div.className = `slot${item ? " filled" : ""}${selected ? " selected" : ""}${item?.ench ? " ench" : ""}${extraClass ? ` ${extraClass}` : ""}`;
   if (!item) {
     if (hint) {
@@ -573,15 +628,15 @@ function renderInventory() {
 
   const armor = $("inv-armor");
   armor.textContent = "";
-  ["頭", "身", "腿", "腳"].forEach((hint, i) => armor.append(slotElement(inv.slots[5 + i], { hint })));
-  armor.append(slotElement(inv.slots[45], { hint: "副手", extraClass: "offhand" }));
+  ["頭", "身", "腿", "腳"].forEach((hint, i) => armor.append(slotElement(inv.slots[5 + i], { hint, slot: 5 + i })));
+  armor.append(slotElement(inv.slots[45], { hint: "副手", extraClass: "offhand", slot: 45 }));
 
   const main = $("inv-main");
   main.textContent = "";
-  for (let i = 9; i <= 35; i += 1) main.append(slotElement(inv.slots[i]));
+  for (let i = 9; i <= 35; i += 1) main.append(slotElement(inv.slots[i], { slot: i }));
   const hotbar = $("inv-hotbar");
   hotbar.textContent = "";
-  for (let i = 36; i <= 44; i += 1) hotbar.append(slotElement(inv.slots[i], { selected: inv.selected === i - 36, hint: String(i - 35) }));
+  for (let i = 36; i <= 44; i += 1) hotbar.append(slotElement(inv.slots[i], { selected: inv.selected === i - 36, hint: String(i - 35), slot: i }));
 
   // 合計：同一種物品加起來，數量多的在前面
   const totals = new Map();
@@ -817,6 +872,15 @@ $("views").addEventListener("click", (e) => {
   if (tab) selectView(tab.dataset.view);
 });
 $("inv-search").addEventListener("input", () => renderInventory());
+$("inv").addEventListener("contextmenu", (e) => {
+  const slotEl = e.target.closest(".slot[data-slot]");
+  if (!slotEl) return;
+  e.preventDefault();
+  openSlotMenu(e, Number(slotEl.dataset.slot));
+});
+document.addEventListener("click", (e) => { if (!e.target.closest(".ctx-menu")) closeSlotMenu(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSlotMenu(); });
+window.addEventListener("blur", closeSlotMenu);
 $("rules-search").addEventListener("input", () => renderRules());
 $("rules-reload").addEventListener("click", () => loadRules());
 $("rules-filter").addEventListener("click", (e) => {

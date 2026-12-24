@@ -236,6 +236,23 @@ input.short { flex: 0 0 72px; }
 .inv-list .num { font-weight: 600; font-variant-numeric: tabular-nums; }
 .inv-list .stacks { color: var(--muted); font-size: 11px; width: 52px; text-align: right; }
 
+/* 背包右鍵選單 */
+.inv-hint { margin-left: 8px; font-weight: 400; letter-spacing: 0; color: #596075; }
+.slot.filled { cursor: context-menu; }
+.ctx-menu {
+  position: fixed; z-index: 50; min-width: 170px; padding: 6px;
+  background: #262b36; border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+}
+.ctx-title { padding: 4px 10px 6px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.ctx-menu button {
+  display: block; width: 100%; text-align: left; padding: 7px 10px; border: none; border-radius: 6px;
+  background: transparent; color: var(--text); font: inherit; cursor: pointer;
+}
+.ctx-menu button:hover { background: rgba(91, 140, 255, 0.18); }
+.ctx-menu button.danger { color: var(--bad); }
+.ctx-menu button.danger:hover { background: rgba(255, 107, 107, 0.14); }
+
 /* 收入 */
 .income-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .income-note { color: var(--muted); font-size: 12px; margin-left: auto; }

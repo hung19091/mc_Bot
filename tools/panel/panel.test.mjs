@@ -73,6 +73,10 @@ test("控制台：自動啟動 BOT、收狀態和登入代碼、送指令、擋�
   assert.strictEqual((await post(`/api/bots/main/command`, { text: "  " })).status, 400);
   assert.strictEqual((await post(`/api/bots/nobody/command`, { text: "go" })).status, 404);
   assert.strictEqual((await post(`/api/bots/main/login`)).status, 409); // 已經登入了，不用開登入頁
+  // 背包右鍵選單：動作和格子要對才轉給 BOT
+  assert.strictEqual((await post(`/api/bots/main/inventory`, { action: "toss", slot: 9, name: "dirt" })).status, 200);
+  assert.strictEqual((await post(`/api/bots/main/inventory`, { action: "explode", slot: 9 })).status, 400);
+  assert.strictEqual((await post(`/api/bots/main/inventory`, { action: "toss", slot: 99 })).status, 400);
 
   // 關閉 BOT：程式結束，不會自動重開；再送指令會被拒絕
   assert.strictEqual((await post(`/api/bots/main/stop`)).status, 200);

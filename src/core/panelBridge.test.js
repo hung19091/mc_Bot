@@ -82,3 +82,12 @@ test('collectInventory：46 格照背包視窗編號，帶耐久、附魔、選�
     assert.deepStrictEqual(inv.slots[45], { name: 'shield', count: 1, dur: 1 });
     assert.strictEqual(inv.slots[10], null);
 });
+
+test('handlePanelMessage：背包動作交給 inventoryAction，BOT 不在線就不做', async () => {
+    const seen = [];
+    const inventoryAction = async (bot, request) => { seen.push(request); return { ok: true }; };
+    const bot = { entity: {} };
+    await handlePanelMessage({ type: 'inventory', action: 'toss', slot: 9, name: 'dirt' }, { getBot: () => bot, runCommand() { }, inventoryAction });
+    handlePanelMessage({ type: 'inventory', action: 'toss', slot: 9 }, { getBot: () => null, runCommand() { }, inventoryAction });
+    assert.deepStrictEqual(seen, [{ action: 'toss', slot: 9, name: 'dirt' }]);
+});

@@ -215,6 +215,18 @@ function sendCommand(bot, text) {
   return null;
 }
 
+const INVENTORY_ACTIONS = new Set(["toss", "tossOne", "hand", "offhand", "wear", "unequip", "use"]);
+
+/** 背包畫面右鍵選單的動作，交給 BOT 程式做（BOT 那邊會再檢查一次那格是不是這個物品）。 */
+function sendInventoryAction(bot, { action, slot, name }) {
+  if (!INVENTORY_ACTIONS.has(action)) return "不認得的背包動作";
+  if (!Number.isInteger(slot) || slot < 5 || slot > 45) return "格子編號不對";
+  if (name !== undefined && !/^[a-z0-9_]{1,64}$/.test(String(name))) return "物品名稱不對";
+  if (!bot.child || !bot.child.connected) return "BOT 程式沒在跑，先按「啟動 BOT」";
+  bot.child.send({ type: "inventory", action, slot, name });
+  return null;
+}
+
 async function readBody(req) {
   let s = "";
   for await (const chunk of req) {
@@ -271,7 +283,7 @@ const server = createServer(async (req, res) => {
       return;
     }
 
-    const action = /^\/api\/bots\/([\w-]+)\/(start|stop|command|login)$/.exec(path);
+    const action = /^\/api\/bots\/([\w-]+)\/(start|stop|command|login|inventory)$/.exec(path);
     if (req.method === "POST" && action) {
       // 只收 JSON：別的網站用表單偷送的請求不會是 application/json
       if (!String(req.headers["content-type"] || "").startsWith("application/json")) return send(415, { error: "要用 JSON" });
@@ -282,6 +294,11 @@ const server = createServer(async (req, res) => {
       if (action[2] === "login") {
         const error = openLoginPrivate(bot);
         return error ? send(409, { error }) : send(200, { ok: true });
+      }
+      if (action[2] === "inventory") {
+        const body = await readBody(req);
+        const error = sendInventoryAction(bot, body);
+        return error ? send(400, { error }) : send(200, { ok: true });
       }
       const { text } = await readBody(req);
       const command = String(text || "").trim();
