@@ -1,14 +1,25 @@
-// 回基地把身上雜物存進倉儲箱（工具、牛排、釣竿會留在身上，見 core/items.js 的 isProtectedItem）。
+// 回基地把身上雜物存進倉儲箱（有設定分類倉儲就先去分類，見 src/sort/sortItems.js）（工具、牛排、釣竿會留在身上，見 core/items.js 的 isProtectedItem）。
 // 任務步驟 { store: true }、規則的 storeAfter、接任務時快捷欄塞滿都會用到。
 const config = require('../../config');
 const { TASK_CONFIG, pause } = require('./shared');
 const { storeAllItemsToSignChest } = require('../mining/storage');
+const sorter = require('../sort/sortItems'); // 用 sorter.xxx 呼叫，測試才換得掉
 
 /**
  * 存倉失敗時 storage 模組會自己私訊主人。
  * @returns {Promise<boolean>} 有存完回傳 true
  */
 async function storeAtBase(bot, isActive) {
+    // 有設定分類倉儲（config.js 的 SORT.ORIGIN）就先去地下倉儲區分類；沒分完才回基地塞倉儲區箱子
+    if (sorter.sortEnabled()) {
+        const sorted = await sorter.sortInventory(bot, isActive);
+        if (!isActive()) return false;
+        if (sorted.ok) {
+            console.log('✅ [任務] 分類倉儲完成');
+            return true;
+        }
+        console.log(`⚠️ [任務] 分類倉儲沒做完：${sorted.reason}，剩下的回基地存倉儲區`);
+    }
     console.log(`🏠 [任務] 回基地存倉：${config.WARP_BASE_COMMAND}`);
     bot.chat(config.WARP_BASE_COMMAND);
     await pause(TASK_CONFIG.homeWaitMs, isActive);

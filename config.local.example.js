@@ -32,6 +32,9 @@ module.exports = {
     // 自動合成：傳送到合成區的指令（沒寫就只送 WARP_BASE_COMMAND）
     // MAKE: { STATION_COMMANDS: [{ cmd: '/warp 你的基地', wait: 7 }, { cmd: '/homes 合成區的home', wait: 7 }] },
 
+    // 自動分類倉儲：第一格箱子的座標（填了才會用；門口要放空箱子、空告示牌、空界伏盒、垃圾桶四個告示牌箱子，說明見 config.js 的 SORT）
+    // SORT: { COMMAND: '/homes storage', ORIGIN: [0, 64, 0], FACING: 'north', ROW_DIR: 'east', NEXT_ROW_DIR: 'south' },
+
     // 建築模式（bp）：Litematica 設定資料夾、材料站、回工地的指令
     // BUILD: {
     //     LITEMATICA_CONFIG_DIR: 'C:\\Users\\你\\AppData\\Roaming\\.minecraft\\config\\litematica',

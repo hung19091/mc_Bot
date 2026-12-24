@@ -50,6 +50,31 @@ module.exports = buildConfig({
         healWaitMaxMs: 5 * 60 * 1000       // 等血回滿最多等這麼久，超過就照樣出發
     },
 
+    // 自動分類倉儲（任務存倉、私訊 storage 都走這套；ORIGIN 沒填就照舊回基地塞「倉儲區」箱子）：
+    // 送 COMMAND 到地下倉儲區 → 廢裝備（皮鐵金鎖鏈盔甲、木石鐵金的劍斧鋤）丟垃圾桶 → 其他每種物品裝進界伏盒，
+    // 放進那種物品專屬的箱子。新物品 BOT 自己在下一個空格子放箱子、正面貼告示牌；箱子滿了往上疊到 MAX_LAYERS 層，
+    // 疊滿私訊主人該清理了。哪種物品在哪一格記在 MAP_FILE（BOT 自己寫，不進 git）。
+    // 門口要放四個箱子，告示牌寫 SIGN_OWNER 加上 SUPPLY／TRASH_SIGN 的字：空儲物箱、空告示牌、空界伏盒、垃圾桶（箱子／漏斗都行）
+    // 格子：ORIGIN 是第一格箱子的座標（最下層），同一排往 ROW_DIR 每 SPACING 格一個（至少 2，不然會變大箱子），
+    // 一排 PER_ROW 個，滿了往 NEXT_ROW_DIR 隔 ROW_SPACING 格開下一排。箱子正面朝 FACING，BOT 站正面那格操作，
+    // 正面那格的左右要空著（界伏盒放那裡打開裝東西）
+    SORT: {
+        COMMAND: '/homes storage',
+        WAIT: 7,                             // 傳送後等幾秒
+        ORIGIN: null,                        // [x, y, z]（寫在 config.local.js）
+        FACING: 'north',                     // east／west／south／north（東西南北也可以）
+        ROW_DIR: 'east',
+        NEXT_ROW_DIR: 'south',
+        SPACING: 2,
+        ROW_SPACING: 3,
+        PER_ROW: 10,
+        ROWS: 10,
+        MAX_LAYERS: 3,
+        SUPPLY: { chest: '空箱子', sign: '空告示牌', shulker: '空界伏盒' },
+        TRASH_SIGN: '垃圾桶',
+        MAP_FILE: 'storage-map.json'
+    },
+
     // 告示牌需同時包含擁有者與關鍵字，才會被視為對應的箱子（擁有者通常寫 BOT 的帳號，寫在 config.local.js；'' 代表不用寫擁有者）
     SIGN_OWNER: '',
     STORAGE_SIGN_KEYWORD: '倉儲區',
