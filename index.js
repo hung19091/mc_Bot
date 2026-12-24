@@ -95,8 +95,7 @@ function createBotInstance() {
   installSidebarTracker(bot);
   installFlightTracker(bot);
   installPlayerInputSync(bot);
-  // 建築模式切分流前往工地時不撤退（掉進虛空要馬上傳送逃出來，撤退的話切回來又掉進去，一直循環）
-  damageRetreat = installDamageRetreat(bot, { pauseActivity, ignoreDamage: () => buildMode.isTravellingToSite() });
+  damageRetreat = installDamageRetreat(bot, { pauseActivity });
   installBotEventHandlers(bot);
   return bot;
 }

@@ -34,6 +34,7 @@ module.exports = {
     DAMAGE_RETREAT: {
         enabled: false,
         warp: '/warp HIRO_QQX_2',
+        escape: '/rtp',                    // 回基地前先隨機傳送離開危險的地方（虛空、怪、岩漿…）；'' 就不送
         qskip: true,
         healWaitMaxMs: 5 * 60 * 1000       // 等血回滿最多等這麼久，超過就照樣出發
     },

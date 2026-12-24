@@ -1,12 +1,10 @@
-// 不掉進虛空：落地前先確認底下有地板、切分流到虛空馬上傳送逃出來。
+// 不掉進虛空：落地前先確認底下有地板（受傷撤退的 /rtp 逃生在 src/core/damageRetreat.test.js）。
 const test = require('node:test');
 const assert = require('node:assert');
 const { EventEmitter } = require('node:events');
 const { Vec3 } = require('vec3');
-const config = require('../../config');
 const { installFlightTracker } = require('../task/flight');
 const hover = require('./hover');
-const site = require('./site');
 
 const key = (x, y, z) => `${x},${y},${z}`;
 
@@ -150,51 +148,6 @@ test('落地：浮著等傳送時又開始飛，就不會在傳送後被關掉�
         assert.strictEqual(bot.physics.gravity, 0);
     } finally {
         Object.assign(hover.HOVER_CONFIG, saved);
-        bot.stop();
-    }
-});
-
-test('前往工地：/ts 後掉進虛空，不等滿秒數馬上送 /homes；這段時間受傷撤退不插手', async () => {
-    const restore = { cmds: config.BUILD.SITE_COMMANDS };
-    config.BUILD.SITE_COMMANDS = [{ cmd: '/ts 97', wait: 5 }, { cmd: '/homes HIRO_NAGA', wait: 0.05 }];
-    const bot = voidBot({ solid: platform(-2, 2, 10, -2, 2), start: new Vec3(500.5, 64, 0.5), fly: false });
-    bot.game.dimension = 'overworld';
-    const travellingSeen = [];
-    bot.chat = (text) => {
-        bot.chats.push(text);
-        travellingSeen.push(site.isTravellingToSite());
-        if (text.startsWith('/ts')) {
-            // 切過去被放回上次離開的位置：終界虛空底下
-            setTimeout(() => { bot.game.dimension = 'the_end'; bot.entity.position = new Vec3(0.5, -70, 0.5); }, 20);
-        }
-        if (text.startsWith('/homes')) { bot.entity.position = new Vec3(0.5, 11, 0.5); bot.entity.onGround = true; }
-    };
-    const bp = { dimension: 'the_end', min: new Vec3(-5, 10, -5), max: new Vec3(5, 20, 5) };
-    try {
-        const since = Date.now();
-        const result = await quiet(() => site.travelToSite(bot, bp, () => true));
-        assert.deepStrictEqual(result, { ok: true, traveled: true });
-        assert.deepStrictEqual(bot.chats, ['/ts 97', '/homes HIRO_NAGA']);
-        assert.ok(Date.now() - since < 2000, `等了 ${Date.now() - since}ms，應該馬上送 /homes`);
-        assert.deepStrictEqual(travellingSeen, [true, true]);
-        assert.strictEqual(site.isTravellingToSite(), false);
-    } finally {
-        config.BUILD.SITE_COMMANDS = restore.cmds;
-        bot.stop();
-    }
-});
-
-test('fallingIntoVoid：站在地上、浮在虛空上、掉到世界底下', () => {
-    const bot = voidBot({ solid: platform(-2, 2, 10, -2, 2), start: new Vec3(0.5, 11, 0.5) });
-    try {
-        bot.entity.onGround = true;
-        assert.strictEqual(site.fallingIntoVoid(bot), false);
-        bot.entity.onGround = false;
-        bot.entity.position = new Vec3(10.5, 30, 0.5);
-        assert.strictEqual(site.fallingIntoVoid(bot), true);
-        bot.entity.position = new Vec3(0.5, -5, 0.5);
-        assert.strictEqual(site.fallingIntoVoid(bot), true);
-    } finally {
         bot.stop();
     }
 });

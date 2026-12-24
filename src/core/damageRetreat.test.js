@@ -134,26 +134,61 @@ test('控制台的 MC_BOT_RETREAT_ON_DAMAGE 蓋過 config.js', () => {
     assert.strictEqual(typeof retreatSettings({}).warp, 'string');
 });
 
-test('ignoreDamage 回傳 true 時掉血不撤退（例如建築模式切分流前往工地、掉進虛空正在傳送逃出來）', async () => {
-    const bot = createBot({ food: 20 });
+test('先 /rtp 離開危險的地方，被傳走才 /warp 回基地，後面照舊', async () => {
+    const bot = createBot();
+    bot.entity = { position: { x: 0, y: -70, z: 0 } };
     const calls = [];
-    let ignoring = true;
+    bot.chat = (text) => {
+        bot.chats.push(text);
+        if (text === '/rtp') setTimeout(() => { bot.entity.position = { x: 1234, y: 70, z: 567 }; bot.emit('forcedMove'); }, 20);
+    };
     const guard = installDamageRetreat(bot, {
-        pauseActivity: () => { calls.push('pause'); return { mode: 'build' }; },
-        ignoreDamage: () => ignoring
-    }, { settings: SETTINGS, timing: FAST });
+        pauseActivity: () => { calls.push('pause'); return { mode: 'build', resume: () => calls.push('resume') }; }
+    }, { settings: { ...SETTINGS, escape: '/rtp' }, timing: { ...FAST, escapeWaitMs: 2000, escapeSettleMs: 1 } });
+    const stopRegen = regenerate(bot);
+    const orig = console.log;
+    const logs = [];
+    console.log = (text) => logs.push(String(text));
+    try {
+        damage(bot, 12);
+        await until(() => calls.includes('resume'));
+    } finally {
+        console.log = orig;
+        stopRegen();
+        guard.remove();
+    }
+    assert.deepStrictEqual(bot.chats, ['/rtp', '/warp HIRO_QQX_2']);
+    assert.deepStrictEqual(calls, ['pause', 'resume']);
+    assert.ok(logs.some((l) => l.includes('/rtp 傳送到 (1234.0, 70.0, 567.0)')));
+});
+
+test('/rtp 沒被傳走（冷卻中）等滿時間照樣回基地；escape 設空字串就不送', async () => {
     const orig = console.log;
     console.log = () => { };
     try {
-        damage(bot, 12);
-        assert.strictEqual(guard.isRetreating(), false);
-        assert.deepStrictEqual(calls, []);
-        ignoring = false;
-        damage(bot, 10); // 到工地後再受傷就照常撤退
-        assert.strictEqual(guard.isRetreating(), true);
-        assert.deepStrictEqual(calls, ['pause']);
+        const bot = createBot({ food: 20 });
+        const calls = [];
+        const guard = installDamageRetreat(bot, {
+            pauseActivity: () => ({ mode: 'mining', resume: () => calls.push('resume') })
+        }, { settings: { ...SETTINGS, escape: '/rtp' }, timing: { ...FAST, escapeWaitMs: 50 } });
+        const stopRegen = regenerate(bot);
+        damage(bot, 15);
+        await until(() => calls.includes('resume'));
+        stopRegen();
+        guard.remove();
+        assert.deepStrictEqual(bot.chats, ['/rtp', '/warp HIRO_QQX_2']);
+
+        const bot2 = createBot({ food: 20 });
+        const guard2 = installDamageRetreat(bot2, {
+            pauseActivity: () => ({ mode: 'mining', resume: () => calls.push('resume2') })
+        }, { settings: { ...SETTINGS, escape: '' }, timing: FAST });
+        const stopRegen2 = regenerate(bot2);
+        damage(bot2, 15);
+        await until(() => calls.includes('resume2'));
+        stopRegen2();
+        guard2.remove();
+        assert.deepStrictEqual(bot2.chats, ['/warp HIRO_QQX_2']);
     } finally {
         console.log = orig;
-        guard.remove();
     }
 });

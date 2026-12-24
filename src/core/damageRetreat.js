@@ -1,5 +1,5 @@
 // 受傷撤退（保護本尊帳號，config.DAMAGE_RETREAT / bots.js 的 retreatOnDamage）：
-// 只要掉一次血就停下手邊的事 → 傳送回基地 → 任務模式送 /qskip 跳過 → 吃到飽食度滿、血回滿 → 繼續原本在做的事。
+// 只要掉一次血就停下手邊的事 → 先 /rtp 隨機傳送離開危險的地方（虛空、怪、岩漿…）→ 傳送回基地 → 任務模式送 /qskip 跳過 → 吃到飽食度滿、血回滿 → 繼續原本在做的事。
 // 停下、恢復哪個模式由 index.js 傳進來的 pauseActivity 決定，這裡只管撤退流程。
 const config = require('../../config');
 const { haltBot, sleep, notifyMaster, errorMessage } = require('./utils');
@@ -7,12 +7,15 @@ const { haltBot, sleep, notifyMaster, errorMessage } = require('./utils');
 const RETREAT_DEFAULTS = {
     enabled: false,
     warp: config.WARP_BASE_COMMAND,
+    escape: '/rtp',          // 回基地前先送這個離開危險的地方；空字串就不送
     qskip: true,
     healWaitMaxMs: 5 * 60 * 1000
 };
 
 const RETREAT_TIMING = {
     teleportWaitMs: config.TELEPORT_WAIT_MS,
+    escapeWaitMs: 6000,  // 送了 /rtp 等傳送最多等這麼久（被傳走就馬上繼續）
+    escapeSettleMs: 500, // 被傳走後再等一下才送回基地的指令
     loginGraceMs: 5000,  // 剛登入、重生時血量會跳動，這段時間不算受傷
     qskipWaitMs: 2000,
     pollMs: 1000,
@@ -115,12 +118,37 @@ async function eatAndHeal(bot, settings, isActive, timing = RETREAT_TIMING) {
 /**
  * 監聽掉血，開著時觸發撤退。
  * @param {import('mineflayer').Bot} bot
- * @param {{pauseActivity: () => {mode: string, resume?: (bot: any) => void}, ignoreDamage?: () => boolean}} hooks
- *   ignoreDamage：回傳 true 時這次掉血不撤退
+ * @param {{pauseActivity: () => {mode: string, resume?: (bot: any) => void}}} hooks
  *   pauseActivity：停下目前在做的事，回傳原本的模式和恢復它的函式
  * @param {{settings?: object, timing?: object}} [options] 測試用
  * @returns {{isRetreating: () => boolean, pausedMode: () => string|null, remove: () => void}}
  */
+/**
+ * 先隨機傳送（/rtp）離開現在的位置：在虛空、怪堆、岩漿裡等 /warp 倒數可能就死了；
+ * 而且分流會記住離開時的位置，從危險的地方直接 /warp 走，下次切回這個分流又回到那裡（例如一直掉進虛空）。
+ * 等到被傳走（或等滿 escapeWaitMs，例如 /rtp 冷卻中）就繼續。
+ */
+async function escapeDanger(bot, command, timing, isActive) {
+    console.log(`🌀 [受傷撤退] 先 ${command} 離開危險的地方`);
+    let moved = false;
+    const onMove = () => { moved = true; };
+    bot.on('forcedMove', onMove);
+    try {
+        bot.chat(command);
+        const since = Date.now();
+        while (!moved && isActive() && Date.now() - since < timing.escapeWaitMs) await sleep(Math.min(100, timing.escapeWaitMs));
+    } finally {
+        bot.removeListener('forcedMove', onMove);
+    }
+    if (moved) {
+        const p = bot.entity && bot.entity.position;
+        console.log(`🌀 [受傷撤退] ${command} 傳送到${p ? ` (${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})` : '別的地方'}，接著回基地`);
+        await sleep(timing.escapeSettleMs);
+    } else {
+        console.log(`⚠️ [受傷撤退] ${command} 等了 ${timing.escapeWaitMs / 1000} 秒沒被傳走（冷卻中？），直接回基地`);
+    }
+}
+
 function installDamageRetreat(bot, hooks, options = {}) {
     const settings = options.settings || retreatSettings();
     const timing = { ...RETREAT_TIMING, ...(options.timing || {}) };
@@ -147,6 +175,8 @@ function installDamageRetreat(bot, hooks, options = {}) {
                 notifyMaster(bot, `❌ 受傷了但還在觀察者模式、切不回來（${left.reason}），先不傳送。`);
                 return;
             }
+            if (settings.escape) await escapeDanger(bot, settings.escape, timing, isActive);
+            if (!isActive()) return;
             bot.chat(settings.warp);
             await sleep(timing.teleportWaitMs);
             if (!isActive()) return;
@@ -182,11 +212,6 @@ function installDamageRetreat(bot, hooks, options = {}) {
         lastHealth = health;
         if (!settings.enabled || retreating || health >= before || health <= 0) return;
         if (Date.now() < graceUntil) return;
-        // 例如建築模式切分流前往工地、掉進虛空正要馬上傳送逃出來：這時撤退回基地，下次切回來又掉進去
-        if (typeof hooks.ignoreDamage === 'function' && hooks.ignoreDamage()) {
-            console.log(`🩹 [受傷撤退] 血量 ${before} → ${health}，正在前往工地（可能掉進虛空、正在傳送逃出來），先不撤退`);
-            return;
-        }
         retreat(before, health);
     };
     const onSpawn = () => {
