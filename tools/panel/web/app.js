@@ -414,7 +414,7 @@ function renderRules() {
   cur.className = `rules-current${task && !current ? " none" : ""}`;
   if (!task) {
     const idle = rawTask?.status === "cooldown"
-      ? `冷卻中${rawTask.cooldownMs ? `，還要 ${Math.ceil(rawTask.cooldownMs / 60000)} 分鐘` : ""}，不用設定`
+      ? `冷卻中${rawTask.cooldownMs ? `，還要 ${Math.ceil(rawTask.cooldownMs / 60000)} 分鐘` : ""}`
       : "目前沒有進行中的任務";
     cur.textContent = `${activeBot()?.label ?? "BOT"} ${idle}。共 ${data.rules.length} 條規則`;
   } else {

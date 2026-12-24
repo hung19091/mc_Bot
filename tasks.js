@@ -249,7 +249,8 @@ module.exports = [
         match: '給予豬布林 金錠',
         steps: [
             { cmd: '/warp MungBeanCake_3', wait: 5 },
-            { goto: [-3432, 5, 1349], face: [47.8, 68.9] }
+            { goto: [-3418, 6, 1349], face: [0, 11.3] },
+            { stay: [-3433, 6, 1349], face: [90, 9.8] }
         ]
     },
     { match: '擊殺 地獄幽靈', skip: true },
