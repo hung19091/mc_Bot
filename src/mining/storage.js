@@ -1,5 +1,5 @@
 // 存倉模組：把背包中非核心物資存進「倉儲區」告示牌旁的箱子。
-const { STORAGE_SIGN_KEYWORD, WARP_BASE_COMMAND, TELEPORT_WAIT_MS } = require('../../config');
+const { STORAGE_SIGN_KEYWORD, WARP_BASE_COMMAND, TELEPORT_WAIT_MS, TOSS_WARP_COMMAND } = require('../../config');
 const { findSignChest, runChestTransaction } = require('./signChest');
 const { isProtectedItem, isInventoryFull, isKeepItem, TOSS_CONFIG } = require('../core/items');
 const { sleep, errorMessage, notifyMaster } = require('../core/utils');
@@ -153,7 +153,7 @@ async function makeRoomByTossing(bot, slotsNeeded, avoid = null, keepNames = [])
 
 // 背包滿了要丟雜物時：先傳送到別處丟，丟完 /back 回來（不弄亂基地、出料口，也不會又撿回來）
 const TOSS_TRIP_CONFIG = {
-    tossWarp: '/warp HIRO_QQX', // 丟雜物的地方
+    tossWarp: TOSS_WARP_COMMAND, // config 的 TOSS_WARP_COMMAND：丟雜物的地方
     backCommand: '/back',        // 丟完用這個回到傳送前的位置
     movedMinDistance: 16,        // 傳送後離原地超過這麼遠才算有傳送到
     backMaxDistance: 8,          // /back 後離原地超過這麼遠就當沒回來，改用回基地的 warp

@@ -18,7 +18,7 @@ const { zhName, fullName, resolveItemName } = require('../core/itemNames');
 
 const MAKE_DEFAULTS = {
     STATION_SIGN: '合成區',
-    STATION_COMMANDS: [{ cmd: '/warp HIRO_QQX_2', wait: 7 }, { cmd: '/homes CRAFT', wait: 7 }],
+    STATION_COMMANDS: [], // config.js 沒寫會用 WARP_BASE_COMMAND（見 configLoader）
     OUTPUT_SIGN: '成品',
     MATERIAL_SIGNS: { stone: '石頭', redstone: '紅石', stick: '木棒' },
     ROUND_MAX: 128
@@ -111,7 +111,7 @@ const targetLabel = (target) => (typeof target === 'object' ? target.label : tar
 /** 找到箱子方塊：掃描過的直接用；字串就找告示牌。 */
 function resolveChest(bot, target) {
     if (typeof target === 'object') return { chest: target.chest };
-    // 合成區已經用「HIRO_NAGA 合成區」認過了，箱子上的告示牌只要有材料名稱就好
+    // 合成區已經用「擁有者 合成區」認過了，箱子上的告示牌只要有材料名稱就好
     return findSignChest(bot, target, { requireOwner: false });
 }
 
@@ -242,7 +242,7 @@ function describeBag(bot) {
     return text || '空的';
 }
 
-/** 附近有沒有「HIRO_NAGA 合成區」告示牌（不用貼在箱子上）。 */
+/** 附近有沒有「擁有者 合成區」告示牌（不用貼在箱子上）。 */
 function nearStationSign(bot, keyword) {
     const signIds = bot.registry.blocksArray.filter((block) => block.name.includes('sign')).map((block) => block.id);
     const positions = bot.findBlocks({ matching: signIds, maxDistance: SIGN_CHEST_CONFIG.signSearchDistance, count: SIGN_CHEST_CONFIG.signSearchCount });
@@ -286,7 +286,7 @@ async function openStationTable(bot, block) {
     }
 }
 
-/** 確認在合成區：附近有「HIRO_NAGA 合成區」告示牌就開工；沒有就依序送 STATION_COMMANDS 傳送過去再看一次。 */
+/** 確認在合成區：附近有「擁有者 合成區」告示牌就開工；沒有就依序送 STATION_COMMANDS 傳送過去再看一次。 */
 async function goToStation(bot, s, isActive) {
     if (nearStationSign(bot, s.STATION_SIGN)) return { ok: true };
     const label = `「${config.SIGN_OWNER} ${s.STATION_SIGN}」告示牌`;

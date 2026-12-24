@@ -1,28 +1,39 @@
-module.exports = {
-    MY_MASTER_ID: 'HIRO_QQX',              // 你的主要遊戲 ID
-    WARP_BASE_COMMAND: '/warp HIRO_QQX_2', // 回基地的指令
+// 共用的預設值（會進 git）。自己的帳號、基地、傳送點請寫在 config.local.js，不要改這裡：
+// 第一次用：複製 config.local.example.js 改名成 config.local.js，照裡面的說明填。
+// config.local.js 有寫的欄位會蓋過這裡（物件一層層合併，陣列整個換掉），沒寫的照這裡的預設值。
+const { buildConfig } = require('./src/core/configLoader');
+
+module.exports = buildConfig({
+    MY_MASTER_ID: '',                      // 主人的遊戲 ID（寫在 config.local.js）
+    WARP_BASE_COMMAND: '',                 // 回基地的指令，例如 '/warp 你的基地'（寫在 config.local.js）
     RTP_COMMAND: '/rtp',                   // 隨機傳送指令
     TELEPORT_WAIT_MS: 7000,                // 傳送後等待區塊載入的緩衝
     MASTER_NOTIFY: false,                  // BOT 主動私訊主人（失敗提醒、上線、卡住跳過…）預設開不開；執行中私訊 notify 切換
 
     // 任務模式（任務內容設定在 tasks.js）
     TASK_AUTO_START: true,                 // true：程式啟動後第一次登入就自動進入任務模式（MASTER_NOTIFY 開著才私訊主人）；false：私訊 task 才開始
-    TASK_HOME_COMMAND: '/warp HIRO_QQX_2', // 任務完成、發完獎後回家待命的指令
+    TASK_HOME_COMMAND: null,               // 任務完成、發完獎後回家待命的指令；沒寫就用 WARP_BASE_COMMAND
     SET_HOME_COMMAND: '/sethome',          // 私訊 sethome 時 BOT 送出的指令（後面接 home 名稱）
-    HOME_COMMAND: '/homes',                 // 傳送到 home 的指令，回報時組成 tasks.js 可用的 cmd
+    HOME_COMMAND: '/homes',                // 傳送到 home 的指令，回報時組成 tasks.js 可用的 cmd
+    // tasks.js 用到的自己的傳送點（寫在 config.local.js）。沒填的地點，用到它的任務會直接 /qskip 跳過
+    TASK_PLACES: {
+        digArea: '',                       // 挖方塊的地方（破壞 鵝卵石、破壞 任何方塊、破壞 泥土），例如 '/warp 某處'
+        cobbleHome: '',                    // 鵝卵石出料口旁邊的 home（合成物品時消耗 鵝卵石），例如 '/homes stone'
+        animalArea: ''                     // 放「釣竿飼料區」箱子的地方（釣魚、繁殖），例如 '/warp 某處'
+    },
 
-    // 自動合成（私訊或控制台：make 中繼器 256；不寫數量做到材料用完）：先看附近有沒有「HIRO_NAGA 合成區」告示牌，
+    // 挖土模式背包滿了，雜物丟到哪裡（傳送過去丟完再 /back）；沒寫就用 WARP_BASE_COMMAND
+    TOSS_WARP_COMMAND: null,
+
+    // 自動合成（私訊或控制台：make 中繼器 256；不寫數量做到材料用完）：先看附近有沒有「SIGN_OWNER 合成區」告示牌，
     // 有就開工，沒有就依序送 STATION_COMMANDS 傳送到合成區（wait 是送出後等幾秒）。從告示牌箱子拿剛好夠的材料，
-    // 合成後放進成品箱，一輪一輪做。箱子上的告示牌只要包含下面的字（石頭、紅石…），不用寫 HIRO_NAGA。
+    // 合成後放進成品箱，一輪一輪做。箱子上的告示牌只要包含下面的字（石頭、紅石…），不用寫擁有者。
     // 中繼器以外的物品（make 儲物箱 64、make chest）照遊戲配方做：告示牌寫材料的中文全名或英文 ID（例如 橡木材、oak_planks），
     // BOT 每輪先掃描合成區的告示牌，材料都有箱子才開工，不然回覆缺哪些材料
     // 3×3 合成直接點合成區放的工作台（BOT 附近 8 格內）；合成區沒放工作台才用身上的隨身工作台（沒有會從材料箱拿）
     MAKE: {
         STATION_SIGN: '合成區',              // 合成區的告示牌（不用貼在箱子上，附近 16 格內看得到就好）
-        STATION_COMMANDS: [
-            { cmd: '/warp HIRO_QQX_2', wait: 7 },
-            { cmd: '/homes CRAFT', wait: 7 }
-        ],
+        STATION_COMMANDS: null,              // 傳送到合成區的指令；沒寫就只送 WARP_BASE_COMMAND
         OUTPUT_SIGN: '成品',
         MATERIAL_SIGNS: { stone: '石頭', redstone: '紅石', stick: '木棒' },
         ROUND_MAX: 128                       // 一輪最多做幾個（背包空間不夠會自動少做）
@@ -30,34 +41,31 @@ module.exports = {
 
     // 受傷撤退（保護不能死的帳號）：開著時只要掉一次血，就停下手邊的事 → warp 回基地 → 任務模式再 /qskip 跳過
     // → 吃到飽食度滿、血回滿 → 繼續原本在做的事（任務、挖土、建築）。身上沒吃的會去裝備區箱子拿牛排。
-    // 用控制台開的 BOT 照 bots.js 的 retreatOnDamage 決定開不開（沒寫才看這裡的 enabled）
+    // 用控制台開的 BOT 照 BOTS 的 retreatOnDamage 決定開不開（沒寫才看這裡的 enabled）
     DAMAGE_RETREAT: {
         enabled: false,
-        warp: '/warp HIRO_QQX_2',
+        warp: null,                        // 撤退回去的地方；沒寫就用 WARP_BASE_COMMAND
         escape: '/rtp',                    // 回基地前先隨機傳送離開危險的地方（虛空、怪、岩漿…）；'' 就不送
         qskip: true,
         healWaitMaxMs: 5 * 60 * 1000       // 等血回滿最多等這麼久，超過就照樣出發
     },
 
-    // 告示牌需同時包含擁有者與關鍵字，才會被視為對應的箱子
-    SIGN_OWNER: 'HIRO_NAGA',
+    // 告示牌需同時包含擁有者與關鍵字，才會被視為對應的箱子（擁有者通常寫 BOT 的帳號，寫在 config.local.js；'' 代表不用寫擁有者）
+    SIGN_OWNER: '',
     STORAGE_SIGN_KEYWORD: '倉儲區',
     SUPPLY_SIGN_KEYWORD: '裝備區',
     TASK_SUPPLY_SIGN_KEYWORD: '釣竿飼料區', // 任務 take 步驟預設去拿東西的箱子（釣竿、飼料）
 
     // 建築模式（私訊 bp）：照 Litematica 投影蓋，程式在 src/build
     BUILD: {
-        // Litematica 設定資料夾（遊戲的 .minecraft/config/litematica），裡面記著投影擺在哪
-        LITEMATICA_CONFIG_DIR: 'H:\\GAME\\minecraft-正服\\啟動器\\PrismLauncher-Windows-MinGW-w64-Portable-10.0.2\\instances\\1.21.11\\minecraft\\config\\litematica',
+        // Litematica 設定資料夾（遊戲的 .minecraft/config/litematica），裡面記著投影擺在哪（寫在 config.local.js）
+        LITEMATICA_CONFIG_DIR: '',
         LITEMATICA_WORLD: 'jp.mcfallout.net', // Litematica 設定檔名裡的伺服器名稱（litematica_這段_dim_….json）
         // 材料站：warp 過去 BOT 會站在 standY，找 markerY 那層的樣品方塊，同一個 x、z 的 boxY 是放那種材料的界伏盒
-        MATERIAL_STATION: { warp: '/warp HIRO_QQX', standY: 46, markerY: 40, boxY: 45 },
+        MATERIAL_STATION: { warp: '', standY: 46, markerY: 40, boxY: 45 },
         // 從材料站回到藍圖那裡的指令，依序送出，wait 是送出後等幾秒；空的話要主人用 /tpahere 帶 BOT 過去
-        // 例：[{ cmd: '/warp 某個傳送點', wait: 7 }, { cmd: '/homes 某個home', wait: 5 }]
-        SITE_COMMANDS: [
-            { cmd: '/ts 97', wait: 10 },         // 切換到分流 97（換分流比一般傳送久，多等一點）
-            { cmd: '/homes HIRO_NAGA', wait: 7 } // 藍圖就在這個 home 旁邊
-        ],
+        // 例：[{ cmd: '/ts 97', wait: 10 }, { cmd: '/homes 某個home', wait: 7 }]（換分流比一般傳送久，多等一點）
+        SITE_COMMANDS: [],
         // 到工地後確保領地安全模式開著（不生怪）。/csafe 是開關切換：回覆含 offText 代表剛被關掉，會再送一次
         SAFE_MODE: { cmd: '/csafe', keyword: '安全模式', onText: '已開啟', offText: '已關閉', replyWaitMs: 4000 },
         // 飛不過去時切觀察者模式穿牆的指令（開關切換；一樣消耗飛行時間，只在卡住時用）
@@ -80,8 +88,21 @@ module.exports = {
     BOT_OPTIONS: {
         host: 'jp.mcfallout.net', // 台灣主站：mcfallout.net
         port: 25565,
-        username: 'HIRO_NAGA',
+        username: '',             // BOT 的遊戲帳號（寫在 config.local.js）
         auth: 'microsoft',
         version: '1.20.4'
-    }
-};
+    },
+
+    // 控制台（啟動控制台.bat）要開哪些 BOT：最多兩個，每個一個分頁。改完重開控制台才會生效。
+    //   id：分頁代號（英文、數字），不能重複
+    //   username：遊戲帳號；第一個不寫就用 BOT_OPTIONS.username
+    //   autoStart：打開控制台時自動啟動；false 的話到分頁按「啟動 BOT」
+    //   retreatOnDamage：true 的話只要掉一次血就回基地（任務 /qskip）、吃飽回滿血再出發，保護不能死的帳號；
+    //                    不寫就照 DAMAGE_RETREAT.enabled
+    // 其他設定（主人 ID、伺服器、tasks.js、箱子告示牌）兩個 BOT 共用。
+    // 記錄檔：第一個 BOT 照舊寫在 logs/，第二個寫在 logs/帳號名稱/。
+    // 第二個帳號第一次啟動要微軟登入：分頁上方會顯示網址和代碼，之後會記住。
+    BOTS: [
+        { id: 'main', autoStart: true }
+    ]
+});

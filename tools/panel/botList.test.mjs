@@ -14,7 +14,7 @@ test("resolveBotList：第一個沒寫帳號用 config.js 的；第二個記錄�
   ]);
 });
 
-test("resolveBotList：沒有 bots.js 就開 config.js 的帳號；寫錯的略過並說明", () => {
+test("resolveBotList：沒寫 BOTS 就開 BOT_OPTIONS 的帳號；寫錯的略過並說明", () => {
   assert.deepStrictEqual(resolveBotList(undefined, options).bots.map((b) => b.username), ["HIRO_NAGA"]);
   const { bots, errors } = resolveBotList([
     { id: "main" },

@@ -25,7 +25,7 @@ function cacheFilesFor(username, dir) {
 /**
  * BOT 的 error 事件：是「這個微軟帳號沒有 Java 版」就印說明、刪掉登入快取，回傳 true。
  * @param {Error} err
- * @param {string} username bots.js／config.js 的帳號名稱（只拿來當快取的名字，真正登入哪個帳號看輸入代碼時的微軟帳號）
+ * @param {string} username config 的 BOTS／BOT_OPTIONS 帳號名稱（只拿來當快取的名字，真正登入哪個帳號看輸入代碼時的微軟帳號）
  * @param {string|null} [dir]
  */
 function handleAuthError(err, username, dir = defaultCacheDir()) {

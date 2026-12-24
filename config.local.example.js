@@ -1,0 +1,41 @@
+// 自己的設定範本：複製這個檔案、改名成 config.local.js，把下面的「你的…」換成自己的資料。
+// config.local.js 不會進 git（帳號、基地位置不會被分享出去）。
+// 這裡有寫的欄位會蓋過 config.js 的預設值，沒寫的照預設值；其他可以改的設定看 config.js 的說明。
+// 微軟帳號不用寫：第一次啟動時小黑窗（或控制台）會給一個網址和代碼，用瀏覽器登入就好，之後會記住。
+module.exports = {
+    // ===== 一定要填 =====
+    MY_MASTER_ID: '你的主帳號ID',          // 你的主要遊戲 ID：BOT 只聽這個人的私訊
+    WARP_BASE_COMMAND: '/warp 你的基地',   // 回基地的指令（任務回家、存倉、補裝備、受傷撤退都會用）
+    BOT_OPTIONS: {
+        username: '你的BOT帳號'            // BOT 用的遊戲帳號
+    },
+
+    // ===== 箱子告示牌 =====
+    // 倉儲區、裝備區、釣竿飼料區的告示牌要同時寫「擁有者」和區域名稱，例如兩行寫「你的BOT帳號」「裝備區」
+    SIGN_OWNER: '你的BOT帳號',
+
+    // ===== 用到才填（不填也能跑） =====
+    // tasks.js 裡用到自己傳送點的任務；沒填的地點，那幾個任務會直接 /qskip 跳過
+    TASK_PLACES: {
+        digArea: '',                       // 挖方塊的地方，例如 '/warp 某處'
+        cobbleHome: '',                    // 鵝卵石出料口旁邊的 home，例如 '/homes stone'
+        animalArea: ''                     // 放「釣竿飼料區」箱子的地方
+    },
+    // TOSS_WARP_COMMAND: '/warp 丟垃圾的地方', // 挖土背包滿了去哪裡丟雜物（沒寫就回基地丟）
+
+    // 自動合成：傳送到合成區的指令（沒寫就只送 WARP_BASE_COMMAND）
+    // MAKE: { STATION_COMMANDS: [{ cmd: '/warp 你的基地', wait: 7 }, { cmd: '/homes 合成區的home', wait: 7 }] },
+
+    // 建築模式（bp）：Litematica 設定資料夾、材料站、回工地的指令
+    // BUILD: {
+    //     LITEMATICA_CONFIG_DIR: 'C:\\Users\\你\\AppData\\Roaming\\.minecraft\\config\\litematica',
+    //     MATERIAL_STATION: { warp: '/warp 材料站' },
+    //     SITE_COMMANDS: [{ cmd: '/homes 工地', wait: 7 }]
+    // },
+
+    // 控制台要開哪些 BOT（最多兩個）；第二個帳號把 // 拿掉再改帳號
+    BOTS: [
+        { id: 'main', autoStart: true },
+        // { id: 'bot2', username: '第二個帳號', autoStart: false, retreatOnDamage: true },
+    ]
+};

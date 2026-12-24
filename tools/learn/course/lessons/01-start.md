@@ -10,7 +10,7 @@
 
 | 名詞 | 意思 |
 |---|---|
-| 主人 | 你的遊戲 ID（`config.js` 的 `MY_MASTER_ID`），只有主人的私訊會被當成指令 |
+| 主人 | 你的遊戲 ID（`config.local.js` 的 `MY_MASTER_ID`），只有主人的私訊會被當成指令 |
 | 小黑窗 | 執行 BOT 的命令列視窗，所有紀錄都印在這裡 |
 | 挖土模式 | 傳送到野外挖泥土，背包滿就回基地存倉、缺工具就補給 |
 | 任務模式 | 讀右邊的側邊欄，自動接任務、照 `tasks.js` 做事、領獎、回家待命 |
@@ -70,7 +70,8 @@ why: 兩種模式互斥。task 指令會先停掉挖土主循環，再啟動任�
 ## 根目錄：你會手動改的東西
 ```
 index.js        入口：建立 BOT、事件、斷線重連
-config.js       設定：帳號、主人、伺服器、傳送指令…
+config.js       共用的預設設定（大家一樣，進 git）
+config.local.js 自己的設定：帳號、主人、基地、傳送點…（不進 git）
 tasks.js        任務規則：遇到什麼任務做什麼
 啟動BOT.bat     雙擊啟動
 src/            程式本體（下面分四塊）
@@ -78,7 +79,7 @@ docs/           維護文件
 tools/learn/    這個教學網站
 ```
 
-**平常只需要改 `config.js` 和 `tasks.js`**，所以它們放在最外面。
+**平常只需要改 `config.local.js` 和 `tasks.js`**，所以它們放在最外面。`config.js` 是大家共用的預設值，想改哪一項就在 `config.local.js` 寫同名的欄位蓋過去。
 
 ## src/ 的四塊
 | 資料夾 | 放什麼 | 對應的工作 |
@@ -100,18 +101,18 @@ why: 任務步驟由 src/task/steps.js 執行；如果「丟物品」的底層�
 
 ```quiz
 q: 伺服器換了回基地的傳送點，要改哪裡？
-* config.js 的 WARP_BASE_COMMAND（任務模式回家另外看 TASK_HOME_COMMAND）
+* config.local.js 的 WARP_BASE_COMMAND（任務回家、受傷撤退沒另外寫就跟著它）
 - src/mining/fsm.js
 - tasks.js
-why: 會變動的值都集中在 config.js，程式裡不寫死。
+why: 每個人不一樣的值都集中在 config.local.js，程式和 tasks.js 只用名字（例如 tasks.js 的 BASE），不寫死。
 ```
 
 ## 設定檔長怎樣
 ```code
-file: config.js
+file: config.local.example.js
 from: MY_MASTER_ID
-to: TASK_HOME_COMMAND
-note: 上面是挖土用的傳送指令，下面兩行是任務模式的設定。改了 `config.js` 要**重開 BOT** 才會生效（只有 `tasks.js` 會自動更新）。
+to: SIGN_OWNER
+note: 這是給新使用者的範本：複製成 `config.local.js` 再把「你的…」換掉。只要寫跟預設值不一樣的欄位，其他照 `config.js`。改了要**重開 BOT** 才會生效（只有 `tasks.js` 會自動更新）。
 ```
 
 # js | 讀得懂的最少 JavaScript

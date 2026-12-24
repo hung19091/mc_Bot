@@ -43,7 +43,7 @@ function findBorrowChest(bot, { chest: chestPos, sign } = {}) {
  * - first：照 names 的順序，只拿箱子裡有的第一種（例如劍從最好的排到最差，拿一把最好的）
  * - optional：箱子裡沒有（或找不到箱子）就不拿，任務照常進行；沒寫的話丟出錯誤（步驟失敗，1 分鐘後重來）
  * - skipIfHave：身上已經有其中一種就不開箱，但一樣記下這個箱子，結束後把身上這些物品還進去
- * - via：要開箱時才送出的傳送指令（例如 /warp HIRO_QQX_2）；搭配 skipIfHave，身上已經有就連傳送都省掉，
+ * - via：要開箱時才送出的傳送指令（例如 /warp 你的基地）；搭配 skipIfHave，身上已經有就連傳送都省掉，
  *   歸還時再用它傳送過去、靠告示牌找箱子
  * @param {import('mineflayer').Bot} bot
  * @param {{names: string[], chest?: number[], sign?: string, count?: number, first?: boolean, optional?: boolean, skipIfHave?: boolean, via?: string, warp?: string|null}} options

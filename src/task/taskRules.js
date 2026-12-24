@@ -167,7 +167,7 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
                     if (step[key] !== undefined && typeof step[key] !== 'boolean') errors.push(`${stepLabel} ${key} 要寫 true 或 false`);
                 }
                 if (step.via !== undefined && !(typeof step.via === 'string' && step.via.startsWith('/'))) {
-                    errors.push(`${stepLabel} via 要寫傳送指令，例如 '/warp HIRO_QQX_2'`);
+                    errors.push(`${stepLabel} via 要寫傳送指令，例如 '/warp 你的基地'`);
                 }
                 if (step.sign !== undefined && !(typeof step.sign === 'string' && step.sign.trim())) {
                     errors.push(`${stepLabel} sign 要寫告示牌上的關鍵字，例如 '釣竿飼料區'`);

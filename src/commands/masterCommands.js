@@ -188,7 +188,7 @@ const WARP_NAME_PATTERN = /^[A-Za-z0-9_\-.]{1,32}$/;
  */
 function warpTo(bot, name) {
   if (!name) {
-    replyMaster(bot, '用法：wp 名稱，例如 wp HIRO_NAGA。');
+    replyMaster(bot, '用法：wp 名稱，例如 wp 玩家名稱_2。');
     return;
   }
   if (!WARP_NAME_PATTERN.test(name)) {

@@ -128,7 +128,7 @@ note: 先放 `MAKE_DEFAULTS`，再放 config.js 的 `MAKE`。`MATERIAL_SIGNS` �
 ```code
 file: src/core/damageRetreat.js
 at: function retreatSettings
-note: 同一招再疊一層：程式預設 → config.js → 控制台給的環境變數（bots.js 每個 BOT 分開設）。越後面越優先。
+note: 同一招再疊一層：程式預設 → config.js → config.local.js（自己的值，見 [[src/core/configLoader.js]] 的 deepMerge）→ 控制台給的環境變數（BOTS 每個 BOT 分開設）。越後面越優先。
 ```
 
 ```quiz
@@ -333,7 +333,7 @@ note: 第一份進隊伍時才排一次計時器；計時器到了把整隊一�
 ```code
 file: tools/panel/panel.test.mjs
 at: function startPanel
-note: 用環境變數換掉 BOT 程式、bots.js、連接埠（隨機，避免撞到你開著的控制台）。`t.after` 保證測完一定把它關掉，不會留下背景程式。
+note: 用環境變數換掉 BOT 程式、BOT 清單、連接埠（隨機，避免撞到你開著的控制台）。`t.after` 保證測完一定把它關掉，不會留下背景程式。
 ```
 
 ```code

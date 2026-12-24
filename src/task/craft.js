@@ -4,7 +4,7 @@
 //
 // whenFull: true 等背包全滿、或身上材料已經夠任務還差的量（側邊欄「消耗 玄武岩 0 / 256」）才合成（一次合一大批）；away: '/back' 合成前先送這個指令離開出料口，
 // 合成完再送一次回來（/back 來回）。去、回要用不同指令時加 back：
-// away: '/warp HIRO_QQX_2', back: '/back' → 傳送回基地合成，合成完 /back 回到出料口。素材流得很快時，邊流進來邊合成會讓背包塞滿、熔爐沒地方放，合成一直失敗。
+// away: '/warp 你的基地', back: '/back' → 傳送回基地合成，合成完 /back 回到出料口。素材流得很快時，邊流進來邊合成會讓背包塞滿、熔爐沒地方放，合成一直失敗。
 const config = require('../../config');
 const { sleep, errorMessage } = require('../core/utils');
 const { craftAll } = require('./harvest');

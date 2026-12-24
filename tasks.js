@@ -38,7 +38,7 @@
 //   { craft: 'polished_basalt' }                  原地合成：站著不動，素材送到身邊自動撿起，夠了就用背包 2×2 合成，直到任務結束
 //                                                 3×3 配方（例如 furnace）要身上有工作台：拿著工作台 Shift + 左鍵開隨身工作台合成（前面用 take 借）
 //                                                 whenFull: true 背包撿滿、或材料夠任務還差的量才合成；away: '/back' 合成前送這個指令離開出料口、合成完再送一次回來
-//                                                 去、回不同指令再加 back：away: '/warp HIRO_QQX_2', back: '/back'（回基地合成，合成完 /back 回出料口）
+//                                                 去、回不同指令再加 back：away: BASE, back: '/back'（回基地合成，合成完 /back 回出料口）
 //                                                 （前面用 stay 站好位置；不用工作台的配方才行）
 //   { store: true }                               回基地把身上雜物存進倉儲箱（工具、牛排、釣竿留在身上）
 //                                                 只適合放在最前面（出發前清背包）。任務完成後存倉請在規則寫 storeAfter: true，
@@ -56,7 +56,7 @@
 //                                                 食物：牛／羊／山羊／哞菇 小麥，豬 胡蘿蔔／馬鈴薯／甜菜根，雞 種子，兔子 胡蘿蔔…
 //                                                 path: [[x1, y, z1], [x2, y, z2]] 動物排成長排時用：先走到起點，沿路線直走來回，
 //                                                 每 3 格停下來把左右夠得到的都餵一輪，走到底就掉頭（可寫多個點轉彎）
-//   { take: ['fishing_rod'] }                     從附近告示牌寫著「HIRO_NAGA 釣竿飼料區」的箱子拿這些物品，有多少拿多少；
+//   { take: ['fishing_rod'] }                     從附近告示牌寫著「擁有者 釣竿飼料區」的箱子（擁有者是 config 的 SIGN_OWNER）拿這些物品，有多少拿多少；
 //                                                 任務結束後自動放回同一個箱子（用掉的就算了）。
 //                                                 換告示牌：sign: '飼料區'；直接指定箱子：chest: [x, y, z]；
 //                                                 只拿幾個：count: 3（每種物品各拿這麼多）
@@ -71,12 +71,19 @@
 // 小技巧：自己站到要讓 BOT 站的格子、面向要看的方向，私訊 BOT「here」，
 //        小黑窗會印出一行 goto 設定可以直接貼進來（BOT 要看得到你）。
 
+// 自己的基地和傳送點寫在 config.local.js（WARP_BASE_COMMAND、TASK_PLACES），這裡用名字代替，分享給別人也不用改這個檔
+const config = require('./config');
+const BASE = config.WARP_BASE_COMMAND; // 回基地（裝備區、合成）
+const PLACES = config.TASK_PLACES || {};
+// 用到自己傳送點的任務：config.local.js 沒填這個地點，就改成直接 /qskip 跳過（免得整份 tasks.js 讀不進來）
+const ifPlace = (place, rule) => (place ? rule : { match: rule.match, skip: true });
+
 // 狩獵任務開頭：身上已經有劍就直接去打；沒有才傳送到裝備區拿一把最好的劍（裝備區也沒有就空手打）。
 // 抽獎發完後，身上的劍會自動傳送回裝備區歸還（包括本來就帶在身上的）
 const TAKE_SWORD = [
     {
         take: ['netherite_sword', 'diamond_sword', 'iron_sword', 'stone_sword', 'golden_sword', 'wooden_sword'],
-        sign: '裝備區', via: '/warp HIRO_QQX_2', first: true, optional: true, skipIfHave: true
+        sign: '裝備區', via: BASE, first: true, optional: true, skipIfHave: true
     }
 ];
 
@@ -133,15 +140,15 @@ module.exports = [
             { goto: [-8623, 100, 2218], face: [-90, 32.3] },
             { stay: [-8617, 100, 2218], face: [-87.2, 50.6] },  // 站在這格不動，被推開會踏回來
             // 撿材料撿到背包全滿，再 /warp 回基地合成，合成完 /back 回來繼續撿，直到任務結束
-            { craft: 'polished_basalt', whenFull: true, away: '/warp HIRO_QQX_2', back: '/back' }
+            { craft: 'polished_basalt', whenFull: true, away: BASE, back: '/back' }
         ]
     },
-    {
+    ifPlace(PLACES.digArea, {
         match: '破壞 鵝卵石',
         steps: [
-            { cmd: '/warp HIRO_QQX_3', wait: 5 }
+            { cmd: PLACES.digArea, wait: 5 }
         ]
-    },
+    }),
     {
         match: '破壞 石頭',
         steps: [
@@ -155,33 +162,33 @@ module.exports = [
         storeAfter: true,  // 任務完成、抽獎發完才回基地存倉
         steps: [
             { store: true },
-            { take: ['crafting_table'], sign: '裝備區', via: '/warp HIRO_QQX_2', first: true, skipIfHave: true },
-            { cmd: '/warp HIRO_NAGA', wait: 5 },
-            // 從告示牌寫「HIRO_NAGA／鵝卵石」的箱子，照任務還差多少拿鵝卵石（補成整組，多的結束後還回去）
+            { take: ['crafting_table'], sign: '裝備區', via: BASE, first: true, skipIfHave: true },
+            { cmd: PLACES.animalArea, wait: 5 },
+            // 從告示牌寫「擁有者／鵝卵石」的箱子，照任務還差多少拿鵝卵石（補成整組，多的結束後還回去）
             { take: ['cobblestone'], sign: '鵝卵石', count: 'task' },
             { craft: 'furnace' }  // 原地合成熔爐，直到任務結束
         ]
     },
     */
-    {
+    ifPlace(PLACES.cobbleHome, {
         match: '合成物品時消耗 鵝卵石',
         storeAfter: true,  // 任務完成、抽獎發完才回基地存倉
         steps: [
             { store: true },
             // 熔爐要 3×3 合成：先去裝備區借工作台（身上有就不拿），手拿工作台 Shift + 左鍵就能原地合成，抽獎發完自動還回去
-            { take: ['crafting_table'], sign: '裝備區', via: '/warp HIRO_QQX_2', first: true, skipIfHave: true },
+            { take: ['crafting_table'], sign: '裝備區', via: BASE, first: true, skipIfHave: true },
             { cmd: '/warp Renwei123_4', wait: 5 },
-            { cmd: '/homes stone', wait: 5 },
+            { cmd: PLACES.cobbleHome, wait: 5 },
             // 撿鵝卵石撿到背包全滿，再 /back 離開出料口（回到上一個位置）合成熔爐，合成完 /back 回來繼續撿，直到任務結束
-            { craft: 'furnace', whenFull: true, away: '/warp HIRO_QQX_2' }
+            { craft: 'furnace', whenFull: true, away: BASE }
         ]
-    },
-    {
+    }),
+    ifPlace(PLACES.digArea, {
         match: '破壞 任何方塊',
         steps: [
-            { cmd: '/warp HIRO_QQX_3', wait: 5 }
+            { cmd: PLACES.digArea, wait: 5 }
         ]
-    },
+    }),
     {
         match: '破壞 終界石',
         storeAfter: true,  // 任務完成、抽獎發完才回基地存倉
@@ -202,16 +209,16 @@ module.exports = [
             { dig: ['end_stone'], radius: 16, maxDepth: 1, craft: 'end_stone_bricks', rtp: true }  // 每湊滿 4 個就合成終界石磚
         ]
     },
-    {
+    ifPlace(PLACES.digArea, {
         match: '破壞 泥土',
         storeAfter: true,  // 任務完成、抽獎發完才回基地存倉
         steps: [
             { store: true },                       // 先回基地存掉雜物
-            { cmd: '/warp HIRO_QQX_3', wait: 5 },
+            { cmd: PLACES.digArea, wait: 5 },
             { cmd: '/rtp', wait: 10 },             // 隨機傳送
             { dig: ['dirt'], radius: 16, maxDepth: 3, rtp: true }
         ]
-    },
+    }),
     {
         match: '破壞 地獄石',
         storeAfter: true,  // 任務完成、抽獎發完才回基地存倉
@@ -399,7 +406,7 @@ module.exports = [
         match: '成熟收穫 蒼白垂絲',
         steps: [
             // 蒼白垂絲要剪刀剪才會掉落（BOT 是 1.20.4，看到的名稱是 hanging_roots）：先去裝備區拿剪刀（身上有就不拿）
-            { take: ['shears'], sign: '裝備區', via: '/warp HIRO_QQX_2', first: true, skipIfHave: true },
+            { take: ['shears'], sign: '裝備區', via: BASE, first: true, skipIfHave: true },
             { cmd: '/warp yuan_1217', wait: 5 },
             { goto: [7745, 95, -2547], face: [178.6, -2.8] },
             { harvest: ['hanging_roots'], fixed: true, tool: 'shears' }  // 定點採集，固定拿剪刀剪
@@ -557,7 +564,7 @@ module.exports = [
         match: '成熟收穫 藤蔓',
         steps: [
             // 藤蔓要剪刀剪才會掉落：先去裝備區拿剪刀（身上有就不拿），抽獎發完自動還回去
-            { take: ['shears'], sign: '裝備區', via: '/warp HIRO_QQX_2', first: true, skipIfHave: true },
+            { take: ['shears'], sign: '裝備區', via: BASE, first: true, skipIfHave: true },
             { cmd: '/warp Brianch_3', wait: 5 },
             { goto: [7061, 63, -845], face: [-180, 15.5] },
             { goto: [7062, 63, -852], face: [-180, 23.9] },
@@ -603,28 +610,28 @@ module.exports = [
             { cmd: '/warp ILSinon_2', wait: 5 }
         ]
     },
-    // 釣魚、繁殖共用 /warp HIRO_NAGA 的傳送點與「HIRO_NAGA 釣竿飼料區」箱子；傳送後原地不動
-    {
+    // 釣魚、繁殖共用 TASK_PLACES.animalArea 的傳送點與「擁有者 釣竿飼料區」箱子；傳送後原地不動
+    ifPlace(PLACES.animalArea, {
         match: '釣',               // 側邊欄寫「釣魚」或「釣起」都吃得到
         storeAfter: true,          // 釣到的雜物回基地存倉（釣竿已先放回箱子）
         steps: [
-            { cmd: '/warp HIRO_NAGA', wait: 5 },
+            { cmd: PLACES.animalArea, wait: 5 },
             { take: ['fishing_rod'], skipIfHave: true },  // 身上沒釣竿才開箱拿；結束後身上的釣竿都還回箱子
             { cmd: '/warp Gardnc', wait: 5 },
             { goto: [2720, 69, 8231], face: [88.6, 23.9] },
             { fish: true }              // 沒寫 face：自動找附近的水面拋竿
         ]
-    },
-    {
+    }),
+    ifPlace(PLACES.animalArea, {
         match: '繁殖',
         steps: [
-            { cmd: '/warp HIRO_NAGA', wait: 5 },
+            { cmd: PLACES.animalArea, wait: 5 },
             // 羊吃小麥：一胎餵 2 個，失敗（冷卻中、到上限）也會吃掉，所以每隻算 4 個；24 隻拿 128 個
             // 身上已經夠就不開箱，結束後剩的放回箱子
             { take: ['wheat'], count: 'task', per: 4 },
             { breed: ['sheep'], path: [[-2001, 36, 4562], [-2001, 36, 4591]] }
         ]
-    },
+    }),
 
     // ===== 教學任務：原地待著 =====
     { match: '宣告領地', idle: true },

@@ -2,8 +2,8 @@
 //   node tools/panel/serve.mjs            啟動 BOT 並打開瀏覽器（或直接雙擊根目錄的「啟動控制台.bat」）
 //   node tools/panel/serve.mjs --no-open  只啟動，不開瀏覽器
 // 不需要安裝任何套件。BOT 的輸出照樣印在這個小黑窗（備用），也照樣寫進 logs/日期.txt（BOT 自己寫）。
-// 要開哪些 BOT 寫在根目錄的 bots.js（最多兩個，每個一個分頁）。
-// 環境變數（測試用）：PANEL_PORT 連接埠、PANEL_BOT_SCRIPT 換成別的 BOT 程式、PANEL_BOTS_FILE 換成別的 bots.js、
+// 要開哪些 BOT 寫在 config.local.js 的 BOTS（最多兩個，每個一個分頁）。
+// 環境變數（測試用）：PANEL_PORT 連接埠、PANEL_BOT_SCRIPT 換成別的 BOT 程式、PANEL_BOTS_FILE 換成別的 BOT 清單檔、
 // PANEL_NO_AUTOSTART=1 不自動啟動 BOT。
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -31,7 +31,7 @@ const PANEL = {
 
 const STATIC = { "/": ["index.html", "text/html"], "/style.css": ["style.css", "text/css"], "/app.js": ["app.js", "text/javascript"] };
 
-const warnings = []; // bots.js 寫錯的地方，網頁上方也會顯示
+const warnings = []; // BOTS 設定寫錯的地方，網頁上方也會顯示
 
 /** 背包畫面的物品中文名稱和圖示，讀自己電腦上的遊戲檔；找不到就顯示英文 id。 */
 function loadGameAssets() {
@@ -54,25 +54,26 @@ function loadGameAssets() {
 }
 const gameAssets = loadGameAssets();
 
-/** 讀 bots.js：要開哪些 BOT（最多兩個）。寫錯的略過並提醒；一個都不對就用 config.js 的帳號開一個。 */
+/** 讀要開哪些 BOT（config.js／config.local.js 的 BOTS，最多兩個）。寫錯的略過並提醒；一個都不對就用 BOT_OPTIONS 的帳號開一個。 */
 function loadBotList() {
   let defaultUsername = "BOT";
-  try {
-    defaultUsername = require(join(ROOT, "config.js")).BOT_OPTIONS.username;
-  } catch {
-    // config.js 讀不到就用預設名稱，BOT 程式自己會報錯
-  }
-  const file = process.env.PANEL_BOTS_FILE || join(ROOT, "bots.js");
   let entries;
   try {
-    entries = require(file);
+    const config = require(join(ROOT, "config.js"));
+    defaultUsername = config.BOT_OPTIONS.username || "BOT";
+    entries = config.BOTS;
+    warnings.push(...(config.CONFIG_PROBLEMS || [])); // 還沒設定好的地方，網頁上方也會顯示
   } catch (err) {
-    if (err.code !== "MODULE_NOT_FOUND") warnings.push(`bots.js 讀不出來（${err.message}），先用 config.js 的帳號開一個 BOT`);
+    // config.js 讀不到就用預設名稱，BOT 程式自己會報錯
+    warnings.push(`config.js 讀不出來（${err.message}），先開一個 BOT`);
   }
+  if (process.env.PANEL_BOTS_FILE) entries = require(process.env.PANEL_BOTS_FILE); // 測試用：換成別的 BOT 清單
   const script = process.env.PANEL_BOT_SCRIPT || join(ROOT, "index.js");
   let { bots, errors } = resolveBotList(entries, { defaultUsername, root: ROOT, script });
   warnings.push(...errors);
   if (bots.length === 0) ({ bots } = resolveBotList(undefined, { defaultUsername, root: ROOT, script }));
+  // 還沒填 BOT 帳號：不自動啟動用預設名稱的 BOT（登入一定失敗），等填好 config.local.js 再按啟動
+  for (const bot of bots) if (bot.username === "BOT") bot.autoStart = false;
   for (const text of warnings) console.log(`⚠️ [控制台] ${text}`);
   return bots;
 }
@@ -341,7 +342,7 @@ server.listen(PANEL.port, "127.0.0.1", () => {
   if (!process.env.PANEL_NO_AUTOSTART) {
     for (const bot of bots.values()) {
       if (bot.autoStart) startBot(bot);
-      else panelLog(bot, `🖥️ [控制台] ${bot.label} 設定成不自動啟動（bots.js autoStart: false），要用時到分頁按「啟動 BOT」`);
+      else panelLog(bot, `🖥️ [控制台] ${bot.label} 設定成不自動啟動（BOTS 設定 autoStart: false），要用時到分頁按「啟動 BOT」`);
     }
   }
   if (!process.argv.includes("--no-open")) {

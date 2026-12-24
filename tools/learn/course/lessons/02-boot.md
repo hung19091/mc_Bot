@@ -98,7 +98,7 @@ note: 規則照順序一條一個 match:，用第幾個 match: 對到行號；�
 ```
 
 ### 同時開兩個 BOT
-要開哪些 BOT 寫在根目錄的 `bots.js`，最多兩個，每個一個分頁。第一個不寫帳號就用 config.js 的；第二個寫 `username`，可以加 `autoStart: false` 打開控制台時先不啟動。其他設定（主人 ID、伺服器、tasks.js、箱子告示牌）兩個共用。
+要開哪些 BOT 寫在 `config.local.js` 的 `BOTS`，最多兩個，每個一個分頁。第一個不寫帳號就用 `BOT_OPTIONS.username`；第二個寫 `username`，可以加 `autoStart: false` 打開控制台時先不啟動。其他設定（主人 ID、伺服器、tasks.js、箱子告示牌）兩個共用。
 
 兩個 BOT 各跑一個 index.js。程式裡有很多「整個程式只有一份」的狀態（挖土、任務、建築進行到哪），放在同一個程式會互相打架；分開跑就不用改它們。控制台啟動時把帳號和記錄檔資料夾用環境變數交給 BOT 程式：第一個照舊寫 `logs/`，第二個寫 `logs/帳號名稱/`；小黑窗每行前面會加帳號名稱。
 
@@ -111,7 +111,7 @@ note: 同一個帳號寫兩次會略過：同帳號開兩個會互相擠下線�
 兩個 BOT 共用同一批箱子（裝備區、倉儲區、釣竿飼料區），同時去拿同一把工具時，晚到的可能拿不到；需要的話在箱子裡多放幾份。
 
 ### 受傷撤退（保護不能死的帳號）
-bots.js 裡寫 `retreatOnDamage: true` 的 BOT（或 config.js 的 `DAMAGE_RETREAT.enabled`），只要掉一次血就停下手邊的事、傳送回基地；在任務模式的話再送 `/qskip` 跳過這個任務。接著吃到飽食度滿、等血回滿（身上沒吃的會去裝備區拿牛排），再繼續原本在做的事。控制台分頁這段時間顯示「撤退」。
+`BOTS` 裡寫 `retreatOnDamage: true` 的 BOT（或 `DAMAGE_RETREAT.enabled`），只要掉一次血就停下手邊的事、傳送回基地；在任務模式的話再送 `/qskip` 跳過這個任務。接著吃到飽食度滿、等血回滿（身上沒吃的會去裝備區拿牛排），再繼續原本在做的事。控制台分頁這段時間顯示「撤退」。
 
 ```code
 file: src/core/damageRetreat.js

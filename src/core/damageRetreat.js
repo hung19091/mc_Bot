@@ -1,4 +1,4 @@
-// 受傷撤退（保護本尊帳號，config.DAMAGE_RETREAT / bots.js 的 retreatOnDamage）：
+// 受傷撤退（保護本尊帳號，config.DAMAGE_RETREAT / BOTS 的 retreatOnDamage）：
 // 只要掉一次血就停下手邊的事 → 先 /rtp 隨機傳送離開危險的地方（虛空、怪、岩漿…）→ 傳送回基地 → 任務模式送 /qskip 跳過 → 吃到飽食度滿、血回滿 → 繼續原本在做的事。
 // 停下、恢復哪個模式由 index.js 傳進來的 pauseActivity 決定，這裡只管撤退流程。
 const config = require('../../config');
@@ -27,7 +27,7 @@ const RETREAT_TIMING = {
 // 吃了有壞處（中毒、飢餓、亂傳送）的食物不吃
 const BAD_FOODS = new Set(['rotten_flesh', 'spider_eye', 'poisonous_potato', 'pufferfish', 'chorus_fruit', 'suspicious_stew']);
 
-/** config.js 的 DAMAGE_RETREAT 加上控制台給的 MC_BOT_RETREAT_ON_DAMAGE（bots.js 每個 BOT 分開設）。 */
+/** config.js 的 DAMAGE_RETREAT 加上控制台給的 MC_BOT_RETREAT_ON_DAMAGE（BOTS 每個 BOT 分開設）。 */
 function retreatSettings(env = process.env) {
     const settings = { ...RETREAT_DEFAULTS, ...(config.DAMAGE_RETREAT || {}) };
     if (env.MC_BOT_RETREAT_ON_DAMAGE === '1') settings.enabled = true;

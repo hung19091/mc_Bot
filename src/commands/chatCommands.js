@@ -4,7 +4,7 @@ const PRIVATE_MESSAGE_PATTERN = /^\[([A-Za-z0-9_]{1,16}) -> (?:你|您)\]\s*(.*)
 // BOT 自己送出私訊的回顯：「[你 -> 對方] 內容」
 const OWN_MESSAGE_PATTERN = /^\[(?:你|您) -> /;
 
-// 伺服器傳送請求通知，例如 tpahere：「[系統] HIRO_QQX 想要你傳送到 該玩家 的位置」
+// 伺服器傳送請求通知，例如 tpahere：「[系統] 主人ID 想要你傳送到 該玩家 的位置」
 // tpa 預期為同樣開頭（[系統] 玩家 想要...傳送...），公頻訊息無法以「[系統]」開頭偽造。
 const TELEPORT_REQUEST_PATTERN = /^\[系統\] ([A-Za-z0-9_]{1,16}) 想要.*傳送/;
 
