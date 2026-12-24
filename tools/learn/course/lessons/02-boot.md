@@ -98,7 +98,7 @@ note: 規則照順序一條一個 match:，用第幾個 match: 對到行號；�
 ```
 
 ### 同時開兩個 BOT
-要開哪些 BOT 寫在 `config.local.js` 的 `BOTS`，最多兩個，每個一個分頁。第一個不寫帳號就用 `BOT_OPTIONS.username`；第二個寫 `username`，可以加 `autoStart: false` 打開控制台時先不啟動。其他設定（主人 ID、伺服器、tasks.js、箱子告示牌）兩個共用。
+要開哪些 BOT 寫在 `config.local.js` 的 `BOTS`，最多兩個，每個一個分頁。每個都寫 `username`（遊戲帳號），第一個是主要的 BOT，直接開小黑窗時也登入它（程式會把它放進 `BOT_OPTIONS.username`，那裡只留伺服器連線設定）；可以加 `autoStart: false` 打開控制台時先不啟動。其他設定（主人 ID、伺服器、tasks.js、箱子告示牌）兩個共用。
 
 兩個 BOT 各跑一個 index.js。程式裡有很多「整個程式只有一份」的狀態（挖土、任務、建築進行到哪），放在同一個程式會互相打架；分開跑就不用改它們。控制台啟動時把帳號和記錄檔資料夾用環境變數交給 BOT 程式：第一個照舊寫 `logs/`，第二個寫 `logs/帳號名稱/`；小黑窗每行前面會加帳號名稱。
 

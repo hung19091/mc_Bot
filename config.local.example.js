@@ -6,9 +6,14 @@ module.exports = {
     // ===== 一定要填 =====
     MY_MASTER_ID: '你的主帳號ID',          // 你的主要遊戲 ID：BOT 只聽這個人的私訊
     WARP_BASE_COMMAND: '/warp 你的基地',   // 回基地的指令（任務回家、存倉、補裝備、受傷撤退都會用）
-    BOT_OPTIONS: {
-        username: '你的BOT帳號'            // BOT 用的遊戲帳號
-    },
+
+    // 要開哪些 BOT（最多兩個，控制台每個一個分頁）。第一個是主要的 BOT，直接開小黑窗時也是登入這個
+    //   autoStart: false → 打開控制台時先不啟動；retreatOnDamage: true → 掉血就回基地（保護不能死的帳號）
+    // 第二個帳號把 // 拿掉再改帳號
+    BOTS: [
+        { id: 'main', username: '你的BOT帳號', autoStart: true },
+        // { id: 'bot2', username: '第二個帳號', autoStart: false, retreatOnDamage: true },
+    ],
 
     // ===== 箱子告示牌 =====
     // 倉儲區、裝備區、釣竿飼料區的告示牌要同時寫「擁有者」和區域名稱，例如兩行寫「你的BOT帳號」「裝備區」
@@ -32,10 +37,4 @@ module.exports = {
     //     MATERIAL_STATION: { warp: '/warp 材料站' },
     //     SITE_COMMANDS: [{ cmd: '/homes 工地', wait: 7 }]
     // },
-
-    // 控制台要開哪些 BOT（最多兩個）；第二個帳號把 // 拿掉再改帳號
-    BOTS: [
-        { id: 'main', autoStart: true },
-        // { id: 'bot2', username: '第二個帳號', autoStart: false, retreatOnDamage: true },
-    ]
 };

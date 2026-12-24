@@ -11,5 +11,5 @@ module.exports = {
         MATERIAL_STATION: { warp: '/warp HIRO_QQX' },
         SITE_COMMANDS: [{ cmd: '/ts 97', wait: 10 }, { cmd: '/homes HIRO_NAGA', wait: 7 }]
     },
-    BOT_OPTIONS: { username: 'HIRO_NAGA' }
+    BOTS: [{ id: 'main', username: 'HIRO_NAGA', autoStart: true }]
 };
