@@ -13,12 +13,13 @@
 const config = require('../../config');
 const { goals } = require('mineflayer-pathfinder');
 const { Vec3 } = require('vec3');
-const { getSignText, openChestNearby, runChestTransaction } = require('../mining/signChest');
+const { getSignText, findSignChest, openChestNearby, runChestTransaction } = require('../mining/signChest');
 const { moveOffhandToInventory } = require('../mining/storage');
 const { isProtectedItem } = require('../core/items');
 const { zhName } = require('../core/itemNames');
 const { equipToHand } = require('../task/equipItem');
 const { syncInventory } = require('../task/inventoryCraft');
+const { tryBlink } = require('./blink');
 const { sleep, withTimeout, haltBot, errorMessage, notifyMaster, waitForCondition } = require('../core/utils');
 const map = require('./sortMap');
 const { SHULKER_SLOTS, isShulker, shulkerContents, isEmptyShulker, shulkerRoom, holdsOnly } = require('./shulker');
@@ -37,7 +38,8 @@ const SORT_DEFAULTS = {
     MAX_LAYERS: 3,
     SUPPLY: { chest: '空箱子', sign: '空告示牌', shulker: '空界伏盒' },
     TRASH_SIGN: '垃圾桶',
-    MAP_FILE: 'storage-map.json'
+    MAP_FILE: 'storage-map.json',
+    BLINK: false             // 倉儲區內瞬移（先私訊 tptest 確認伺服器准不准）
 };
 
 const SORT_TIMING = {
@@ -52,7 +54,8 @@ const SORT_TIMING = {
     digTimeoutMs: 8000,
     pickupWaitMs: 3000,
     maxShulkersPerTrip: 4,
-    maxRoundsPerItem: 40       // 一種物品最多來回幾次（防止卡在迴圈）
+    maxRoundsPerItem: 40,      // 一種物品最多來回幾次（防止卡在迴圈）
+    pickaxeMinDurability: 20   // 鎬子剩下耐久少於這個就先去裝備區換一把（敲一次界伏盒用 1）
 };
 
 const CONTAINER_NAMES = new Set(['chest', 'trapped_chest', 'barrel', 'hopper', 'dropper']);
@@ -127,10 +130,12 @@ async function walkTo(ctx, pos) {
     const { bot } = ctx;
     const center = pos.offset(0.5, 0, 0.5);
     if (bot.entity.position.distanceTo(center) <= 1) return true;
+    // 直線沒擋又開了瞬移就瞬移過去，不然衝刺走路
+    if (await tryBlink(bot, pos, ctx.s.BLINK)) return true;
     const movements = bot.pathfinder.movements;
-    const saved = movements && { canDig: movements.canDig, allow1by1towers: movements.allow1by1towers, scafoldingBlocks: movements.scafoldingBlocks };
+    const saved = movements && { canDig: movements.canDig, allow1by1towers: movements.allow1by1towers, scafoldingBlocks: movements.scafoldingBlocks, allowSprinting: movements.allowSprinting };
     try {
-        if (movements) Object.assign(movements, { canDig: false, allow1by1towers: false, scafoldingBlocks: [] });
+        if (movements) Object.assign(movements, { canDig: false, allow1by1towers: false, scafoldingBlocks: [], allowSprinting: true });
         haltBot(bot);
         await withTimeout(bot.pathfinder.goto(new goals.GoalBlock(pos.x, pos.y, pos.z)), SORT_TIMING.walkTimeoutMs, '走路逾時');
     } catch (err) {
@@ -251,10 +256,23 @@ function slotUsable(bot, s, base) {
     for (let i = 0; i < s.MAX_LAYERS; i++) blocks.push(base.offset(0, i, 0));
     if (blocks.some((pos) => !bot.blockAt(pos))) return null;
     const column = Array.from({ length: s.MAX_LAYERS }, (_, i) => bot.blockAt(base.offset(0, i, 0)));
+    // 左右（同一排的方向）本來就有箱子：放下去可能跟它變成大箱子，不用這格
+    const row = map.dirVec(s.ROW_DIR);
+    const besideChest = Array.from({ length: s.MAX_LAYERS }, (_, i) => [base.offset(0, i, 0).plus(row), base.offset(0, i, 0).minus(row)]).flat()
+        .some((pos) => { const block = bot.blockAt(pos); return Boolean(block) && /^(trapped_)?chest$/.test(block.name); });
+    if (besideChest) return false;
     return isSolid(bot.blockAt(base.offset(0, -1, 0)))
         && isSolid(bot.blockAt(front.offset(0, -1, 0)))
         && !isSolid(bot.blockAt(front)) && isAir(bot.blockAt(front.offset(0, 1, 0)))
         && column.every(isAir);
+}
+
+/** 放好的箱子變成大箱子（跟旁邊的合在一起）回傳說明，單箱回傳 null。 */
+function notSingle(bot, pos) {
+    const block = bot.blockAt(pos);
+    const props = block && typeof block.getProperties === 'function' ? block.getProperties() : {};
+    if (!props.type || props.type === 'single') return null;
+    return `${posText(pos)} 放下的箱子跟旁邊的合成大箱子了（${props.type}），請去拆掉旁邊那個再試`;
 }
 
 /** 第一次存這種物品：找下一個空格子，放箱子、貼告示牌，記進清單。 */
@@ -284,6 +302,8 @@ async function createSlot(ctx, name) {
             return { stop: `在 ${posText(base)} 放箱子失敗：${errorMessage(err)}` };
         }
         if (!bot.blockAt(base) || bot.blockAt(base).name !== 'chest') return { stop: `在 ${posText(base)} 放箱子失敗（放完那格是 ${bot.blockAt(base) ? bot.blockAt(base).name : '?'}）` };
+        const merged = notSingle(bot, base);
+        if (merged) return { stop: merged };
         console.log(`📦 [分類] 新物品 ${zhName(name)}：第 ${index} 格 ${posText(base)} 放了箱子`);
         await placeSign(ctx, base, name);
 
@@ -417,7 +437,8 @@ async function fillShulker(ctx, entry, name, shulkerItem) {
     await sleep(SORT_TIMING.clickPauseMs);
 
     // 敲回來（不管有沒有裝成功，都不能留在地上）
-    const pickaxe = items(bot).find((it) => it.name.includes('pickaxe'));
+    // 挑耐久最多的那把
+    const pickaxe = items(bot).filter((it) => it.name.includes('pickaxe')).sort((a, b) => durabilityLeft(bot, b) - durabilityLeft(bot, a))[0];
     try {
         if (pickaxe) await equipToHand(bot, pickaxe);
         await withTimeout(bot.dig(bot.blockAt(spot), true), SORT_TIMING.digTimeoutMs, '敲界伏盒逾時');
@@ -477,6 +498,11 @@ async function addLayer(ctx, entry, name) {
         return `疊箱子失敗：${errorMessage(err)}`;
     }
     if (!bot.blockAt(pos) || bot.blockAt(pos).name !== 'chest') return `疊箱子失敗（${posText(pos)} 是 ${bot.blockAt(pos) ? bot.blockAt(pos).name : '?'}）`;
+    const merged = notSingle(bot, pos);
+    if (merged) {
+        ctx.alert(`🚨 ${merged}`);
+        return merged;
+    }
     entry.layers += 1;
     save(ctx);
     console.log(`📦 [分類] ${zhName(name)} 的箱子滿了，往上疊第 ${entry.layers} 層`);
@@ -578,6 +604,48 @@ async function sortOneRounds(ctx, name) {
     return {};
 }
 
+// ── 鎬子 ───────────────────────────────────────────────────────────
+
+/** 鎬子還剩多少耐久（沒有耐久資料的當作全新）。 */
+function durabilityLeft(bot, item) {
+    const info = bot.registry.items[item.type];
+    const max = info && info.maxDurability;
+    return max ? max - (item.durabilityUsed || 0) : Infinity;
+}
+
+const goodPickaxe = (bot) => items(bot).some((it) => it.name.includes('pickaxe') && durabilityLeft(bot, it) >= SORT_TIMING.pickaxeMinDurability);
+
+/**
+ * 敲界伏盒要鎬子：身上沒有（或快壞了）就先回基地從裝備區拿一把。
+ * @returns {Promise<string|null>} 拿不到的原因
+ */
+async function ensurePickaxe(bot, isActive) {
+    if (goodPickaxe(bot)) return null;
+    if (bot.inventory.emptySlotCount() === 0) return '身上沒有鎬子（敲界伏盒要用），背包也沒空格去拿';
+    console.log(`⛏️ [分類] 身上沒有鎬子（或快壞了），先回基地裝備區拿：${config.WARP_BASE_COMMAND}`);
+    bot.chat(config.WARP_BASE_COMMAND);
+    await sleep(config.TELEPORT_WAIT_MS);
+    if (!isActive()) return 'cancelled';
+    const { chest, reason } = findSignChest(bot, config.SUPPLY_SIGN_KEYWORD);
+    if (!chest) return `沒有鎬子，裝備區也找不到：${reason}`;
+    const result = await runChestTransaction(bot, chest, {
+        label: '分類拿鎬子',
+        isCancelled: () => !isActive(),
+        isDone: () => goodPickaxe(bot),
+        work: async (window) => {
+            const pick = window.slots.slice(0, window.inventoryStart).find((it) => it && it.name.includes('pickaxe') && durabilityLeft(bot, it) >= SORT_TIMING.pickaxeMinDurability);
+            if (!pick) return '裝備區沒有鎬子';
+            await window.withdraw(pick.type, null, 1);
+            return undefined;
+        }
+    });
+    if (goodPickaxe(bot)) {
+        console.log('⛏️ [分類] 拿到鎬子了');
+        return null;
+    }
+    return `沒有鎬子（敲界伏盒要用）：${result.reason === 'cancelled' ? 'cancelled' : result.reason}`;
+}
+
 // ── 進入點 ─────────────────────────────────────────────────────────
 
 /**
@@ -609,6 +677,9 @@ async function sortInventory(bot, isActive) {
         console.log('ℹ️ [分類] 身上沒有要分類的東西');
         return { ok: true };
     }
+
+    const pickaxe = await ensurePickaxe(bot, isActive);
+    if (pickaxe) return { ok: false, reason: pickaxe };
 
     console.log(`🌀 [分類] 到地下倉儲區：${s.COMMAND}`);
     bot.chat(s.COMMAND);

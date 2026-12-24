@@ -101,3 +101,7 @@ test('parseCommandText：make／合成 帶參數', () => {
     assert.deepStrictEqual(parseCommandText('合成 中繼器'), { command: 'make', text: '合成 中繼器', args: '中繼器' });
     assert.strictEqual(parseCommandText('make').args, '');
 });
+
+test('tptest 是瞬移測試指令', () => {
+    assert.strictEqual(require('./chatCommands').parseCommandText('tptest').command, 'tptest');
+});

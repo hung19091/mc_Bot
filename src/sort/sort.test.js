@@ -114,3 +114,75 @@ test('shulkerSpot：先放正面那格的東邊，擋住換西邊，再擋換正
     assert.deepStrictEqual(sorter.shulkerSpot(world({ '101,40,199': 'chest', '99,41,199': 'dirt' }), LAYOUT, base), new Vec3(100, 40, 198));
     assert.strictEqual(sorter.shulkerSpot(world({ '101,40,199': 'x', '99,40,199': 'x', '100,40,198': 'x' }), LAYOUT, base), null);
 });
+
+test('slotUsable：左右（同一排方向）本來就有箱子不用，免得變成大箱子', () => {
+    const base = new Vec3(100, 40, 200);
+    assert.strictEqual(sorter.slotUsable(world({ '101,40,200': 'chest' }), LAYOUT, base), false);
+    assert.strictEqual(sorter.slotUsable(world({ '99,41,200': 'trapped_chest' }), LAYOUT, base), false);
+    assert.strictEqual(sorter.slotUsable(world({ '100,40,201': 'chest' }), LAYOUT, base), true); // 後面的不會合併
+});
+
+test('layoutProblem：排距小於 2 不行', () => {
+    assert.match(sortMap.layoutProblem({ ...LAYOUT, ROW_SPACING: 1 }), /ROW_SPACING/);
+});
+
+const blink = require('./blink');
+const { EventEmitter } = require('events');
+
+/** 假 BOT：每次 position 被設定後，下一個 physicsTick 才觸發；rejectAt 給了就在那一步送 forcedMove 拉回原位。 */
+function blinkBot(blocks = {}, rejectAt = null) {
+    const bot = new EventEmitter();
+    const w = world(blocks);
+    bot.blockAt = w.blockAt;
+    let moves = 0;
+    const start = new Vec3(100.5, 40, 199.5);
+    let position = start.clone();
+    bot.entity = {
+        onGround: true,
+        velocity: new Vec3(0, 0, 0),
+        get position() { return position; },
+        set position(value) {
+            position = value;
+            moves += 1;
+            setImmediate(() => {
+                if (rejectAt !== null && moves === rejectAt) {
+                    position = start.clone();
+                    bot.emit('forcedMove');
+                }
+                bot.emit('physicsTick');
+            });
+        }
+    };
+    // 沒移動的 tick 也要觸發（等伺服器反應那幾 tick）
+    const ticker = setInterval(() => bot.emit('physicsTick'), 1);
+    bot.stop = () => clearInterval(ticker);
+    return bot;
+}
+
+test('blinkProblem：同高度直線沒擋才行；有牆、不同高度、終點懸空都不行', () => {
+    const from = new Vec3(100.5, 40, 199.5);
+    assert.strictEqual(blink.blinkProblem(world(), from, new Vec3(110.5, 40, 199.5)), null);
+    assert.match(blink.blinkProblem(world({ '105,41,199': 'stone' }), from, new Vec3(110.5, 40, 199.5)), /擋著/);
+    assert.match(blink.blinkProblem(world(), from, new Vec3(110.5, 41, 199.5)), /高度/);
+    const noFloor = world();
+    const at = noFloor.blockAt;
+    noFloor.blockAt = (pos) => (pos.equals(new Vec3(110, 39, 199)) ? { name: 'air', boundingBox: 'empty', position: pos } : at(pos));
+    assert.match(blink.blinkProblem(noFloor, from, new Vec3(110.5, 40, 199.5)), /腳下/);
+});
+
+test('blinkTo：一 tick 最多 8 格分段到；伺服器拉回就失敗、記下來之後不再瞬移', async () => {
+    const ok = blinkBot();
+    blink.blinkState.rejected = false;
+    const result = await blink.blinkTo(ok, new Vec3(116.5, 40, 199.5));
+    ok.stop();
+    assert.ok(result.ok);
+    assert.strictEqual(ok.entity.position.x, 116.5);
+
+    const bad = blinkBot({}, 1);
+    const pulled = await blink.blinkTo(bad, new Vec3(116.5, 40, 199.5));
+    assert.ok(!pulled.ok && pulled.rejected);
+    assert.ok(blink.blinkState.rejected);
+    assert.strictEqual(await blink.tryBlink(bad, new Vec3(110, 40, 199), true), false); // 被拉回過就不再試
+    bad.stop();
+    blink.blinkState.rejected = false;
+});

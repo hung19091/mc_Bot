@@ -43,6 +43,7 @@ function layoutProblem(s) {
     for (const key of ['SPACING', 'ROW_SPACING', 'PER_ROW', 'ROWS', 'MAX_LAYERS']) {
         if (!Number.isInteger(s[key]) || s[key] <= 0) return `config.js 的 SORT.${key} 要是正整數：${s[key]}`;
     }
+    if (s.ROW_SPACING < 2) return 'SORT.ROW_SPACING 至少要 2，不然下一排的 BOT 會站到這一排箱子的位置';
     if (s.SPACING < 2) return 'SORT.SPACING 至少要 2（中間空一格），兩個箱子貼在一起會變成大箱子';
     return null;
 }

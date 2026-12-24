@@ -8,7 +8,7 @@ const OWN_MESSAGE_PATTERN = /^\[(?:你|您) -> /;
 // tpa 預期為同樣開頭（[系統] 玩家 想要...傳送...），公頻訊息無法以「[系統]」開頭偽造。
 const TELEPORT_REQUEST_PATTERN = /^\[系統\] ([A-Za-z0-9_]{1,16}) 想要.*傳送/;
 
-const COMMANDS = new Set(['go', 'stop', 'storage', 'throw', 'board', 'task', 'here', 'reload', 'sethome', 'test']);
+const COMMANDS = new Set(['go', 'stop', 'storage', 'throw', 'board', 'task', 'here', 'reload', 'sethome', 'test', 'tptest']);
 // 可以帶參數的指令：「sethome」「sethome 名稱」「set home 名稱」
 const SET_HOME_PATTERN = /^set\s*home(?:\s+(\S+))?$/i;
 // 試跑：「test 關鍵字」「test 關鍵字 秒數」，關鍵字可以有空白（例如 test 成熟收穫 甜莓 30）

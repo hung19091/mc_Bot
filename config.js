@@ -57,7 +57,7 @@ module.exports = buildConfig({
     // 門口要放四個箱子，告示牌寫 SIGN_OWNER 加上 SUPPLY／TRASH_SIGN 的字：空儲物箱、空告示牌、空界伏盒、垃圾桶（箱子／漏斗都行）
     // 格子：ORIGIN 是第一格箱子的座標（最下層），同一排往 ROW_DIR 每 SPACING 格一個（至少 2，不然會變大箱子），
     // 一排 PER_ROW 個，滿了往 NEXT_ROW_DIR 隔 ROW_SPACING 格開下一排。箱子正面朝 FACING，BOT 站正面那格操作，
-    // 正面那格的左右要空著（界伏盒放那裡打開裝東西）
+    // 正面那格的左右要空著（界伏盒放那裡打開裝東西）。出發前身上沒有鎬子（敲界伏盒用）會先回基地裝備區拿一把
     SORT: {
         COMMAND: '/homes storage',
         WAIT: 7,                             // 傳送後等幾秒
@@ -72,7 +72,8 @@ module.exports = buildConfig({
         MAX_LAYERS: 3,
         SUPPLY: { chest: '空箱子', sign: '空告示牌', shulker: '空界伏盒' },
         TRASH_SIGN: '垃圾桶',
-        MAP_FILE: 'storage-map.json'
+        MAP_FILE: 'storage-map.json',
+        BLINK: false                         // 倉儲區內瞬移（直線沒擋的平地一 tick 移動好幾格）；先私訊 tptest 測伺服器准不准，成功才打開
     },
 
     // 告示牌需同時包含擁有者與關鍵字，才會被視為對應的箱子（擁有者通常寫 BOT 的帳號，寫在 config.local.js；'' 代表不用寫擁有者）
