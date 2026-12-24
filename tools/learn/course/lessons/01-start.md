@@ -73,6 +73,7 @@ index.js        入口：建立 BOT、事件、斷線重連
 config.js       共用的預設設定（大家一樣，進 git）
 config.local.js 自己的設定：帳號、主人、基地、傳送點…（不進 git）
 tasks.js        任務規則：遇到什麼任務做什麼
+README.md       給新使用者的一頁上手說明（安裝、設定、遊戲裡要擺的箱子）
 啟動BOT.bat     雙擊啟動
 src/            程式本體（下面分四塊）
 docs/           維護文件
