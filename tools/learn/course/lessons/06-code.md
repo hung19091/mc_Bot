@@ -412,3 +412,233 @@ why: 材料不夠是會發生的正常狀況，不是程式錯誤。重試也變
 ```task
 找一個你自己遇過的錯誤訊息（小黑窗或 logs 資料夾裡的都可以），用「發生什麼事、我該怎麼辦」兩句話重寫成給人看的版本，寫在筆記欄。如果覺得 BOT 應該這樣說，可以請 Claude 照你寫的改。
 ```
+
+# patterns | 設計模式（一）：把程式組織好
+> 命令物件、同一個介面不同做法、查表、訂閱通知、鉤子、純函式：每個都附專案裡的真實案例。 | 30
+
+## 設計模式是什麼
+寫程式常常遇到同一類問題，例如「好幾個地方都要能下同一組指令」「好幾種東西做法不同，但流程一樣」。**設計模式就是這些問題的常見解法，取了名字方便溝通。** 它不是函式庫，也不用背；重點是看到程式時認得出「喔，這是為了解決那個問題」。
+
+這堂和下一堂各挑專案裡真的用到的幾個，每個都照同樣的順序講：遇到什麼問題 → 專案怎麼寫 → 什麼時候你也可以用。
+
+## 命令物件：把「要做什麼」變成資料
+**問題**：指令可以從私訊來，也可以從控制台來。如果兩邊各寫一套「看到 go 就開始挖土」，改一邊就要記得改另一邊。
+
+**做法**：先把文字翻成一個物件 `{ command, text, args }`，之後不管從哪裡來，都交給同一個 `runCommand` 處理。
+
+```code
+file: src/commands/chatCommands.js
+at: function parseCommandText
+note: 這裡只負責「聽懂」：把各種寫法（`sethome`、`set home 名稱`、`合成 中繼器 256`）整理成同一種物件，不做任何事。私訊的 `parseMasterMessage` 和控制台的 `runPanelCommand` 都呼叫它。
+```
+
+**什麼時候用**：同一組動作有好幾個入口（私訊、按鈕、排程）時。翻成物件之後還有附帶好處：可以記錄、可以排隊、可以先檢查再執行（上一堂的「觀察者模式先切回來再執行」就是拿著這個物件晚一點才執行）。
+
+## 同一個介面，不同做法
+**問題**：中繼器要先做火把再做中繼器，其他物品照遊戲配方一步做完。做法不一樣，但「算材料 → 拿材料 → 合成 → 放成品」這個流程是一樣的。
+
+**做法**：兩種配方都長成**同樣形狀的物件**：都有 `label`、`made`、`craft`、`needsTable`，還有一個 `plan(n)` 回答「做 n 個要多少材料」。流程只認這幾個欄位，不管是哪一種。
+
+```code
+file: src/make/makeItem.js
+at: const MAKE_RECIPES
+note: 中繼器的 `plan`：火把身上有的就扣掉，木棒和紅石照還缺幾個火把來算。
+```
+
+```code
+file: src/make/makeItem.js
+at: plan(n) {
+note: 照遊戲配方做的 `plan`：每次合成做出 `resultCount` 個，先算要合成幾次，再乘上每次的材料。跟中繼器的算法完全不同，但 `makeRound` 呼叫的方式一模一樣。
+```
+
+**什麼時候用**：要新增「同一類、但做法不同」的東西時。以後要加一個「先做 A 再做 B」的特殊物品，只要多寫一個有 `plan` 的物件，`makeRound` 一行都不用改。
+
+## 查表代替一長串 if
+**問題**：「第 5 格是頭、第 6 格是身體……」這種固定的對應，寫成 `if (slot === 5) ... else if (slot === 6) ...` 很長，也容易漏。
+
+**做法**：寫成一個物件當對照表，要用時直接查。
+
+```code
+file: src/core/inventoryActions.js
+from: const INVENTORY_ACTIONS
+to: const ARMOR_SLOTS
+note: `ARMOR_SLOTS[slot]` 查得到就是盔甲格，順便知道要 `unequip` 哪個位置；查不到（undefined）就不是盔甲格。同一張表同時回答兩個問題。
+```
+
+控制台網頁的 `MODE_TEXT`、`TAB_MODE`（模式名稱 → 顯示的字）、遊戲圖示的 `ICON_ALIASES` 都是同一招。**什麼時候用**：對應關係是固定的資料、不是邏輯時。改對應只要改表，不用動判斷式。
+
+## 訂閱通知：做完了告訴想知道的人
+**問題**：全部蓋結束之後要回基地、等一下自動開始任務模式。但建築模式的程式（buildMode.js）不該知道「任務模式」的存在，不然兩個模組會互相糾纏。
+
+**做法**：建築模式只提供一個「結束時通知我」的登記處，誰想知道誰來登記。
+
+```code
+file: src/build/buildMode.js
+at: function onJobEnded
+note: 只是把函式放進 `endedListeners` 清單。建築結束時（見 `startJob` 的 finally）把清單裡的函式一個一個叫一遍，傳入結束的是哪個 bot、哪種工作。
+```
+
+```code
+file: src/commands/masterCommands.js
+at: buildMode.onJobEnded(
+note: 指令那邊登記：建築結束就呼叫 `afterBuildEnded`。**決定「結束後要做什麼」的是指令模組，建築模式只負責通知**，它完全不知道任務模式。`bot.on('spawn', ...)` 是同一個模式，只是由 mineflayer 提供。
+```
+
+**什麼時候用**：A 做完一件事，B 想接著做點什麼，但不想讓 A 依賴 B 時。
+
+## 鉤子：把決定權交給呼叫的人
+**問題**：受傷撤退要「停下現在的工作，補完血再恢復」。但現在在做什麼（任務？挖土？建築？合成？）、怎麼停、怎麼恢復，撤退的程式不知道，也不該知道。
+
+**做法**：撤退的程式只要求呼叫的人給一個函式 `pauseActivity`：「幫我停下來，告訴我怎麼恢復」。
+
+```code
+file: index.js
+at: function pauseActivity
+note: 只有 index.js 同時認識所有模式，所以由它來寫：逐一看哪個模式在跑，停掉它，回傳一個 `resume` 函式。撤退那邊補滿血後呼叫 `paused.resume(bot)` 就好，不用管恢復的是什麼。
+```
+
+控制台橋接 `installPanelBridge({ getBot, getMode, runCommand, ... })` 也是同一招：橋接程式要什麼就開口要，由 index.js 提供。**什麼時候用**：一個功能需要「別人才知道的事」時，讓別人用函式的形式提供，而不是直接 `require` 對方。
+
+## 純函式：算的歸算，做的歸做
+**問題**：任務完成的回報要組一段文字（賺多少、本金、加碼），然後私訊主人。如果「組文字」和「私訊」寫在一起，要測文字對不對，就得真的有個 bot 能私訊。
+
+**做法**：拆成兩個函式。一個只負責算，給一樣的輸入永遠得到一樣的輸出，不碰 bot、不印東西，這叫**純函式**；另一個負責拿結果去做事。
+
+```code
+file: src/task/payout.js
+at: function describeResult
+note: 純函式：輸入任務資訊和前後的綠寶石，回傳一段文字。測試直接呼叫它比對文字，一行假的 bot 都不用。
+```
+
+```code
+file: src/task/payout.js
+at: function reportResult
+note: 有副作用的那一半：印一行收入記錄（給收入統計讀），再私訊主人。邏輯很薄，幾乎沒有東西要測。
+```
+
+**什麼時候用**：只要有「算出結果」的部分，盡量拆成純函式。taskInfo.js 解析側邊欄、conciseChatText 截短訊息、income.mjs 解析記錄檔都是這樣寫的，所以都很好測。
+
+```quiz
+q: 你想加一個新的指令入口：每天早上 8 點自動執行 storage。照這個專案的寫法，最好怎麼做？
+- 在排程裡複製一份 storage 的程式
+* 到時間就把 'storage' 交給 parseCommandText／runCommand，跟私訊走同一條路
+- 讓排程直接呼叫 store.storeAtBase
+why: 這就是命令物件的好處：入口只負責產生「要做什麼」，做法只有 runCommand 一套。直接呼叫 storeAtBase 會漏掉 runCommand 裡的處理，例如先停掉其他模式、先解除觀察者模式。
+```
+
+```task
+打開 [[src/make/makeItem.js]]，找到 `makeRound`。列出它用了配方物件的哪幾個欄位（例如 `recipe.made`）。再想一想：如果要讓 make 會做「先做木材再做箱子」的兩步配方，要新增什麼、哪些地方完全不用改？寫在筆記欄。
+```
+
+# patterns2 | 設計模式（二）：讓程式撐得住
+> 工廠函式、重試＋驗證、指數退避、看門狗、快取、每個 bot 一份的狀態，以及一張全部模式的速查表。 | 25
+
+## 工廠函式：做出一個有記憶的小工具
+**問題**：判斷卡住需要記住「這個任務的進度從什麼時候開始沒動」。這些資料只有判斷卡住的人需要用，不該讓別的程式碰到。
+
+**做法**：寫一個函式，回傳一個帶著方法的物件；資料放在函式裡的變數，外面拿不到，只能透過那幾個方法操作。這叫**工廠函式**，資料被方法「關」在裡面，叫**閉包**。
+
+```code
+file: src/task/taskManager.js
+at: function createStuckTracker
+note: `current` 只有 `update`、`reset`、`minutes` 碰得到。註解裡的兩個細節值得看：同一段卡住只回報一次（`reported`），斷線很久的空檔不算進卡住時間（`gap`）。
+```
+
+**什麼時候用**：一組資料加上專門操作它的幾個方法。測試也方便：`update` 的 `now` 可以傳進去，不用真的等 20 分鐘。
+
+## 重試＋驗證：做完要確認，不對就重來
+**問題**：伺服器有時會忽略點擊，而且不會告訴你。開箱拿東西，以為拿到了，其實沒有。
+
+**做法**：箱子操作的流程固定是「開箱 → 做事 → 關箱 → 確認背包真的變了 → 不對就重來」。流程寫一次，每次用的人只提供兩件事：要做什麼（`work`）、怎樣算成功（`isDone`）。
+
+```code
+file: src/mining/supplies.js
+from: const result = await runChestTransaction
+to: });
+note: 補給只寫了「拿缺的東西」和「三件套齊了沒」，開箱、走過去、同意規章、重試三次、等伺服器修正，全部由 runChestTransaction 負責。make 拿材料、take 借東西都是用它。
+```
+
+**關鍵是用「結果」驗證，不是相信「動作做了」**：`isDone` 看的是背包，不是 `withdraw` 有沒有回傳成功。
+
+## 指數退避：失敗越多次，等越久再試
+**問題**：斷線後要自動重連。如果伺服器在維修，每 15 秒連一次會一直失敗，還可能被當成攻擊。
+
+**做法**：每失敗一次，等待時間加倍，但設一個上限。
+
+```code
+file: index.js
+at: function scheduleReconnect
+note: 15 秒、30 秒、60 秒……最多 5 分鐘（`RECONNECT_BASE_DELAY_MS`、`RECONNECT_MAX_DELAY_MS`）。成功進服後 `reconnectAttempts` 歸零，下次斷線又從 15 秒開始。
+```
+
+**什麼時候用**：重試的對象可能需要一段時間才會恢復時，例如連線、外部服務。
+
+## 看門狗：定時檢查有沒有卡住
+**問題**：程式可能卡在某個沒想到的地方，沒有出錯，只是一直沒有進展。
+
+**做法**：另外開一個計時器，定時看「進度有沒有動」，太久沒動就主動介入。
+
+```code
+file: src/task/taskManager.js
+at: function installStuckWatcher
+note: 每隔一段時間讀一次側邊欄，交給上面的 stuckTracker 判斷。判定卡住後先寫下現場記錄（logs/卡住/），再要求中斷這次嘗試。回傳的函式用來拿掉計時器，任務模式停止時會呼叫。
+```
+
+**什麼時候用**：程式要長時間無人看管時。看門狗不用知道卡在哪裡，只看「結果有沒有前進」。
+
+## 快取：算過的記起來
+**問題**：背包畫面每秒更新，每一格的圖示都要從遊戲的 jar 檔裡解出來。同一種物品每次都重解一次很浪費。
+
+**做法**：第一次算完就存進一個 `Map`，之後直接拿。
+
+```code
+file: tools/panel/gameAssets.mjs
+at: export function createIconReader
+note: `cache.has(name)` 有就直接回傳。**連「找不到」也記起來**（存 null），不然沒有圖示的物品（例如箱子）每次都會把所有可能的檔名重找一遍。
+```
+
+itemNames.js 的 `cache` 是同一招，而且是「第一次用到才讀」：沒用到 make 就不會去讀語言檔。
+
+## 每個 bot 一份的狀態
+**問題**：斷線重連會建立一個新的 bot 物件。有些狀態要跟著「這一個 bot」走，例如觀察者模式的冷卻時間；而且同一個 bot 的事件監聽只能裝一次，裝兩次每件事就會做兩遍。
+
+**做法**：用 `WeakMap`／`WeakSet` 以 bot 為鑰匙記錄。舊的 bot 不用了，記錄會跟著被清掉，不會越積越多。
+
+```code
+file: src/build/spectator.js
+from: const cooldownUntil = new WeakMap
+to: const savedGravity
+note: `cooldownUntil.get(bot)` 查這個 bot 的冷卻到什麼時候。挖土模式的 `botsWithSensors`（WeakSet）用來確保感測器每個 bot 只裝一次；聊天保護用 `bot._chatGuarded` 做同樣的事。
+```
+
+## 速查：這個專案用到的模式
+| 模式 | 解決什麼 | 在哪裡 |
+|---|---|---|
+| 狀態機／優先度表 | 每次只決定「現在最該做什麼」 | 挖土模式 fsm.js（第 3 階段） |
+| 世代編號 | async 函式沒辦法從外面中斷 | 每個模式的 `isActive()`（第 1 階段） |
+| 命令物件 | 好幾個入口共用一套指令 | parseCommandText → runCommand |
+| 同一個介面，不同做法 | 做法不同、流程相同 | 配方物件的 `plan` |
+| 查表 | 固定的對應關係 | ARMOR_SLOTS、MODE_TEXT |
+| 訂閱通知 | A 做完通知 B，但 A 不依賴 B | `bot.on`、buildMode.onJobEnded |
+| 鉤子 | 需要只有別人才知道的事 | pauseActivity、installPanelBridge |
+| 純函式 | 讓計算好測 | describeResult、taskInfo.js |
+| 可替換的依賴 | 測試時換掉做不到的部分 | makeItem 的 `deps`（寫得好測的程式） |
+| 包一層 | 不改原本的東西，加上新功能 | installChatGuard、withTimeout（防呆） |
+| 工廠函式＋閉包 | 資料只讓專門的方法碰 | createStuckTracker |
+| 重試＋驗證 | 伺服器會默默忽略動作 | runChestTransaction |
+| 指數退避 | 對方需要時間恢復 | scheduleReconnect |
+| 看門狗 | 沒出錯但卡住 | installStuckWatcher |
+| 快取 | 同樣的東西不要算兩次 | createIconReader、itemNames |
+| 每個 bot 一份 | 狀態跟著物件走 | WeakMap、WeakSet |
+
+```quiz
+q: 背包畫面查不到「箱子」的圖示。如果快取只記「找得到的」，每秒更新時會發生什麼？
+- 沒差別，找不到就是找不到
+* 每秒都把箱子所有可能的圖檔名稱重新找一遍，白做工
+- 程式會出錯，因為快取裡沒有箱子
+why: 快取的目的是「同樣的問題不要問兩次」。「找不到」也是一個答案，記下來（存 null）下次就直接知道沒有。這是快取常被忽略的細節。
+```
+
+```task
+挑速查表裡三個你覺得最有用的模式，各用一句話寫：「我以後遇到＿＿＿的情況，可以用這個」。再挑一個你在別的程式（不一定是這個專案）看過的，寫下它像哪一個模式。寫在筆記欄。
+```
