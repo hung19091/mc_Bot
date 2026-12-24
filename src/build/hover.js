@@ -18,7 +18,13 @@ const HOVER_CONFIG = {
     sidePenalty: 2,        // 懸停點不在正上方的額外成本（正上方放完落地剛好站在上面調音）
     arriveDistance: 0.05,
     maxTicks: 1200,
-    landTimeoutMs: 5000
+    landTimeoutMs: 5000,
+    safeDrop: 3,           // 關掉飛行往下掉最多掉幾格（原版掉超過 3 格會摔傷，受傷撤退會以為被打）
+    landSearchRadius: 8,   // 底下是虛空時，往旁邊找幾格內有地板的位置先飛過去再落地
+    landSearchDown: 8,     // 找落地點時往下找幾層
+    landSearchUp: 3,       // 往上找幾層
+    landSpotCount: 12,     // 交給航道規劃的候選落地點數（最近的幾個）
+    teleportSettleMs: 1500 // 浮著等傳送：被傳送後等這麼久（區塊載入）再看底下有沒有地板
 };
 
 const FLAG_FLYING = 0x02;
@@ -26,7 +32,7 @@ const EYE_HEIGHT = 1.62;
 const HALF_WIDTH = 0.3;
 const HEIGHT = 1.8;
 
-const hoverState = new WeakMap(); // bot → { gravity }
+const hoverState = new WeakMap(); // bot → { gravity, since, onTeleport? }
 
 function fmt(pos) {
     return `(${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(2)})`;
@@ -40,22 +46,125 @@ function setFlying(bot, flying) {
 function beginHover(bot) {
     if (!canFly(bot)) return false;
     if (!hoverState.has(bot)) hoverState.set(bot, { gravity: bot.physics.gravity, since: Date.now() });
+    stopWaitingForTeleport(bot); // 又開始飛了：之前「傳送走才落地」的等待取消（不然傳送到工地時會在半空中關掉飛行）
     setFlying(bot, true);
     bot.physics.gravity = 0;
     bot.entity.velocity.set(0, 0, 0);
     return true;
 }
 
-/** 結束懸停：恢復重力、落地。 */
+/**
+ * 底下的地板：從腳往下找第一個實心方塊（或水），回傳站在它上面時腳的高度。
+ * 一路都是空氣到世界最底 → null（虛空）；遇到沒載入的區塊 → { unknown: true }（不知道，當作有）。
+ * @returns {{feetY: number}|{unknown: true}|null}
+ */
+function floorBelow(bot, pos) {
+    const minY = bot.game && typeof bot.game.minY === 'number' ? bot.game.minY : -64;
+    if (pos.y < minY) return null; // 已經掉到世界底下
+    const x = Math.floor(pos.x);
+    const z = Math.floor(pos.z);
+    for (let y = Math.floor(pos.y - 1e-6); y >= minY; y--) {
+        const block = bot.blockAt(new Vec3(x, y, z));
+        if (!block) return { unknown: true };
+        if (block.boundingBox === 'block' || block.name === 'water') return { feetY: y + 1 };
+    }
+    return null;
+}
+
+/** pos 底下一路到世界最底都是空氣（關掉飛行會掉進虛空）。 */
+function isOverVoid(bot, pos = bot.entity.position) {
+    return floorBelow(bot, pos) === null;
+}
+
+/** 附近有地板、身體塞得下的落地點（腳的位置，格子正中央），由近到遠。 */
+function landingSpots(bot, from) {
+    const r = HOVER_CONFIG.landSearchRadius;
+    const base = from.floored();
+    const spots = [];
+    for (let dy = -HOVER_CONFIG.landSearchDown; dy <= HOVER_CONFIG.landSearchUp; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+            for (let dz = -r; dz <= r; dz++) {
+                const feet = new Vec3(base.x + dx + 0.5, base.y + dy, base.z + dz + 0.5);
+                if (!hasFloor(bot, feet) || !isSpaceClear(bot, feet)) continue;
+                spots.push({ feet, penalty: 0, distance: feet.distanceTo(from) });
+            }
+        }
+    }
+    return spots.sort((a, b) => a.distance - b.distance).slice(0, HOVER_CONFIG.landSpotCount);
+}
+
+/**
+ * 關掉飛行前先飛到安全的地方：底下是虛空就飛到旁邊有地板的位置；地板太遠（會摔傷）就先往下飛到地板上方。
+ * @returns {Promise<{ok: boolean, reason?: string}>} ok：可以關掉飛行了
+ */
+async function prepareLanding(bot, saved) {
+    const isActive = () => Boolean(bot.entity) && hoverState.get(bot) === saved;
+    const here = bot.entity.position.clone();
+    const floor = floorBelow(bot, here);
+    if (floor && floor.unknown) return { ok: true };
+    if (floor) {
+        if (here.y - floor.feetY <= HOVER_CONFIG.safeDrop) return { ok: true };
+        // 地板在很下面：先往下飛到地板上方半格，免得摔傷（飛不下去就算了，照樣落地）
+        const down = new Vec3(here.x, floor.feetY + 0.5, here.z);
+        const flown = await flyRoute(bot, [down], isActive);
+        if (!flown.ok) console.log(`⚠️ [建築] 往下飛到地板上方失敗（${flown.reason}），直接落地，可能會摔傷`);
+        return { ok: true };
+    }
+    const spots = landingSpots(bot, here);
+    if (spots.length === 0) return { ok: false, reason: `底下是虛空，旁邊 ${HOVER_CONFIG.landSearchRadius} 格內也找不到有地板的地方` };
+    const route = planAirRoute(bot, here, spots);
+    if (!route) return { ok: false, reason: '底下是虛空，找不到飛到地板上的路線' };
+    const flown = await flyRoute(bot, route.points, isActive);
+    if (!flown.ok) return { ok: false, reason: `底下是虛空，飛到地板上失敗（${flown.reason}）` };
+    console.log(`🕊️ [建築] 底下是虛空，先飛到有地板的 ${fmt(bot.entity.position)} 再落地`);
+    return { ok: true };
+}
+
+/** 等傳送（例如受傷撤退 /warp）把 BOT 帶到別的地方，再試一次落地。 */
+function waitForTeleport(bot, saved) {
+    if (saved.onTeleport) return;
+    saved.onTeleport = () => {
+        saved.onTeleport = null;
+        // 等新位置的區塊載入一下再看底下有沒有地板
+        setTimeout(() => { if (hoverState.get(bot) === saved) endHover(bot).catch(() => { }); }, HOVER_CONFIG.teleportSettleMs);
+    };
+    bot.once('forcedMove', saved.onTeleport);
+}
+
+function stopWaitingForTeleport(bot) {
+    const saved = hoverState.get(bot);
+    if (!saved || !saved.onTeleport) return;
+    bot.removeListener('forcedMove', saved.onTeleport);
+    saved.onTeleport = null;
+}
+
+/**
+ * 結束懸停：恢復重力、落地。關掉飛行前先確認不會掉進虛空、不會摔傷（prepareLanding）。
+ * 底下是虛空又找不到地板：不關飛行，繼續浮著，等被傳送走（例如受傷撤退的 /warp）再落地。
+ * 伺服器已經不准飛的話沒辦法，只能照樣落地。
+ * @returns {Promise<{landed: boolean, reason?: string}>}
+ */
 async function endHover(bot) {
     const saved = hoverState.get(bot);
-    if (!saved) return;
+    if (!saved) return { landed: true };
+    if (bot.entity && canFly(bot)) {
+        const ready = await prepareLanding(bot, saved);
+        if (hoverState.get(bot) !== saved) return { landed: true }; // 準備時被別人落地或重新起飛了
+        if (!ready.ok) {
+            console.log(`⚠️ [建築] ${ready.reason}，先不關飛行，浮在 ${fmt(bot.entity.position)}，等傳送走再落地`);
+            bot.entity.velocity.set(0, 0, 0);
+            waitForTeleport(bot, saved);
+            return { landed: false, reason: ready.reason };
+        }
+    }
+    stopWaitingForTeleport(bot);
     hoverState.delete(bot);
     bot.physics.gravity = saved.gravity;
     try { setFlying(bot, false); } catch (e) { }
     await waitForCondition(() => !bot.entity || bot.entity.onGround || bot.entity.isInWater, HOVER_CONFIG.landTimeoutMs);
     const seconds = ((Date.now() - saved.since) / 1000).toFixed(1);
     console.log(`🕊️ [建築] 落地，這趟飛了 ${seconds} 秒${bot.entity ? `，站在 ${bot.entity.position.floored()}` : ''}`);
+    return { landed: true };
 }
 
 /** 尋路目標：站在一格上時手搆得到 cell、身體又不擋住它（懸空的格子也算，不需要旁邊有方塊）。 */
@@ -121,7 +230,11 @@ function hasFloor(bot, feet) {
  */
 async function spectateNear(bot, cell, isActive) {
     const here = bot.entity.position.clone();
-    const spots = hoverSpots(bot, cell).map((spot) => ({ ...spot, standing: hasFloor(bot, spot.feet) }));
+    // 不能飛的話，切回來會直接往下掉：底下是虛空的位置不去
+    const flyable = canFly(bot);
+    const spots = hoverSpots(bot, cell)
+        .map((spot) => ({ ...spot, standing: hasFloor(bot, spot.feet) }))
+        .filter((spot) => flyable || spot.standing || !isOverVoid(bot, spot.feet));
     if (spots.length === 0) return { ok: false, flying: false, reason: `${cell} 旁邊沒有身體塞得下又搆得到的位置` };
     const score = (spot) => (spot.standing ? 0 : 100) + spot.penalty + spot.feet.distanceTo(here);
     spots.sort((a, b) => score(a) - score(b));
@@ -254,4 +367,4 @@ async function hoverNear(bot, cell, isActive, nav = {}) {
     return last || { ok: false, reason: `${cell} 旁邊沒有身體塞得下又搆得到的位置` };
 }
 
-module.exports = { GoalReachCell, beginHover, endHover, hoverNear, getWithinReach, spectateNear, hasFloor, canReachFrom, bodyOverlapsCell, hoverSpots, findBlocking, HOVER_CONFIG };
+module.exports = { GoalReachCell, beginHover, endHover, isHovering: (bot) => hoverState.has(bot), floorBelow, isOverVoid, landingSpots, hoverNear, getWithinReach, spectateNear, hasFloor, canReachFrom, bodyOverlapsCell, hoverSpots, findBlocking, HOVER_CONFIG };

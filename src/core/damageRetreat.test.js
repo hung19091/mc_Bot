@@ -133,3 +133,27 @@ test('控制台的 MC_BOT_RETREAT_ON_DAMAGE 蓋過 config.js', () => {
     assert.strictEqual(retreatSettings({ MC_BOT_RETREAT_ON_DAMAGE: '0' }).enabled, false);
     assert.strictEqual(typeof retreatSettings({}).warp, 'string');
 });
+
+test('ignoreDamage 回傳 true 時掉血不撤退（例如建築模式切分流前往工地、掉進虛空正在傳送逃出來）', async () => {
+    const bot = createBot({ food: 20 });
+    const calls = [];
+    let ignoring = true;
+    const guard = installDamageRetreat(bot, {
+        pauseActivity: () => { calls.push('pause'); return { mode: 'build' }; },
+        ignoreDamage: () => ignoring
+    }, { settings: SETTINGS, timing: FAST });
+    const orig = console.log;
+    console.log = () => { };
+    try {
+        damage(bot, 12);
+        assert.strictEqual(guard.isRetreating(), false);
+        assert.deepStrictEqual(calls, []);
+        ignoring = false;
+        damage(bot, 10); // 到工地後再受傷就照常撤退
+        assert.strictEqual(guard.isRetreating(), true);
+        assert.deepStrictEqual(calls, ['pause']);
+    } finally {
+        console.log = orig;
+        guard.remove();
+    }
+});

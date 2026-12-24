@@ -636,5 +636,6 @@ module.exports = {
     inspect: (...args) => site.inspect(...args),
     describeInspect: (...args) => site.describeInspect(...args),
     isAtSite: (...args) => site.isAtSite(...args),
+    isTravellingToSite: () => site.isTravellingToSite(),
     distanceToSite: (...args) => site.distanceToSite(...args)
 };

@@ -115,7 +115,8 @@ async function eatAndHeal(bot, settings, isActive, timing = RETREAT_TIMING) {
 /**
  * 監聽掉血，開著時觸發撤退。
  * @param {import('mineflayer').Bot} bot
- * @param {{pauseActivity: () => {mode: string, resume?: (bot: any) => void}}} hooks
+ * @param {{pauseActivity: () => {mode: string, resume?: (bot: any) => void}, ignoreDamage?: () => boolean}} hooks
+ *   ignoreDamage：回傳 true 時這次掉血不撤退
  *   pauseActivity：停下目前在做的事，回傳原本的模式和恢復它的函式
  * @param {{settings?: object, timing?: object}} [options] 測試用
  * @returns {{isRetreating: () => boolean, pausedMode: () => string|null, remove: () => void}}
@@ -181,6 +182,11 @@ function installDamageRetreat(bot, hooks, options = {}) {
         lastHealth = health;
         if (!settings.enabled || retreating || health >= before || health <= 0) return;
         if (Date.now() < graceUntil) return;
+        // 例如建築模式切分流前往工地、掉進虛空正要馬上傳送逃出來：這時撤退回基地，下次切回來又掉進去
+        if (typeof hooks.ignoreDamage === 'function' && hooks.ignoreDamage()) {
+            console.log(`🩹 [受傷撤退] 血量 ${before} → ${health}，正在前往工地（可能掉進虛空、正在傳送逃出來），先不撤退`);
+            return;
+        }
         retreat(before, health);
     };
     const onSpawn = () => {
