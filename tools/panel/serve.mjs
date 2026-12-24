@@ -2,11 +2,12 @@
 //   node tools/panel/serve.mjs            啟動 BOT 並打開瀏覽器（或直接雙擊根目錄的「啟動控制台.bat」）
 //   node tools/panel/serve.mjs --no-open  只啟動，不開瀏覽器
 // 不需要安裝任何套件。BOT 的輸出照樣印在這個小黑窗（備用），也照樣寫進 logs/日期.txt（BOT 自己寫）。
-// 要開哪些 BOT 寫在 config.local.js 的 BOTS（最多兩個，每個一個分頁）。
+// 要開哪些 BOT 寫在 config.local.js 的 BOTS（最多兩個，每個一個分頁）。還沒設定好時網頁會跳出「⚙ 設定」畫面（setup.mjs），存檔就寫進 config.local.js。
 // 環境變數（測試用）：PANEL_PORT 連接埠、PANEL_BOT_SCRIPT 換成別的 BOT 程式、PANEL_BOTS_FILE 換成別的 BOT 清單檔、
 // PANEL_NO_AUTOSTART=1 不自動啟動 BOT。
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +16,7 @@ import { resolveBotList } from "./botList.mjs";
 import { findGameAssets, loadItemNames, openZip, createIconReader } from "./gameAssets.mjs";
 import { readIncome, firstLogDate } from "./income.mjs";
 import { readTaskList } from "./taskList.mjs";
+import { formFromConfig, validateSetup, mergeLocal, renderLocalConfig, writeLocalConfig, findLitematicaDirs, HOSTS } from "./setup.mjs";
 
 const PANEL_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(PANEL_DIR, "..", "..");
@@ -31,13 +33,23 @@ const PANEL = {
 
 const STATIC = { "/": ["index.html", "text/html"], "/style.css": ["style.css", "text/css"], "/app.js": ["app.js", "text/javascript"] };
 
-const warnings = []; // BOTS 設定寫錯的地方，網頁上方也會顯示
+const warnings = []; // 設定沒填、BOTS 寫錯的地方，網頁上方也會顯示
+let setupNeeded = false; // 還沒設定好：網頁打開時直接跳到設定畫面
+const CONFIG_FILE = join(ROOT, "config.js");
+
+/** 重新讀 config.js 和 config.local.js（設定畫面存檔後）。 */
+function reloadConfig() {
+  const { localConfigPath } = require(join(ROOT, "src", "core", "configLoader.js"));
+  const stale = [CONFIG_FILE, localConfigPath()].map((file) => file.toLowerCase()); // Windows 磁碟代號大小寫可能不同
+  for (const key of Object.keys(require.cache)) if (stale.includes(key.toLowerCase())) delete require.cache[key];
+  return require(CONFIG_FILE);
+}
 
 /** 背包畫面的物品中文名稱和圖示，讀自己電腦上的遊戲檔；找不到就顯示英文 id。 */
 function loadGameAssets() {
   let litematicaDir;
   try {
-    litematicaDir = require(join(ROOT, "config.js")).BUILD?.LITEMATICA_CONFIG_DIR;
+    litematicaDir = require(CONFIG_FILE).BUILD?.LITEMATICA_CONFIG_DIR;
   } catch {
     litematicaDir = undefined;
   }
@@ -52,17 +64,19 @@ function loadGameAssets() {
     return { names: {}, icon: () => null };
   }
 }
-const gameAssets = loadGameAssets();
+let gameAssets = loadGameAssets();
 
 /** 讀要開哪些 BOT（config.js／config.local.js 的 BOTS，最多兩個）。寫錯的略過並提醒；一個都不對就用 BOT_OPTIONS 的帳號開一個。 */
 function loadBotList() {
   let defaultUsername = "BOT";
   let entries;
+  warnings.length = 0;
   try {
-    const config = require(join(ROOT, "config.js"));
+    const config = require(CONFIG_FILE);
     defaultUsername = config.BOT_OPTIONS.username || "BOT";
     entries = config.BOTS;
     warnings.push(...(config.CONFIG_PROBLEMS || [])); // 還沒設定好的地方，網頁上方也會顯示
+    setupNeeded = (config.CONFIG_PROBLEMS || []).length > 0;
   } catch (err) {
     // config.js 讀不到就用預設名稱，BOT 程式自己會報錯
     warnings.push(`config.js 讀不出來（${err.message}），先開一個 BOT`);
@@ -122,9 +136,47 @@ function broadcast(event) {
   for (const res of clients) res.write(data);
 }
 
-const bots = new Map(loadBotList().map((spec) => [spec.id, {
-  ...spec, child: null, status: null, msa: null, logs: [], wantRunning: false, restartTimer: null
-}]));
+const newBot = (spec) => ({ ...spec, child: null, status: null, msa: null, logs: [], wantRunning: false, restartTimer: null });
+const bots = new Map(loadBotList().map((spec) => [spec.id, newBot(spec)]));
+
+/** 設定畫面要的資料：表單的值、還沒設定好的地方、這台電腦找得到的 Litematica 資料夾。 */
+function readSetup() {
+  const config = require(CONFIG_FILE);
+  const { loadLocalConfig, localConfigPath } = require(join(ROOT, "src", "core", "configLoader.js"));
+  const file = localConfigPath();
+  const local = loadLocalConfig(file);
+  const form = formFromConfig(config.DEFAULTS || {}, local);
+  return {
+    form, file, hasLocal: Boolean(local), problems: config.CONFIG_PROBLEMS || [], hosts: HOSTS,
+    litematicaDirs: findLitematicaDirs({ appData: process.env.APPDATA, userProfile: process.env.USERPROFILE, current: form.litematicaDir }),
+    running: [...bots.values()].some((bot) => bot.child)
+  };
+}
+
+/**
+ * 設定畫面按「儲存」：檢查 → 蓋到原本的 config.local.js（表單沒有的欄位照舊）→ 存檔 → 重讀設定。
+ * BOT 都沒在跑的話，分頁照新的 BOTS 重建；有在跑的要重開 BOT（帳號、分頁要重開控制台）才會用新設定。
+ */
+function saveSetup(form) {
+  const { loadLocalConfig, localConfigPath } = require(join(ROOT, "src", "core", "configLoader.js"));
+  const file = localConfigPath();
+  const local = loadLocalConfig(file);
+  const { errors, warnings: notes, values } = validateSetup(form, local);
+  if (errors.length > 0) return { ok: false, errors };
+  writeLocalConfig(file, renderLocalConfig(mergeLocal(local, values)));
+  reloadConfig();
+  const specs = loadBotList();
+  const running = [...bots.values()].some((bot) => bot.child);
+  if (!running) {
+    for (const bot of bots.values()) clearTimeout(bot.restartTimer);
+    bots.clear();
+    for (const spec of specs) bots.set(spec.id, newBot(spec));
+  }
+  gameAssets = loadGameAssets(); // Litematica 資料夾可能換了，物品圖示跟著重找
+  console.log(`🖥️ [控制台] 設定已存到 ${file}${existsSync(`${file}.bak`) ? "（舊檔備份在 config.local.js.bak）" : ""}`);
+  broadcast({ type: "reload" });
+  return { ok: true, warnings: notes, problems: [...warnings], restartNeeded: running };
+}
 
 /** 開兩個 BOT 時，小黑窗每行前面加帳號名稱，分得出是誰的。 */
 const consolePrefix = (bot) => (bots.size > 1 ? `[${bot.label}] ` : "");
@@ -274,7 +326,15 @@ const server = createServer(async (req, res) => {
       return send(200, readTaskList(require(join(ROOT, "src", "task", "taskRules.js"))));
     }
     if (req.method === "GET" && path === "/api/state") {
-      return send(200, { warnings, bots: [...bots.values()].map((bot) => publicBot(bot, PANEL.logSendOnOpen)) });
+      return send(200, { warnings, setupNeeded, bots: [...bots.values()].map((bot) => publicBot(bot, PANEL.logSendOnOpen)) });
+    }
+    if (req.method === "GET" && path === "/api/setup") {
+      return send(200, readSetup());
+    }
+    if (req.method === "POST" && path === "/api/setup") {
+      if (!String(req.headers["content-type"] || "").startsWith("application/json")) return send(415, { error: "要用 JSON" });
+      const result = saveSetup(await readBody(req));
+      return send(result.ok ? 200 : 400, result);
     }
     if (req.method === "GET" && path === "/api/events") {
       res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", connection: "keep-alive" });

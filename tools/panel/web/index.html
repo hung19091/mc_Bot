@@ -13,6 +13,7 @@
       <span class="brand-name">mc_Bot 控制台</span>
     </div>
     <nav class="tabs" id="tabs" role="tablist"></nav>
+    <button class="btn ghost small" id="open-setup" title="帳號、基地、傳送點…">⚙ 設定</button>
     <div class="conn" id="conn" title="跟控制台的連線">連線中…</div>
   </header>
 
@@ -29,6 +30,87 @@
       <button class="btn" id="msa-copy">複製代碼</button>
     </div>
   </div>
+
+  <section class="setup" id="setup" hidden>
+    <form class="setup-card" id="setup-form" autocomplete="off" novalidate>
+      <header class="setup-head">
+        <div>
+          <h2>⚙ 設定</h2>
+          <p class="setup-sub">存到 <code id="setup-file">config.local.js</code>（不會進 git）。表單沒有的設定照原本的保留，舊檔會備份成 config.local.js.bak。</p>
+        </div>
+        <button type="button" class="btn ghost small" id="setup-close" title="關閉（Esc）">✕</button>
+      </header>
+
+      <div class="setup-msg" id="setup-msg" hidden></div>
+
+      <fieldset>
+        <legend>一定要填</legend>
+        <label class="field"><span>主人的遊戲 ID</span><input name="master" placeholder="例：Steve_01" required>
+          <small>BOT 只聽這個人的私訊指令</small></label>
+        <label class="field"><span>BOT 的遊戲帳號</span><input name="botUsername" placeholder="例：MyBot_01" required>
+          <small>第一次啟動會給一個網址和代碼，用這個帳號的微軟帳號登入（建議用無痕視窗）</small></label>
+        <label class="field"><span>伺服器</span><select name="host" id="setup-host"></select>
+          <small>jp.mcfallout.net 是日本線路，mcfallout.net 是台灣主站</small></label>
+        <label class="field"><span>回基地的指令</span><input name="base" placeholder="例：/warp 你的基地" required>
+          <small>任務回家、存倉、補裝備、受傷撤退都會用</small></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>箱子告示牌</legend>
+        <label class="field"><span>告示牌擁有者</span>
+          <span class="field-row"><input name="signOwner" placeholder="留空＝告示牌不用寫擁有者"><button type="button" class="btn small" id="setup-owner-same">同 BOT 帳號</button></span>
+          <small>倉儲區、裝備區、釣竿飼料區的告示牌要同時寫這個名字和區域名稱，例如兩行寫「MyBot_01」「裝備區」</small></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>控制台的 BOT 分頁</legend>
+        <div class="checks">
+          <label class="toggle"><input type="checkbox" name="mainAutoStart"> 打開控制台就啟動第一個 BOT</label>
+          <label class="toggle"><input type="checkbox" name="mainRetreat"> 第一個 BOT 受傷就撤退回基地</label>
+        </div>
+        <label class="toggle setup-bot2"><input type="checkbox" name="bot2Enabled" id="setup-bot2"> 再開第二個 BOT</label>
+        <div class="bot2" id="setup-bot2-box">
+          <label class="field"><span>第二個 BOT 帳號</span><input name="bot2Username" placeholder="例：MyBot_02"></label>
+          <div class="checks">
+            <label class="toggle"><input type="checkbox" name="bot2AutoStart"> 打開控制台就啟動</label>
+            <label class="toggle"><input type="checkbox" name="bot2Retreat"> 受傷就撤退回基地（保護不能死的帳號）</label>
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>任務用的地點 <em>用到才填</em></legend>
+        <p class="setup-note">tasks.js 裡有幾個任務會去你自己的地方；沒填的話，那幾個任務會直接 /qskip 跳過。</p>
+        <label class="field"><span>挖方塊的地方</span><input name="digArea" placeholder="例：/warp 某處"></label>
+        <label class="field"><span>鵝卵石出料口的 home</span><input name="cobbleHome" placeholder="例：/homes stone"></label>
+        <label class="field"><span>釣竿飼料區</span><input name="animalArea" placeholder="放「釣竿飼料區」箱子的地方，例：/warp 某處"></label>
+        <label class="field"><span>丟雜物的地方</span><input name="tossWarp" placeholder="留空＝回基地丟">
+          <small>挖土模式背包滿了，傳送過去丟完再 /back</small></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>自動合成 <em>用到才填</em></legend>
+        <label class="field"><span>到合成區的指令</span><textarea name="makeCommands" rows="2" placeholder="一行一個，例：&#10;/warp 你的基地&#10;/homes CRAFT"></textarea>
+          <small>留空＝只送回基地的指令。一行一個，要等比較久的在後面加「| 秒數」（沒寫等 7 秒）</small></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>建築模式 <em>用到才填</em></legend>
+        <label class="field"><span>Litematica 資料夾</span><input name="litematicaDir" list="setup-lite-dirs" placeholder="遊戲的 .minecraft\config\litematica">
+          <small id="setup-lite-hint">投影擺在哪記在這個資料夾裡；也用來找物品的中文名稱和圖示</small></label>
+        <datalist id="setup-lite-dirs"></datalist>
+        <label class="field"><span>材料站</span><input name="materialWarp" placeholder="例：/warp 材料站"></label>
+        <label class="field"><span>回工地的指令</span><textarea name="siteCommands" rows="2" placeholder="例：&#10;/ts 97 | 10&#10;/homes 工地"></textarea>
+          <small>從材料站回藍圖那裡，依序送出；留空的話要用 /tpahere 帶 BOT 過去</small></label>
+      </fieldset>
+
+      <footer class="setup-foot">
+        <span class="setup-foot-note" id="setup-foot-note"></span>
+        <button type="button" class="btn ghost" id="setup-cancel">取消</button>
+        <button type="submit" class="btn primary" id="setup-save">儲存</button>
+      </footer>
+    </form>
+  </section>
 
   <main class="layout">
     <section class="col">

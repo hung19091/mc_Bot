@@ -2,3 +2,4 @@ node_modules/
 tools/learn/course/progress.json
 logs/
 config.local.js
+config.local.js.bak

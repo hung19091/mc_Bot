@@ -759,6 +759,13 @@ function renderWarnings() {
     div.textContent = `⚠️ ${text}`;
     el.append(div);
   }
+  if (state.warnings.length > 0) {
+    const button = document.createElement("button");
+    button.className = "btn small";
+    button.textContent = "⚙ 打開設定";
+    button.addEventListener("click", openSetup);
+    el.append(button);
+  }
   el.hidden = state.warnings.length === 0;
 }
 
@@ -767,6 +774,9 @@ async function loadState() {
   const data = await res.json();
   state.warnings = data.warnings || [];
   renderWarnings();
+  // 還沒設定好：第一次打開直接跳到設定畫面
+  if (data.setupNeeded && !setupView.shownOnce && !setupView.open) openSetup();
+  setupView.shownOnce = true;
   state.bots.clear();
   for (const bot of data.bots) applyBot(bot);
   if (!state.bots.has(state.active)) state.active = data.bots[0]?.id ?? null;
@@ -796,6 +806,8 @@ function connect() {
         renderStatus();
         renderViews();
       }
+    } else if (event.type === "reload") {
+      loadState(); // 設定存檔後 BOT 分頁可能換了
     } else if (event.type === "bot") {
       applyBot(event.bot);
       renderTabs();
@@ -803,6 +815,116 @@ function connect() {
     }
   };
 }
+
+// ---- 設定（config.local.js） ----
+const setupView = { shownOnce: false, open: false };
+
+function setupMessage(kind, lines) {
+  const el = $("setup-msg");
+  el.textContent = "";
+  el.className = `setup-msg ${kind}`;
+  for (const text of lines) {
+    const div = document.createElement("div");
+    div.textContent = text;
+    el.append(div);
+  }
+  el.hidden = lines.length === 0;
+}
+
+function syncBot2Box() {
+  $("setup-bot2-box").hidden = !$("setup-bot2").checked;
+}
+
+async function openSetup() {
+  try {
+    const res = await fetch("/api/setup");
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const form = $("setup-form");
+    const host = $("setup-host");
+    host.textContent = "";
+    for (const name of new Set([...data.hosts, data.form.host].filter(Boolean))) host.append(new Option(name, name));
+    for (const [name, value] of Object.entries(data.form)) {
+      const input = form.elements[name];
+      if (!input) continue;
+      if (input.type === "checkbox") input.checked = Boolean(value);
+      else input.value = value ?? "";
+    }
+    const list = $("setup-lite-dirs");
+    list.textContent = "";
+    for (const dir of data.litematicaDirs) list.append(new Option(dir, dir));
+    $("setup-lite-hint").textContent = data.litematicaDirs.length > 0
+      ? `這台電腦找到 ${data.litematicaDirs.length} 個，點輸入框可以選；投影擺在哪記在這個資料夾裡，也用來找物品的中文名稱和圖示`
+      : "投影擺在哪記在這個資料夾裡；也用來找物品的中文名稱和圖示";
+    $("setup-file").textContent = data.file;
+    $("setup-foot-note").textContent = data.running ? "BOT 正在跑：存檔後要重開 BOT 才會用新設定" : "";
+    syncBot2Box();
+    if (!data.hasLocal) setupMessage("info", ["第一次使用：填好下面「一定要填」的四項按儲存，再按「啟動 BOT」就能開始。"]);
+    else if (data.problems.length > 0) setupMessage("bad", data.problems);
+    else setupMessage("", []);
+    $("setup").hidden = false;
+    setupView.open = true;
+    form.elements.master.focus();
+  } catch (err) {
+    toast(`讀不到設定：${err.message}`, true);
+  }
+}
+
+function closeSetup() {
+  $("setup").hidden = true;
+  setupView.open = false;
+}
+
+/** 表單 → 送給控制台的值（勾選框是 true／false，其他是文字）。 */
+function readSetupForm() {
+  const values = {};
+  for (const input of $("setup-form").elements) {
+    if (!input.name) continue;
+    values[input.name] = input.type === "checkbox" ? input.checked : input.value;
+  }
+  return values;
+}
+
+async function saveSetup(e) {
+  e.preventDefault();
+  const button = $("setup-save");
+  button.disabled = true;
+  try {
+    const res = await fetch("/api/setup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(readSetupForm()) });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 400 && data.errors) {
+      setupMessage("bad", ["還不能存，請修正：", ...data.errors]);
+      $("setup-form").scrollTop = 0;
+      return;
+    }
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const notes = [...(data.warnings || []), ...(data.problems || [])];
+    if (data.restartNeeded) notes.push("BOT 正在跑：按「關閉 BOT」再「啟動 BOT」才會用新設定（改了帳號或第二個 BOT 要重開控制台）");
+    if (notes.length > 0) {
+      setupMessage("warn", ["已儲存。", ...notes]);
+      $("setup-form").scrollTop = 0;
+    } else {
+      closeSetup();
+      toast("設定已儲存，按「啟動 BOT」就能開始");
+    }
+  } catch (err) {
+    setupMessage("bad", [`存檔失敗：${err.message}`]);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+$("open-setup").addEventListener("click", openSetup);
+$("setup-close").addEventListener("click", closeSetup);
+$("setup-cancel").addEventListener("click", closeSetup);
+$("setup-form").addEventListener("submit", saveSetup);
+$("setup-bot2").addEventListener("change", syncBot2Box);
+$("setup-owner-same").addEventListener("click", () => {
+  const form = $("setup-form");
+  form.elements.signOwner.value = form.elements.botUsername.value.trim();
+});
+$("setup").addEventListener("mousedown", (e) => { if (e.target === $("setup")) closeSetup(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && setupView.open) closeSetup(); });
 
 // ---- 事件 ----
 document.querySelectorAll("[data-cmd]").forEach((button) => {
@@ -931,6 +1053,7 @@ $("msa-copy").addEventListener("click", () => {
   navigator.clipboard.writeText($("msa-code").textContent).then(() => toast("代碼已複製"));
 });
 
-// 網址加 ?view=inv 可以直接打開某個畫面
+// 網址加 ?view=inv 可以直接打開某個畫面；加 ?setup 直接打開設定
+if (new URLSearchParams(location.search).has("setup")) { setupView.shownOnce = true; openSetup(); }
 selectView(new URLSearchParams(location.search).get("view") || activeView);
 connect();

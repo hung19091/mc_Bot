@@ -5,6 +5,8 @@ import { spawn } from "node:child_process";
 import { request } from "node:http";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { mkdtempSync, existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PORT = 18790 + Math.floor(Math.random() * 1000);
@@ -120,4 +122,48 @@ test("控制台：等微軟登入時，按鈕請控制台用 Edge 無痕視窗�
   const res = await fetch(`${base}/api/bots/main/login`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   assert.strictEqual(res.status, 200);
   await waitFor(() => out.text.includes("用 Edge 無痕視窗打開登入網址：https://microsoft.com/link"));
+});
+
+test("控制台：還沒設定時打開設定畫面，填錯擋下、填好寫出 config.local.js，分頁照新的 BOTS 重建", async (t) => {
+  const port = PORT + 3;
+  const base = `http://127.0.0.1:${port}`;
+  const dir = mkdtempSync(join(tmpdir(), "mcbot-panel-setup-"));
+  const localFile = join(dir, "config.local.js");
+  const { PANEL_BOTS_FILE, ...env } = process.env; // 不給 BOT 清單檔：照 config 的 BOTS
+  const server = spawn(process.execPath, [join(HERE, "serve.mjs"), "--no-open"], {
+    env: { ...env, PANEL_PORT: String(port), PANEL_BOT_SCRIPT: join(HERE, "fixtures", "fakeBot.js"), PANEL_NO_GAME_ASSETS: "1", MC_BOT_CONFIG_LOCAL: localFile },
+    stdio: "ignore"
+  });
+  t.after(() => server.kill());
+  const json = (path, body, type = "application/json") =>
+    fetch(`${base}${path}`, { method: "POST", headers: { "content-type": type }, body: JSON.stringify(body) });
+
+  const first = await waitFor(() => getAll(base));
+  assert.strictEqual(first.setupNeeded, true);
+  assert.ok(first.warnings.some((w) => w.includes("找不到 config.local.js")));
+  assert.strictEqual(first.bots[0].label, "BOT");
+  assert.strictEqual(first.bots[0].autoStart, false); // 沒帳號不自動啟動
+  const setup = await (await fetch(`${base}/api/setup`)).json();
+  assert.strictEqual(setup.hasLocal, false);
+  assert.strictEqual(setup.form.master, "");
+  assert.ok(setup.hosts.includes("mcfallout.net"));
+
+  const form = { ...setup.form, master: "Steve_01", botUsername: "MyBot_01", base: "/warp base", signOwner: "MyBot_01" };
+  assert.strictEqual((await json("/api/setup", form, "text/plain")).status, 415); // 只收 JSON
+  const bad = await json("/api/setup", { ...form, base: "warp base" });
+  assert.strictEqual(bad.status, 400);
+  assert.deepStrictEqual((await bad.json()).errors, ["回基地的指令要是 / 開頭，例如 /warp 某處"]);
+  assert.strictEqual(existsSync(localFile), false);
+
+  const saved = await json("/api/setup", { ...form, bot2Enabled: true, bot2Username: "MyBot_02" });
+  assert.strictEqual(saved.status, 200);
+  assert.deepStrictEqual((await saved.json()).problems, []);
+  assert.match(readFileSync(localFile, "utf8"), /MY_MASTER_ID: 'Steve_01'/);
+  const after = await getAll(base);
+  assert.strictEqual(after.setupNeeded, false);
+  assert.deepStrictEqual(after.bots.map((b) => b.label), ["MyBot_01", "MyBot_02"]);
+
+  assert.strictEqual((await json("/api/setup", { ...form, base: "/warp base2" })).status, 200);
+  assert.ok(existsSync(`${localFile}.bak`));
+  assert.deepStrictEqual((await getAll(base)).bots.map((b) => b.label), ["MyBot_01"]); // 拿掉第二個 BOT
 });

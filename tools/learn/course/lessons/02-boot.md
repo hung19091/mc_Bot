@@ -97,6 +97,17 @@ at: export function locateRules
 note: 規則照順序一條一個 match:，用第幾個 match: 對到行號；對不上才用 match 的文字去檔案裡找。
 ```
 
+### 設定畫面（寫 config.local.js）
+控制台上方的「⚙ 設定」打開一個表單：主人 ID、BOT 帳號、伺服器、回基地的指令、告示牌擁有者、第二個 BOT、任務用的地點、合成區、建築模式。還沒設定好（沒有 config.local.js、必填沒填、還是範本的「你的…」）時，一打開控制台就會自動跳出來，所以新使用者不用自己開檔案改。
+
+按儲存時控制台先檢查（帳號格式、指令要 `/` 開頭、兩個 BOT 不能同帳號），有錯就整份不存；對的話把表單的值**蓋到原本的 config.local.js 上**：表單沒有的欄位（例如自己加的 `DAMAGE_RETREAT`）照留，舊檔先備份成 `config.local.js.bak`，再重讀設定。BOT 都沒在跑的話分頁會照新的 `BOTS` 重建；BOT 正在跑的要重開 BOT 才會用新設定。
+
+```code
+file: tools/panel/setup.mjs
+at: export function validateSetup
+note: 只回傳錯誤清單或整理好的值，不碰檔案，所以很好測。寫檔的是 renderLocalConfig（把值寫成 JS 文字，字串一律跳脫引號和反斜線，碰到函式就拒絕）和 writeLocalConfig（先備份）。
+```
+
 ### 同時開兩個 BOT
 要開哪些 BOT 寫在 `config.local.js` 的 `BOTS`，最多兩個，每個一個分頁。每個都寫 `username`（遊戲帳號），第一個是主要的 BOT，直接開小黑窗時也登入它（程式會把它放進 `BOT_OPTIONS.username`，那裡只留伺服器連線設定）；可以加 `autoStart: false` 打開控制台時先不啟動。其他設定（主人 ID、伺服器、tasks.js、箱子告示牌）兩個共用。
 

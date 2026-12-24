@@ -329,3 +329,57 @@ input.short { flex: 0 0 72px; }
   .layout { grid-template-columns: 1fr; }
   .log { min-height: 400px; }
 }
+/* 設定畫面（config.local.js） */
+.setup {
+  position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px;
+  background: rgba(5, 7, 10, 0.7); backdrop-filter: blur(4px);
+}
+.setup[hidden] { display: none; }
+.setup-card {
+  width: min(760px, 100%); max-height: 100%; overflow-y: auto; margin: 0;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+.setup-head {
+  position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; gap: 16px;
+  padding: 18px 22px 14px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.setup-head h2 { margin: 0 0 4px; font-size: 18px; }
+.setup-head .btn { align-self: flex-start; }
+.setup-sub { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.setup-sub code { color: var(--text); font-family: Consolas, monospace; word-break: break-all; }
+.setup-msg { margin: 14px 22px 0; padding: 10px 14px; border-radius: 10px; line-height: 1.6; }
+.setup-msg[hidden] { display: none; }
+.setup-msg.info { background: rgba(91, 140, 255, 0.12); border: 1px solid rgba(91, 140, 255, 0.4); }
+.setup-msg.warn { background: rgba(245, 183, 78, 0.1); border: 1px solid rgba(245, 183, 78, 0.45); color: #ffd99a; }
+.setup-msg.bad { background: rgba(255, 107, 107, 0.1); border: 1px solid rgba(255, 107, 107, 0.4); color: #ffb3b3; }
+.setup-card fieldset { margin: 14px 22px 0; padding: 4px 16px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.setup-card legend { padding: 0 6px; font-weight: 600; }
+.setup-card legend em { font-style: normal; font-weight: 400; font-size: 12px; color: var(--muted); margin-left: 6px; }
+.setup-note { margin: 6px 0 4px; color: var(--muted); font-size: 12px; }
+.field { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: 4px 12px; margin-top: 10px; }
+.field > span:first-child { color: var(--muted); font-size: 13px; }
+.field small { grid-column: 2; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.field-row { display: flex; gap: 8px; }
+.field-row .btn { flex: none; }
+.setup-card select, .setup-card textarea {
+  padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: #12151b; color: var(--text); font: inherit; outline: none;
+}
+.setup-card textarea { resize: vertical; font-family: Consolas, "Microsoft JhengHei", monospace; font-size: 13px; }
+.setup-card select:focus, .setup-card textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(91, 140, 255, 0.18); }
+.checks { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 10px; }
+.setup-card .toggle { margin-left: 0; font-size: 13px; color: var(--text); }
+.setup-bot2 { display: inline-flex; margin-top: 12px; }
+.bot2 { margin-top: 4px; padding-left: 14px; border-left: 2px solid var(--line); }
+.bot2[hidden] { display: none; }
+.setup-foot {
+  position: sticky; bottom: 0; display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+  margin-top: 16px; padding: 14px 22px; background: var(--panel); border-top: 1px solid var(--line);
+}
+.setup-foot-note { flex: 1; color: var(--warn); font-size: 12px; }
+.setup-foot .btn { flex-direction: row; padding: 9px 22px; }
+.warnings .btn { margin-top: 8px; }
+@media (max-width: 640px) {
+  .field { grid-template-columns: 1fr; }
+  .field small { grid-column: 1; }
+}
