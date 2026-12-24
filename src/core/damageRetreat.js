@@ -140,6 +140,12 @@ function installDamageRetreat(bot, hooks, options = {}) {
             if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
             console.log(`🩹 [受傷撤退] 血量 ${from} → ${to}，停下${paused.mode === 'idle' ? '' : `（${paused.mode}）`}回基地：${settings.warp}`);
             notifyMaster(bot, `🩹 受傷了（血量 ${from} → ${to}），回基地補滿再出發。`);
+            // 觀察者模式（/cgm 穿牆中）先切回來再傳送，不然在牆裡切回來會窒息
+            const left = await require('../build/spectator').leaveBeforeSwitch(bot, '受傷撤退');
+            if (!left.ok) {
+                notifyMaster(bot, `❌ 受傷了但還在觀察者模式、切不回來（${left.reason}），先不傳送。`);
+                return;
+            }
             bot.chat(settings.warp);
             await sleep(timing.teleportWaitMs);
             if (!isActive()) return;

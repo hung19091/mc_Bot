@@ -129,4 +129,19 @@ async function leave(bot, isActive = () => true) {
     return { ok: false, reason: `送了兩次 ${command()} 還在觀察者模式` };
 }
 
-module.exports = { SPECTATOR_CONFIG, isSpectator, available, enter, leave, moveThrough, findSafeSpot, command };
+/**
+ * 換模式、傳送之前先確定不在觀察者模式：在的話就地安全切回來（塞不下身體會先往上找空位）。
+ * 以前先停模式、/warp 回基地才切回來，結果在牆裡切回生存模式窒息。
+ * @param {import('mineflayer').Bot} bot
+ * @param {string} why 為什麼要切回來（印在小黑窗）
+ * @returns {Promise<{ok: boolean, reason?: string}>} 不在觀察者模式也回傳 ok
+ */
+async function leaveBeforeSwitch(bot, why) {
+    if (!bot || !bot.entity || !isSpectator(bot)) return { ok: true };
+    console.log(`👻 [觀察者] ${why}：先切回原本的模式，再換工作或傳送`);
+    const left = await leave(bot);
+    if (!left.ok) console.log(`❌ [觀察者] 切不回來：${left.reason}`);
+    return left;
+}
+
+module.exports = { SPECTATOR_CONFIG, isSpectator, available, enter, leave, moveThrough, findSafeSpot, command, leaveBeforeSwitch };

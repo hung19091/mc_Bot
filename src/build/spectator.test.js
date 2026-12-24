@@ -172,3 +172,11 @@ test('搆不到又不能飛：用 /cgm 穿牆到站得住的位置，切回來�
         bot.close();
     }
 }));
+
+test('leaveBeforeSwitch：不在觀察者模式什麼都不送；在的話切回來', async () => {
+    const { leaveBeforeSwitch } = require('./spectator');
+    const sent = [];
+    const normal = { entity: {}, game: { gameMode: 'survival' }, chat: (t) => sent.push(t) };
+    assert.deepStrictEqual(await leaveBeforeSwitch(normal, '測試'), { ok: true });
+    assert.deepStrictEqual(sent, []);
+});

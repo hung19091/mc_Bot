@@ -17,6 +17,7 @@ const { readTask } = require('../task/shared');
 const buildMode = require('../build/buildMode');
 const { handleBuildCommand } = require('../build/buildCommands');
 const makeItem = require('../make/makeItem');
+const spectator = require('../build/spectator');
 
 const HELP_SHORT = '可用指令：go、stop、storage、throw、board、task、here、reload、sethome、test、wp、payme、notify、bp、make（各指令說明見小黑窗）';
 const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）、payme 數字（執行 /pay 主人 數字，轉帳給主人）、notify [on|off]（開關 BOT 主動私訊你，預設關閉）、bp（建築模式，單打 bp 看用法）、make 物品 [數量]（到合成區拿材料自動合成，放進成品箱；物品打中文全名或英文 ID，例如 make 中繼器 256、make 儲物箱 64；不寫數量做到材料用完；材料不對會回覆缺什麼）';
@@ -76,9 +77,19 @@ function afterBuildEnded(bot, kind) {
   const settings = config.BUILD.AFTER_BUILD;
   if (kind !== 'build' || !settings || !bot.entity) return;
   cancelAfterBuild('又結束了一次');
-  if (settings.warpBase) {
+  if (settings.warpBase && !spectator.isSpectator(bot)) {
     console.log(`🏠 [建築] 全部蓋結束，回基地：${config.WARP_BASE_COMMAND}`);
     bot.chat(config.WARP_BASE_COMMAND);
+  } else if (settings.warpBase) {
+    // 還在觀察者模式：先切回來再回基地（在牆裡切回來會窒息）；切不回來就不傳送
+    spectator.leaveBeforeSwitch(bot, '全部蓋結束要回基地').then((left) => {
+      if (!left.ok || !bot.entity) {
+        replyMaster(bot, `❌ 建築結束了，但還在觀察者模式、切不回來（${left.reason}），先不回基地。`);
+        return;
+      }
+      console.log(`🏠 [建築] 全部蓋結束，回基地：${config.WARP_BASE_COMMAND}`);
+      bot.chat(config.WARP_BASE_COMMAND);
+    }).catch((err) => console.error('❌ [觀察者] 切回來時出錯：', err));
   }
   const seconds = Math.round(settings.taskDelayMs / 1000);
   replyMaster(bot, `🏠 建築模式結束${settings.warpBase ? '，回基地' : ''}，${seconds} 秒後自動開始任務模式（這段時間私訊 stop 或其他指令就取消）。`);
@@ -403,12 +414,34 @@ function runPanelCommand(bot, text) {
   runCommand(bot, parsed);
 }
 
+/** 只是查詢、設定，不會動到工作的指令（bp status／check／wrong 只是查詢）。 */
+function isPassiveCommand(parsed) {
+  return PASSIVE_COMMANDS.has(parsed.command) || (parsed.command === 'bp' && /^(status|check|wrong|錯|蓋錯)(\s|$)/i.test(String(parsed.args || '').trim()));
+}
+
 /** 執行解析好的指令（私訊和控制台共用）。 */
 function runCommand(bot, parsed) {
-  // 主人下了會動到工作的指令（bp status／check／wrong 只是查詢），就不自動開始任務模式
-  if (!PASSIVE_COMMANDS.has(parsed.command) && !(parsed.command === 'bp' && /^(status|check|wrong|錯|蓋錯)(\s|$)/i.test(String(parsed.args || '').trim()))) {
-    cancelAfterBuild(`主人私訊 ${parsed.text}`);
+  // 主人下了會動到工作的指令，就不自動開始任務模式
+  if (!isPassiveCommand(parsed)) cancelAfterBuild(`主人私訊 ${parsed.text}`);
+
+  // 會換工作的指令，在觀察者模式（/cgm 穿牆中）要先切回來再做：
+  // 先停下建築的移動（不然它還在穿牆飛）→ 就地安全切回來 → 才停模式、傳送、開始新工作。
+  // 以前先停模式、/warp 回基地才切回來，在牆裡切回生存模式窒息。
+  if (parsed.command && !isPassiveCommand(parsed) && spectator.isSpectator(bot)) {
+    buildMode.stopBuild();
+    spectator.leaveBeforeSwitch(bot, `主人下了 ${parsed.text}`).then((left) => {
+      if (!left.ok) {
+        replyMaster(bot, `❌ 還在觀察者模式、切不回來（${left.reason}），先不執行 ${parsed.text}，免得傳送後卡在牆裡。`);
+        return;
+      }
+      dispatchCommand(bot, parsed);
+    }).catch((err) => console.error('❌ [觀察者] 切回來時出錯：', err));
+    return;
   }
+  dispatchCommand(bot, parsed);
+}
+
+function dispatchCommand(bot, parsed) {
 
   switch (parsed.command) {
     case 'go':

@@ -73,13 +73,32 @@
           <button class="btn danger" data-cmd="stop">停止<small>stop</small></button>
           <button class="btn" data-cmd="storage">回倉存物<small>storage</small></button>
         </div>
+        <h2>建築模式</h2>
+        <div class="btn-grid">
+          <button class="btn primary" data-cmd="bp build" data-confirm="開始全部蓋？（BOT 會停下手邊的事，去材料站拿材料再到工地）">全部蓋<small>bp build</small></button>
+          <button class="btn danger" data-cmd="bp stop">停止建築<small>bp stop</small></button>
+          <button class="btn" data-cmd="bp status">建築進度<small>bp status</small></button>
+          <button class="btn" data-cmd="bp check">比對現場<small>bp check</small></button>
+          <button class="btn" data-cmd="bp wrong">蓋錯在哪<small>bp wrong</small></button>
+          <button class="btn" data-cmd="bp load">重讀投影<small>bp load</small></button>
+        </div>
+        <form class="param" data-template="bp test {0} {1}">
+          <label>試蓋</label>
+          <input name="0" placeholder="方塊（空白＝音階盒）">
+          <input name="1" class="short" inputmode="numeric" pattern="[0-9]+" placeholder="個數">
+          <button class="btn">bp test</button>
+        </form>
+        <form class="param" data-template="bp build {0}">
+          <label>只蓋某些方塊</label>
+          <input name="0" placeholder="例：石頭 玻璃" required>
+          <button class="btn">bp build</button>
+        </form>
         <h2>工具</h2>
         <div class="btn-grid">
           <button class="btn" data-cmd="reload">重讀 tasks.js<small>reload</small></button>
           <button class="btn" data-cmd="board">印出側邊欄<small>board</small></button>
           <button class="btn" data-cmd="here">我的位置<small>here</small></button>
           <button class="btn" id="notify-toggle">主動私訊<small id="notify-small">notify</small></button>
-          <button class="btn" data-cmd="bp status">建築進度<small>bp status</small></button>
           <button class="btn danger ghost" data-cmd="throw" data-confirm="停止工作並丟出身上所有物品？">丟出全部<small>throw</small></button>
         </div>
         <h2>要填參數的</h2>

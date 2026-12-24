@@ -3,6 +3,9 @@
 const { readTask } = require('../task/shared');
 const { runInventoryAction } = require('./inventoryActions');
 
+// 會把 BOT 傳走的遊戲指令
+const TELEPORT_COMMAND = /^\/(warp|homes?|back|rtp|spawn|tpa|tpahere|tpaccept|ts)\b/i;
+
 const PANEL_CONFIG = {
     statusIntervalMs: 1000
 };
@@ -101,6 +104,18 @@ function handlePanelMessage(message, { getBot, runCommand, inventoryAction = run
         return;
     }
     if (text.startsWith('/')) {
+        // 傳送類指令在觀察者模式要先切回來（在牆裡切回來會窒息）；/cgm 本身照送
+        const spectator = require('../build/spectator');
+        if (TELEPORT_COMMAND.test(text) && spectator.isSpectator(bot)) {
+            return spectator.leaveBeforeSwitch(bot, `控制台送了 ${text}`).then((left) => {
+                if (!left.ok) {
+                    console.log(`❌ [控制台] 還在觀察者模式、切不回來，先不送 ${text}`);
+                    return;
+                }
+                console.log(`🖥️ [控制台] 送出遊戲指令：${text}`);
+                bot.chat(text);
+            });
+        }
         console.log(`🖥️ [控制台] 送出遊戲指令：${text}`);
         bot.chat(text);
         return;

@@ -235,3 +235,47 @@ test('BOT 就是主人帳號：自己私訊自己的訊息不當指令，回覆�
     replyMaster(bot, '收到');
     assert.deepStrictEqual(sent, ['/m HIRO_QQX 收到']); // 一般 BOT 照舊私訊主人
 });
+
+test('觀察者模式中下會換工作的指令：先停建築、切回來，才執行；切不回來就不執行；查詢指令照常', async () => {
+    const spectator = require('../build/spectator');
+    const buildMode = require('../build/buildMode');
+    const { handleChatMessage } = require('./masterCommands');
+    const original = { isSpectator: spectator.isSpectator, leaveBeforeSwitch: spectator.leaveBeforeSwitch, stopBuild: buildMode.stopBuild };
+    const order = [];
+    const sent = [];
+    const bot = { username: 'HIRO_NAGA', entity: {}, chat: (text) => sent.push(text) };
+    let inSpectator = true;
+    let canLeave = true;
+    spectator.isSpectator = () => inSpectator;
+    buildMode.stopBuild = () => order.push('stopBuild');
+    spectator.leaveBeforeSwitch = async () => {
+        order.push('leave');
+        if (canLeave) inSpectator = false;
+        return canLeave ? { ok: true } : { ok: false, reason: '上方都塞不下身體' };
+    };
+    try {
+        handleChatMessage(bot, '[HIRO_QQX -> 你] stop', 'system');
+        assert.deepStrictEqual(sent, []); // 還沒切回來前什麼都不做
+        await new Promise((r) => setTimeout(r, 10));
+        assert.deepStrictEqual(order.slice(0, 2), ['stopBuild', 'leave']); // 之後 stop 本身又停一次建築，沒關係
+        assert.match(sent[0], /已停止工作/);
+
+        inSpectator = true;
+        canLeave = false;
+        sent.length = 0;
+        handleChatMessage(bot, '[HIRO_QQX -> 你] wp HIRO_QQX_2', 'system');
+        await new Promise((r) => setTimeout(r, 10));
+        assert.ok(!sent.some((t) => t.startsWith('/warp')), '切不回來就不傳送');
+        assert.match(sent[0], /切不回來（上方都塞不下身體），先不執行 wp HIRO_QQX_2/);
+
+        sent.length = 0;
+        order.length = 0;
+        handleChatMessage(bot, '[HIRO_QQX -> 你] notify on', 'system');
+        assert.deepStrictEqual(order, []); // 查詢、設定類不用切回來
+        assert.match(sent[0], /已開啟主動私訊/);
+    } finally {
+        Object.assign(spectator, { isSpectator: original.isSpectator, leaveBeforeSwitch: original.leaveBeforeSwitch });
+        buildMode.stopBuild = original.stopBuild;
+        require('../core/utils').setMasterNotify(false);
+    }
+});
