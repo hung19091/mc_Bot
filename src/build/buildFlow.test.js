@@ -415,11 +415,47 @@ test('材料站站位：搆不到就沿著玻璃走到離盒子最近的那塊�
     const result = await materials.nav.standOnGlassNear(bot, box, () => true);
     assert.deepStrictEqual(result, { ok: true });
     assert.deepStrictEqual([bot.goals[0].x, bot.goals[0].y, bot.goals[0].z], [0, 46, 9]);
-    // 用的走法：腳下是玻璃的格子成本 0、不是玻璃的 100（不會走下去）
+    // 用的走法：腳下是玻璃的格子成本 0、不是玻璃的 100（不會走下去）；頭那格（上一層）不擋
     const step = bot.usedMovements.exclusionStep.bind(bot.usedMovements);
     assert.strictEqual(step({ position: new Vec3(0, 46, 5) }), 0);
     assert.strictEqual(step({ position: new Vec3(1, 46, 5) }), 100);
+    assert.strictEqual(step({ position: new Vec3(0, 47, 5) }), 0);
+    assert.strictEqual(step({ position: new Vec3(0, 45, 5) }), 100);
     assert.strictEqual(bot.pathfinder.movements, 'default');
+});
+
+test('材料站站位：用真的 pathfinder 算，只踩玻璃的路算得出來，而且不抄綠寶石的捷徑', () => {
+    const AStar = require('mineflayer-pathfinder/lib/astar');
+    const Move = require('mineflayer-pathfinder/lib/move');
+    const { goals } = require('mineflayer-pathfinder');
+    const registry = require('prismarine-registry')('1.20.4');
+    const Block = require('prismarine-block')(registry);
+    // L 形玻璃：x=0 從 z=0 走到 z=6，再沿 z=6 走到 x=6；其他地板是綠寶石（也能走，但不准踩）
+    const glass = new Set();
+    for (let z = 0; z <= 6; z++) glass.add(`0,${z}`);
+    for (let x = 0; x <= 6; x++) glass.add(`${x},6`);
+    const bot = {
+        registry,
+        entities: {},
+        game: { minY: -64, height: 384 },
+        entity: { position: new Vec3(0.5, 46, 0.5) },
+        blockAt(pos) {
+            const p = pos.floored();
+            let name = 'air';
+            if (p.y === 45 && Math.abs(p.x) <= 8 && p.z >= -2 && p.z <= 8) name = glass.has(`${p.x},${p.z}`) ? 'glass' : 'emerald_block';
+            const block = Block.fromStateId(registry.blocksByName[name].defaultState, 0);
+            block.position = p;
+            return block;
+        }
+    };
+    const movements = materials.glassMovements(bot);
+    const start = new Move(0, 46, 0, 0, 0);
+    const result = new AStar(start, movements, new goals.GoalBlock(6, 46, 6), 2000).compute();
+    assert.strictEqual(result.status, 'success');
+    for (const node of result.path) {
+        assert.strictEqual(node.y, 46, `${node.x},${node.y},${node.z} 不在站的那層`);
+        assert.ok(glass.has(`${node.x},${node.z}`), `${node.x},${node.z} 腳下不是玻璃`);
+    }
 });
 
 test('材料站站位：附近沒有玻璃就照舊辦法走／飛過去', async () => {

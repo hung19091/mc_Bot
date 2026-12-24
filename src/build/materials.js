@@ -177,21 +177,33 @@ function findStandSpot(bot, target) {
     return best;
 }
 
+/**
+ * pathfinder 每走一步會拿「腳那格」和「頭那格」來問成本（頭那格也問：safeOrBreak 會算它）。
+ * 腳那格（站的那層）：底下是玻璃才 0；頭那格（上一層）：0；其他高度（跳上去、掉下去）：100 = 不准走。
+ * 以前頭那格也去看「底下是不是玻璃」，底下是腳那格的空氣 → 每一步都 100，整條路都算不出來。
+ */
+function glassStepCost(bot) {
+    const feetY = station().standY;
+    return (block) => {
+        if (!block || !block.position) return 100;
+        const y = block.position.y;
+        if (y === feetY) return isOnStandBlock(bot, block.position) ? 0 : 100;
+        if (y === feetY + 1) return 0;
+        return 100;
+    };
+}
+
 /** 只踩玻璃走到 feet：每一步落腳處不是玻璃的成本設到最高，pathfinder 就不會走下去。走完把原本的走法設定還回去。 */
 async function walkOnStandBlock(bot, feet) {
     const previous = bot.pathfinder.movements;
-    const movements = new Movements(bot);
-    movements.canDig = false;
-    movements.allow1by1towers = false;
-    movements.scafoldingBlocks = [];
-    movements.allowParkour = false;
-    // exclusionAreasStep 拿到的是腳站的那一格，看它底下那格是不是玻璃
-    movements.exclusionAreasStep.push((block) => (isOnStandBlock(bot, block.position) ? 0 : 100));
+    const movements = glassMovements(bot);
     bot.pathfinder.setMovements(movements);
     try {
         haltBot(bot);
         await withTimeout(bot.pathfinder.goto(new goals.GoalBlock(Math.floor(feet.x), Math.floor(feet.y), Math.floor(feet.z))),
             STATION_CONFIG.standWalkTimeoutMs, 'NavigationTimeout');
+        // 算不出路線時 goto 不會丟錯、直接結束（BOT 原地不動），這裡自己看有沒有走到
+        if (!bot.entity.position.floored().equals(feet.floored())) return { ok: false, reason: '算不出只踩玻璃的路' };
         return { ok: true };
     } catch (err) {
         return { ok: false, reason: errorMessage(err) };
@@ -241,6 +253,17 @@ async function approachBox(bot, boxPos, isActive) {
     if (!reach.ok) return { ok: false, reason: `走不到盒子旁邊：${reach.reason}` };
     console.log(`📦 [材料站] ${reach.spectated ? '/cgm 穿牆' : reach.flying ? '飛' : '走'}到盒子旁邊了｜${describeBotSpot(bot, boxPos)}`);
     return { ok: true, flying: reach.flying };
+}
+
+/** 只踩玻璃的走法：不挖、不墊方塊、不跑酷，腳下不是玻璃的格子不准走。 */
+function glassMovements(bot) {
+    const movements = new Movements(bot);
+    movements.canDig = false;
+    movements.allow1by1towers = false;
+    movements.scafoldingBlocks = [];
+    movements.allowParkour = false;
+    movements.exclusionAreasStep.push(glassStepCost(bot));
+    return movements;
 }
 
 // 用物件包起來呼叫，測試才換得掉
@@ -414,4 +437,4 @@ async function takeFromStation(bot, name, boxPos, before, goalTotal, isActive) {
     return { ok: false, got, reason: restock || error || '沒拿到材料', restock };
 }
 
-module.exports = { STATION_CONFIG, fetchMaterial, findMaterialBox, findRestockButton, findStandSpot, countItem, freeSpaceFor, MARKER_BLOCKS, nav };
+module.exports = { STATION_CONFIG, fetchMaterial, findMaterialBox, findRestockButton, findStandSpot, glassMovements, countItem, freeSpaceFor, MARKER_BLOCKS, nav };
