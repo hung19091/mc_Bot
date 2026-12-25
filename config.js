@@ -54,7 +54,10 @@ module.exports = buildConfig({
     // 送 COMMAND 到地下倉儲區 → 廢裝備（皮鐵金鎖鏈盔甲、木石鐵金的劍斧鋤）丟垃圾桶 → 其他每種物品裝進界伏盒，
     // 放進那種物品專屬的大箱子。新物品 BOT 自己在下一個空格子放大箱子（一次用 2 個儲物箱）、左半邊正面貼告示牌；
     // 大箱子滿了往上疊到 MAX_LAYERS 層，疊滿私訊主人該清理了。哪種物品在哪一格記在 MAP_FILE（BOT 自己寫，不進 git）。
-    // 門口要放四個箱子，告示牌寫 SIGN_OWNER 加上 SUPPLY／TRASH_SIGN 的字：空儲物箱、空告示牌、空界伏盒、垃圾桶（箱子／漏斗都行）
+    // 門口放這些箱子，告示牌寫 SIGN_OWNER 加上 SUPPLY／TRASH_SIGN 的字：
+    //   櫻花原木（SUPPLY.wood，放櫻花原木）＋旁邊一個工作台：儲物箱、告示牌 BOT 自己做，做多的、沒用完的木板木棍放回這箱，下次直接拿
+    //   空界伏盒、垃圾桶（箱子／漏斗都行）
+    //   （沒放原木箱就照舊從「空箱子」「空告示牌」兩個箱子拿現成的。想換木頭改 CRAFT_WOOD，例如 'oak'，告示牌字也跟著改）
     // 格子：ORIGIN 是第一格大箱子「左半邊」的座標（最下層），右半邊在它往 ROW_DIR 一格。同一排往 ROW_DIR 每 SPACING 格一個
     // （大箱子佔 2 格寬，SPACING 3 就是中間空 1 格），一排 PER_ROW 個，滿了往 NEXT_ROW_DIR 隔 ROW_SPACING 格開下一排。
     // 箱子正面朝 FACING，BOT 站左半邊正面那格操作，正面那格的左右要空著（界伏盒放那裡打開裝東西）。
@@ -79,7 +82,8 @@ module.exports = buildConfig({
         PER_ROW: 10,
         ROWS: 10,
         MAX_LAYERS: 3,
-        SUPPLY: { chest: '空箱子', sign: '空告示牌', shulker: '空界伏盒' },
+        SUPPLY: { chest: '空箱子', sign: '空告示牌', shulker: '空界伏盒', wood: '櫻花原木' },
+        CRAFT_WOOD: 'cherry',                // 原木箱的木頭：cherry → 櫻花原木做櫻花木板、櫻花木告示牌
         TRASH_SIGN: '垃圾桶',
         MAP_FILE: 'storage-map.json',
         CORNER_BLOCK: 'emerald_block'          // sortsetup 找的 L 型標記方塊

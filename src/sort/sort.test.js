@@ -287,3 +287,94 @@ test('layoutFromCorner：L 擺在地板上 → 第一個箱子在轉角斜對面
 test('fitCount：每個佔 2 格、每隔 spacing 一個', () => {
     assert.deepStrictEqual([0, 1, 2, 4, 5, 29].map((n) => corner.fitCount(n, 3)), [0, 0, 1, 1, 2, 10]);
 });
+
+// ── 原木箱 + 工作台自己做儲物箱、告示牌 ──
+
+test('woodNeed：做幾份要幾片木板、扣掉身上的還要幾個原木（一個原木 4 片）', () => {
+    assert.deepStrictEqual(sorter.woodNeed(2, 8, 0), { planks: 16, logs: 4 });
+    assert.deepStrictEqual(sorter.woodNeed(1, 6, 2), { planks: 4, logs: 1 });
+    assert.deepStrictEqual(sorter.woodNeed(1, 6, 10), { planks: 0, logs: 0 });
+    assert.deepStrictEqual(sorter.woodNames({ CRAFT_WOOD: 'cherry' }), { log: 'cherry_log', planks: 'cherry_planks', sign: 'cherry_sign' });
+});
+
+/**
+ * 假的原木箱和工作台。合成照遊戲的樣子：一次把身上能用的材料用光（做木棍會把木板全做成木棍）。
+ * @returns {{ctx: object, bag: Map<string, number>, box: Map<string, number>, restore: () => void}}
+ */
+function woodWorld(boxItems, bagItems = {}) {
+    const bag = new Map(Object.entries(bagItems));
+    const box = new Map(Object.entries(boxItems));
+    const bot = {
+        inventory: { items: () => [...bag].filter(([, n]) => n > 0).map(([name, count]) => ({ name, count })), emptySlotCount: () => 20 },
+        registry: { itemsByName: {} }
+    };
+    const add = (name, n) => bag.set(name, (bag.get(name) || 0) + n);
+    const saved = { ...sorter.deps };
+    sorter.deps.takeFromWoodBox = async (ctx, predicate, amount) => {
+        let got = 0;
+        for (const [name, have] of box) {
+            if (got >= amount || !predicate({ name, count: have })) continue;
+            const take = Math.min(have, amount - got);
+            box.set(name, have - take);
+            add(name, take);
+            got += take;
+        }
+        return got;
+    };
+    sorter.deps.craftAtTable = async (ctx, product, allowed) => {
+        const n = (name) => (allowed.includes(name) ? bag.get(name) || 0 : 0);
+        let crafts = 0;
+        if (product === 'cherry_planks') { crafts = n('cherry_log'); add('cherry_log', -crafts); add('cherry_planks', crafts * 4); }
+        if (product === 'stick') { crafts = Math.floor(n('cherry_planks') / 2); add('cherry_planks', -crafts * 2); add('stick', crafts * 4); }
+        if (product === 'cherry_sign') { crafts = Math.min(Math.floor(n('cherry_planks') / 6), n('stick')); add('cherry_planks', -crafts * 6); add('stick', -crafts); add('cherry_sign', crafts * 3); }
+        if (product === 'chest') { crafts = Math.floor(n('cherry_planks') / 8); add('cherry_planks', -crafts * 8); add('chest', crafts); }
+        return crafts;
+    };
+    const ctx = { bot, s: sorter.SORT_DEFAULTS, isActive: () => true, places: { wood: new Vec3(0, 40, 0), table: new Vec3(1, 40, 0) }, woodExtra: {} };
+    return { ctx, bag, box, restore: () => Object.assign(sorter.deps, saved) };
+}
+
+test('supplyFromWood：原木箱只有原木 → 先做木棍、再做告示牌、最後做儲物箱，每段只拿那段要的原木', async () => {
+    const { ctx, bag, box, restore } = woodWorld({ cherry_log: 64 }, { oak_planks: 10 });
+    try {
+        assert.strictEqual(await sorter.supplyFromWood(ctx, 'sign', 1), null);
+        // 木棍 1 原木 → 4 片 → 8 根；告示牌 2 原木 → 8 片 → 一份 3 個，剩 2 片
+        assert.strictEqual(bag.get('cherry_sign'), 3);
+        assert.strictEqual(bag.get('stick'), 7);
+        assert.strictEqual(bag.get('cherry_planks'), 2);
+        assert.strictEqual(box.get('cherry_log'), 61);
+
+        assert.strictEqual(await sorter.supplyFromWood(ctx, 'chest', 2), null);
+        // 剩的 2 片 + 4 原木 16 片 = 18 片 → 2 個儲物箱，剩 2 片
+        assert.strictEqual(bag.get('chest'), 2);
+        assert.strictEqual(bag.get('cherry_planks'), 2);
+        assert.strictEqual(box.get('cherry_log'), 57);
+        assert.strictEqual(bag.get('oak_planks'), 10); // 身上要分類的別種木板不拿來用
+        // 補給多出來的（之後放回原木箱）：木棍 7、木板 2
+        assert.deepStrictEqual(ctx.woodExtra, { cherry_log: 0, cherry_planks: 2, stick: 7 });
+    } finally {
+        restore();
+    }
+});
+
+test('supplyFromWood：原木箱有上次多做的就先拿，不夠的才做；沒原木、沒工作台要說', async () => {
+    const ready = woodWorld({ chest: 1, cherry_sign: 2, cherry_log: 64 });
+    try {
+        assert.strictEqual(await sorter.supplyFromWood(ready.ctx, 'sign', 2), null);
+        assert.strictEqual(ready.box.get('cherry_log'), 64); // 現成的夠，不用做
+        assert.strictEqual(await sorter.supplyFromWood(ready.ctx, 'chest', 2), null);
+        assert.strictEqual(ready.bag.get('chest'), 2);
+        assert.strictEqual(ready.box.get('cherry_log'), 62); // 只做 1 個 = 2 原木
+    } finally {
+        ready.restore();
+    }
+
+    const empty = woodWorld({});
+    try {
+        assert.match(await sorter.supplyFromWood(empty.ctx, 'chest', 2), /沒有(櫻花木原木|cherry_log)了/);
+        empty.ctx.places.table = null;
+        assert.match(await sorter.supplyFromWood(empty.ctx, 'chest', 2), /找不到工作台/);
+    } finally {
+        empty.restore();
+    }
+});

@@ -8,6 +8,10 @@
 //   箱子滿了往上疊一個（門口拿儲物箱），疊到 MAX_LAYERS 層都滿了就私訊主人該清理了
 // 最後把多拿的儲物箱、告示牌、空界伏盒放回門口。
 //
+// 儲物箱、告示牌可以讓 BOT 自己做：門口放一箱櫻花原木（SUPPLY.wood）、旁邊一個工作台。要用時先看原木箱裡有沒有
+// 上次多做的儲物箱、告示牌、木棍、木板，不夠才拿原木上工作台做；做多的（和沒用完的木板、木棍）做完放回原木箱。
+// 沒有原木箱就照舊從「空箱子」「空告示牌」箱子拿現成的。
+//
 // 門口的補給箱和垃圾桶靠告示牌找：要同時寫 SIGN_OWNER 和 SORT.SUPPLY／SORT.TRASH_SIGN 的字
 // （BOT 自己貼的物品告示牌不寫擁有者，不會被認錯）。垃圾桶可以是箱子、漏斗、木桶（下面接岩漿或仙人掌那種）。
 const config = require('../../config');
@@ -20,6 +24,8 @@ const { zhName } = require('../core/itemNames');
 const { equipToHand } = require('../task/equipItem');
 const { syncInventory } = require('../task/inventoryCraft');
 const { blinkTravel } = require('../core/blink');
+const { craftInTable, getLastCraftFailure } = require('../task/tableCraft');
+const { openStationTable } = require('../make/makeItem');
 const { sleep, withTimeout, haltBot, errorMessage, notifyMaster, waitForCondition } = require('../core/utils');
 const map = require('./sortMap');
 const corner = require('./corner');
@@ -37,7 +43,8 @@ const SORT_DEFAULTS = {
     PER_ROW: 10,
     ROWS: 10,
     MAX_LAYERS: 3,
-    SUPPLY: { chest: '空箱子', sign: '空告示牌', shulker: '空界伏盒' },
+    SUPPLY: { chest: '空箱子', sign: '空告示牌', shulker: '空界伏盒', wood: '櫻花原木' },
+    CRAFT_WOOD: 'cherry',    // 原木箱放哪種木頭：cherry → cherry_log、cherry_planks、cherry_sign
     TRASH_SIGN: '垃圾桶',
     MAP_FILE: 'storage-map.json',
     CORNER_BLOCK: 'emerald_block' // sortsetup 找的 L 型標記方塊（綠寶石方塊）
@@ -56,12 +63,13 @@ const SORT_TIMING = {
     pickupWaitMs: 3000,
     maxShulkersPerTrip: 4,
     maxRoundsPerItem: 40,      // 一種物品最多來回幾次（防止卡在迴圈）
-    pickaxeMinDurability: 20   // 鎬子剩下耐久少於這個就先去裝備區換一把（敲一次界伏盒用 1）
+    pickaxeMinDurability: 20,  // 鎬子剩下耐久少於這個就先去裝備區換一把（敲一次界伏盒用 1）
+    tableSearchDistance: 8     // 原木箱旁邊的工作台：離 BOT（站在門口）多遠內算數
 };
 
 const CONTAINER_NAMES = new Set(['chest', 'trapped_chest', 'barrel', 'hopper', 'dropper']);
 const UP = new Vec3(0, 1, 0);
-const SUPPLY_LABELS = { chest: '儲物箱', sign: '告示牌', shulker: '空界伏盒' };
+const SUPPLY_LABELS = { chest: '儲物箱', sign: '告示牌', shulker: '空界伏盒' };  // 原木箱見 supplyFromWood
 
 // 怪物掉的廢裝：皮、鐵、金、鎖鏈盔甲；木、石、鐵、金的劍、斧、鋤（鎬和鏟是 BOT 自己要用的，不丟）
 const JUNK_PATTERN = /^((leather|iron|golden|chainmail)_(helmet|chestplate|leggings|boots)|(wooden|stone|iron|golden)_(sword|axe|hoe))$/;
@@ -144,6 +152,13 @@ function findOwnerContainer(bot, keyword) {
     return null;
 }
 
+/** 門口的工作台（BOT 附近 tableSearchDistance 格內），沒有回傳 null。 */
+function findTable(bot) {
+    const table = bot.registry.blocksByName.crafting_table;
+    const block = table && bot.findBlock({ matching: table.id, maxDistance: SORT_TIMING.tableSearchDistance });
+    return block ? block.position.clone() : null;
+}
+
 /** 走到 pos 那一格站好（不挖、不墊方塊）。站到了（或已經在旁邊 1.5 格內）回傳 true。 */
 async function walkTo(ctx, pos) {
     const { bot } = ctx;
@@ -193,8 +208,13 @@ async function takeSupply(ctx, kind, want) {
     const label = SUPPLY_LABELS[kind];
     const have = countKind(bot, kind);
     if (have >= want) return null;
+    if (kind !== 'shulker' && ctx.places.wood) return supplyFromWood(ctx, kind, want);
     const pos = ctx.places[kind];
-    if (!pos) return `門口找不到「${config.SIGN_OWNER} ${ctx.s.SUPPLY[kind]}」告示牌的箱子`;
+    if (!pos) {
+        return kind === 'shulker'
+            ? `門口找不到「${config.SIGN_OWNER} ${ctx.s.SUPPLY.shulker}」告示牌的箱子`
+            : `門口找不到「${config.SIGN_OWNER} ${ctx.s.SUPPLY.wood}」（或「${ctx.s.SUPPLY[kind]}」）告示牌的箱子`;
+    }
     const block = bot.blockAt(pos);
     const room = bot.inventory.emptySlotCount();
     // 界伏盒一個佔一格；箱子、告示牌疊在一起，一格就夠
@@ -218,6 +238,150 @@ async function takeSupply(ctx, kind, want) {
     });
     if (!result.ok && result.reason !== 'unverified') return result.reason === 'cancelled' ? 'cancelled' : `拿${label}失敗：${result.reason}`;
     return countKind(bot, kind) > have ? null : `拿${label}失敗（伺服器沒有給）`;
+}
+
+// ── 門口：原木箱 + 工作台，自己做儲物箱、告示牌 ─────────────────────
+
+/** 原木箱用的木頭：cherry → { log: cherry_log, planks: cherry_planks, sign: cherry_sign }。 */
+const woodNames = (s) => ({ log: `${s.CRAFT_WOOD}_log`, planks: `${s.CRAFT_WOOD}_planks`, sign: `${s.CRAFT_WOOD}_sign` });
+const countWhere = (bot, predicate) => items(bot).filter(predicate).reduce((sum, it) => sum + it.count, 0);
+
+/**
+ * 做 crafts 份要幾個木板（木棍一份 2 片、告示牌 6 片、儲物箱 8 片）、扣掉身上已有的還要拿幾個原木（一個原木 4 片）。
+ * @returns {{planks: number, logs: number}}
+ */
+function woodNeed(crafts, planksEach, planksHave) {
+    const planks = Math.max(0, crafts * planksEach - planksHave);
+    return { planks, logs: Math.ceil(planks / 4) };
+}
+
+/**
+ * 從原木箱拿符合 predicate 的東西，最多 amount 個（箱子裡不夠就有多少拿多少）。回傳實際拿到幾個。
+ */
+async function takeFromWoodBox(ctx, predicate, amount, label) {
+    const { bot } = ctx;
+    if (amount <= 0 || !ctx.places.wood) return 0;
+    const before = countWhere(bot, predicate);
+    let expected = 0;
+    const result = await runChestTransaction(bot, bot.blockAt(ctx.places.wood), {
+        label: `分類拿${label}`,
+        isCancelled: () => !ctx.isActive(),
+        isDone: () => countWhere(bot, predicate) >= before + expected,
+        work: async (chest) => {
+            const inChest = chest.slots.slice(0, chest.inventoryStart).filter((it) => it && predicate(it));
+            if (inChest.length === 0) return 'none';
+            let left = Math.min(amount, inChest.reduce((sum, it) => sum + it.count, 0));
+            expected = left;
+            // 不同種類（例如不同木頭的告示牌）分開拿
+            for (const type of [...new Set(inChest.map((it) => it.type))]) {
+                if (left <= 0) break;
+                const have = inChest.filter((it) => it.type === type).reduce((sum, it) => sum + it.count, 0);
+                const take = Math.min(left, have);
+                await chest.withdraw(type, null, take);
+                left -= take;
+            }
+            return undefined;
+        }
+    });
+    const got = countWhere(bot, predicate) - before;
+    if (got > 0) console.log(`📥 [分類] 從門口「${ctx.s.SUPPLY.wood}」箱子拿${label} ${got} 個`);
+    else if (result.reason && !['none', 'cancelled'].includes(result.reason)) console.log(`⚠️ [分類] 從「${ctx.s.SUPPLY.wood}」箱子拿${label}失敗：${result.reason}`);
+    return got;
+}
+
+/** 用門口的工作台做 product：只挑材料全在 allowed 裡的配方（不會把身上要分類的別種木板拿去用）。回傳做了幾份。 */
+async function craftAtTable(ctx, product, allowed) {
+    const { bot } = ctx;
+    const item = bot.registry.itemsByName[product];
+    if (!item) throw new Error(`沒有 ${product} 這種物品`);
+    const recipe = bot.recipesAll(item.id, null, true).find((r) => r.delta.every((d) => d.count >= 0 || allowed.includes(bot.registry.items[d.id].name)));
+    if (!recipe) throw new Error(`找不到用 ${allowed.join('、')} 做 ${product} 的配方`);
+    const window = await openStationTable(bot, bot.blockAt(ctx.places.table));
+    if (!window) throw new Error(`門口的工作台 ${posText(ctx.places.table)} 打不開`);
+    try {
+        return await craftInTable(bot, recipe, window, 4);
+    } finally {
+        if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
+        await sleep(SORT_TIMING.clickPauseMs);
+    }
+}
+
+/**
+ * 做 crafts 份 product（每份 planksEach 片木板）：木板不夠先從原木箱拿木板，再不夠拿原木做木板。
+ * 遊戲的合成會把身上能用的材料一次用光（做木棍會把木板全做成木棍），所以每一段只拿這一段要用的原木。
+ * @returns {Promise<string|null>} 做不出來的原因
+ */
+async function craftFromPlanks(ctx, product, crafts, planksEach) {
+    const { bot } = ctx;
+    const wood = woodNames(ctx.s);
+    let need = woodNeed(crafts, planksEach, countOf(bot, wood.planks));
+    if (need.planks > 0) {
+        await deps.takeFromWoodBox(ctx, (it) => it.name === wood.planks, need.planks, zhName(wood.planks));
+        need = woodNeed(crafts, planksEach, countOf(bot, wood.planks));
+    }
+    if (need.logs > 0) {
+        await deps.takeFromWoodBox(ctx, (it) => it.name === wood.log, need.logs, zhName(wood.log));
+        if (!ctx.isActive()) return 'cancelled';
+        if (countOf(bot, wood.log) === 0) return `門口「${ctx.s.SUPPLY.wood}」箱子沒有${zhName(wood.log)}了`;
+        await deps.craftAtTable(ctx, wood.planks, [wood.log]);
+        if (countOf(bot, wood.planks) < crafts * planksEach) {
+            return `${zhName(wood.planks)}不夠做 ${crafts} 份${zhName(product)}（有 ${countOf(bot, wood.planks)} 片，原木不夠或合成失敗：${getLastCraftFailure() || '沒有記下原因'}）`;
+        }
+    }
+    if (!ctx.isActive()) return 'cancelled';
+    const made = await deps.craftAtTable(ctx, product, [wood.planks, 'stick']);
+    if (!made) return `用工作台做${zhName(product)}失敗：${getLastCraftFailure() || '沒有記下原因'}`;
+    console.log(`🔨 [分類] 用工作台做了 ${made} 份${zhName(product)}`);
+    return null;
+}
+
+// 測試換得掉的部分（開箱、開工作台）
+const deps = { takeFromWoodBox, craftAtTable };
+
+/** 記下補給過程中木頭材料多了多少（拿的、做的），做完只把這些放回原木箱，身上本來要分類的不動。 */
+async function trackWood(ctx, work) {
+    const wood = woodNames(ctx.s);
+    const names = [wood.log, wood.planks, 'stick'];
+    const before = names.map((name) => countOf(ctx.bot, name));
+    try {
+        return await work();
+    } finally {
+        names.forEach((name, i) => { ctx.woodExtra[name] = (ctx.woodExtra[name] || 0) + countOf(ctx.bot, name) - before[i]; });
+    }
+}
+
+/**
+ * 儲物箱／告示牌從原木箱拿現成的，不夠就自己做（告示牌一次 3 個，做多的最後放回原木箱）。
+ * @returns {Promise<string|null>} 拿不到的原因
+ */
+async function supplyFromWood(ctx, kind, want) {
+    const { bot } = ctx;
+    const label = SUPPLY_LABELS[kind];
+    if (bot.inventory.emptySlotCount() === 0) return `背包沒有空格拿${label}`;
+    const isKind = (it) => supplyKind(it) === kind;
+    await deps.takeFromWoodBox(ctx, isKind, want - countKind(bot, kind), label);
+    if (!ctx.isActive()) return 'cancelled';
+    const short = want - countKind(bot, kind);
+    if (short <= 0) return null;
+    if (!ctx.places.table) return `門口「${ctx.s.SUPPLY.wood}」箱子沒有現成的${label}，附近 ${SORT_TIMING.tableSearchDistance} 格也找不到工作台可以做`;
+
+    let failed;
+    try {
+        failed = await trackWood(ctx, async () => {
+            if (kind === 'chest') return craftFromPlanks(ctx, 'chest', short, 8);
+            const crafts = Math.ceil(short / 3);
+            if (countOf(bot, 'stick') < crafts) await deps.takeFromWoodBox(ctx, (it) => it.name === 'stick', crafts - countOf(bot, 'stick'), '木棍');
+            if (countOf(bot, 'stick') < crafts) {
+                const stickFailed = await craftFromPlanks(ctx, 'stick', Math.ceil((crafts - countOf(bot, 'stick')) / 4), 2);
+                if (stickFailed) return stickFailed;
+            }
+            return craftFromPlanks(ctx, woodNames(ctx.s).sign, crafts, 6);
+        });
+    } catch (err) {
+        failed = errorMessage(err);
+    }
+    if (failed) return failed === 'cancelled' ? failed : `做${label}失敗：${failed}`;
+    return countKind(bot, kind) >= want ? null : `做${label}失敗（做完身上還是只有 ${countKind(bot, kind)} 個）`;
 }
 
 /** 補到身上有 need 的量：{ chest, sign, shulker }。回傳 { stop } 或 null。 */
@@ -260,13 +424,35 @@ async function throwJunk(ctx) {
     console.log(`🗑️ [分類] 丟垃圾桶 ${put} 件：${names.join('、')}`);
 }
 
-/** 多拿的儲物箱、告示牌、空界伏盒放回門口。 */
+/** 多拿的儲物箱、告示牌、空界伏盒放回門口；有原木箱的話儲物箱、告示牌和補給時多出來的原木、木板、木棍放回原木箱。 */
 async function returnSupplies(ctx) {
     for (const kind of ['chest', 'sign', 'shulker']) {
         if (!ctx.isActive()) return;
-        const put = await putAllInto(ctx, ctx.places[kind], (it) => supplyKind(it) === kind, `分類放回${SUPPLY_LABELS[kind]}`);
+        const place = kind !== 'shulker' && ctx.places.wood ? ctx.places.wood : ctx.places[kind];
+        const put = await putAllInto(ctx, place, (it) => supplyKind(it) === kind, `分類放回${SUPPLY_LABELS[kind]}`);
         if (put > 0) console.log(`📤 [分類] ${SUPPLY_LABELS[kind]}放回門口（${put} 疊）`);
     }
+    if (ctx.places.wood && ctx.isActive()) await returnWood(ctx);
+}
+
+/** 補給時多出來的原木、木板、木棍放回原木箱（只放多出來的量，身上本來就有、要分類的不動）。 */
+async function returnWood(ctx) {
+    const { bot } = ctx;
+    const left = Object.entries(ctx.woodExtra).map(([name, extra]) => [name, Math.min(extra, countOf(bot, name))]).filter(([, n]) => n > 0);
+    if (left.length === 0) return;
+    const before = Object.fromEntries(left.map(([name]) => [name, countOf(bot, name)]));
+    await runChestTransaction(bot, bot.blockAt(ctx.places.wood), {
+        label: '分類放回木頭',
+        isCancelled: () => !ctx.isActive(),
+        isDone: () => left.every(([name, n]) => countOf(bot, name) <= before[name] - n),
+        work: async (chest) => {
+            for (const [name, n] of left) await chest.deposit(bot.registry.itemsByName[name].id, null, n);
+            return undefined;
+        }
+    });
+    const put = left.map(([name, n]) => [name, Math.min(n, before[name] - countOf(bot, name))]).filter(([, n]) => n > 0);
+    for (const [name, n] of put) ctx.woodExtra[name] -= n;
+    if (put.length > 0) console.log(`📤 [分類] 多的放回「${ctx.s.SUPPLY.wood}」箱子：${put.map(([name, n]) => `${zhName(name)}×${n}`).join('、')}`);
 }
 
 // ── 物品的格子 ─────────────────────────────────────────────────────
@@ -715,7 +901,7 @@ async function sortInventory(bot, isActive) {
     if (problem) return { ok: false, reason: problem };
 
     const ctx = {
-        bot, s, isActive, file: map.mapPath(s), map: null, places: {}, stored: [], skipped: [], notes: [],
+        bot, s, isActive, file: map.mapPath(s), map: null, places: {}, stored: [], skipped: [], notes: [], woodExtra: {},
         // 身上還沒放進箱子的界伏盒裡裝了多少 name（不算存好）
         heldBack: (name) => items(bot).filter((it) => holdsOnly(it, name)).reduce((sum, it) => sum + shulkerContents(it).reduce((n, e) => n + e.count, 0), 0),
         alert: (text) => { console.log(`📣 [分類] ${text}`); notifyMaster(bot, text); }
@@ -740,8 +926,9 @@ async function sortInventory(bot, isActive) {
     await sleep(s.WAIT * 1000);
     if (!isActive()) return { ok: false, reason: 'cancelled' };
 
-    for (const kind of ['chest', 'sign', 'shulker']) ctx.places[kind] = findOwnerContainer(bot, s.SUPPLY[kind]);
+    for (const kind of ['chest', 'sign', 'shulker', 'wood']) ctx.places[kind] = findOwnerContainer(bot, s.SUPPLY[kind]);
     ctx.places.trash = findOwnerContainer(bot, s.TRASH_SIGN);
+    ctx.places.table = findTable(bot);
     if (!ctx.places.shulker) {
         return { ok: false, reason: `送了 ${s.COMMAND} 後附近找不到「${config.SIGN_OWNER} ${s.SUPPLY.shulker}」告示牌的箱子（傳送沒到？）` };
     }
@@ -830,4 +1017,5 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 }
 
 module.exports = {
-    setupFromCorner, partnerOf, doubleProblem, sortInventory, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot, SORT_DEFAULTS, SORT_TIMING };
+    setupFromCorner, partnerOf, doubleProblem, sortInventory, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
+    woodNeed, woodNames, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
