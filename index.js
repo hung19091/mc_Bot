@@ -32,11 +32,23 @@ const { handleAuthError } = require('./src/core/authHelp');
 
 // 1.20.4 的「震動」粒子（幽匿感測器）封包格式和 minecraft-protocol 對不上，每個都會印一行
 // 「Chunk size is … partial packet … world_particles」。粒子只是視覺效果，對 BOT 沒影響，只擋這一種；
-// 其他封包讀錯仍照常印出，方便除錯。
+// 爆炸封包（例如旋風人的風彈，粒子是 gust）也對不上，整個封包內容印出來一大串：濃縮成一句
+//「偵測到附近有爆炸」加座標，10 秒內的連續爆炸只印一次。其他封包讀錯仍照常印出，方便除錯。
 const printLog = console.log;
+const EXPLOSION_LOG_GAP_MS = 10000;
+let lastExplosionLogAt = 0;
 console.log = (...args) => {
   const first = args[0];
-  if (typeof first === 'string' && first.startsWith('Chunk size is') && first.includes('"name":"world_particles"')) return;
+  if (typeof first === 'string' && first.startsWith('Chunk size is')) {
+    if (first.includes('"name":"world_particles"')) return;
+    if (first.includes('"name":"explosion"')) {
+      if (Date.now() - lastExplosionLogAt < EXPLOSION_LOG_GAP_MS) return;
+      lastExplosionLogAt = Date.now();
+      const at = first.match(/"x":(-?[\d.]+),"y":(-?[\d.]+),"z":(-?[\d.]+)/);
+      printLog(`💥 [爆炸] 偵測到附近有爆炸${at ? `（${at.slice(1).map((v) => Math.floor(Number(v))).join(', ')}）` : ''}`);
+      return;
+    }
+  }
   printLog(...args);
 };
 
