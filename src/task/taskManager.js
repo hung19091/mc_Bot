@@ -9,6 +9,7 @@ const { describeTask, findTaskRule } = require('./taskInfo');
 const { getTaskRules, addPendingSkipRule } = require('./taskRules');
 const { TASK_CONFIG, pause, readTask, createNotices, positionText } = require('./shared');
 const { acceptTask } = require('./accept');
+const { warpHome } = require('./home');
 const { runSteps, stopWorkers } = require('./steps');
 const { returnToChests } = require('./borrow');
 const { waitForTaskEnd, waitForPayout, reportResult } = require('./payout');
@@ -306,9 +307,7 @@ async function handleStuck(bot, borrowed, isActive, notices) {
             return;
         }
     }
-    console.log(`🏠 [任務] 回家待命：${config.TASK_HOME_COMMAND}`);
-    bot.chat(config.TASK_HOME_COMMAND);
-    await pause(TASK_CONFIG.homeWaitMs, isActive);
+    await warpHome(bot, isActive, { notify: (text) => notifyMaster(bot, text) });
 }
 
 /**
@@ -480,9 +479,7 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
         return;
     }
 
-    console.log(`🏠 [任務] 回家待命：${config.TASK_HOME_COMMAND}`);
-    bot.chat(config.TASK_HOME_COMMAND);
-    await pause(TASK_CONFIG.homeWaitMs, isActive);
+    await warpHome(bot, isActive, { notify: (text) => notifyMaster(bot, text) });
 }
 
 /**

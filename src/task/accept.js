@@ -5,6 +5,7 @@ const { waitForCondition } = require('../core/utils');
 const { describeTask } = require('./taskInfo');
 const { TASK_CONFIG, pause, readTask, positionText } = require('./shared');
 const { Vec3 } = require('vec3');
+const { warpHome } = require('./home');
 
 // 接任務時手上拿的東西：優先空手，沒有空格才拿這些沒有右鍵功能的普通方塊
 const PLAIN_BLOCKS = new Set([
@@ -126,11 +127,8 @@ async function recoverFloor(bot, isActive) {
         if (!isActive()) return false;
         if (findFloor(bot)) return true;
     }
-    const home = config.TASK_HOME_COMMAND;
-    if (!home) return false;
-    console.log(`🏠 [任務] 換個位置再接：${home}`);
-    bot.chat(home);
-    await pause(TASK_CONFIG.homeWaitMs, isActive);
+    if (!config.TASK_HOME_COMMAND) return false;
+    await warpHome(bot, isActive, { label: '換個位置再接任務' });
     if (!isActive()) return false;
     if (findFloor(bot)) {
         console.log(`✅ [任務] 傳送後腳下有地板了（${positionText(bot)}）`);
