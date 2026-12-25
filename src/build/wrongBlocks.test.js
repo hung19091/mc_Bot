@@ -123,7 +123,7 @@ test('surveyShortage：每種方塊還缺幾個（還沒蓋＋蓋錯），不限
         { pos: new Vec3(1, 0, 0), name: 'note_block' },  // 空氣 → 還沒蓋
         { pos: new Vec3(2, 0, 0), name: 'note_block' },  // 石頭 → 蓋錯
         { pos: new Vec3(3, 0, 0), name: 'note_block' },  // 對
-        { pos: new Vec3(4, 0, 0), name: 'rail' },        // BOT 不會放，還沒蓋
+        { pos: new Vec3(4, 0, 0), name: 'oak_wall_sign' }, // BOT 不會放，還沒蓋
         { pos: new Vec3(5, 0, 0), name: 'repeater', props: { facing: 'east' } }, // 方向不對：不用多拿材料
         { pos: new Vec3(6, 0, 0), name: 'glass' }        // 沒載入
     ]);
@@ -132,7 +132,7 @@ test('surveyShortage：每種方塊還缺幾個（還沒蓋＋蓋錯），不限
     assert.strictEqual(unloaded, 1);
     assert.deepStrictEqual(list, [
         { block: 'note_block', missing: 1, wrong: 1, buildable: true },
-        { block: 'rail', missing: 1, wrong: 0, buildable: false }
+        { block: 'oak_wall_sign', missing: 1, wrong: 0, buildable: false }
     ]);
 });
 
@@ -143,9 +143,9 @@ test('describeShortage：多的排前面、BOT 不會放的加 🙋；太長分�
     try {
         const list = [
             { block: 'cobblestone', missing: 10, wrong: 2, buildable: true },
-            { block: 'rail', missing: 3, wrong: 0, buildable: false }
+            { block: 'oak_wall_sign', missing: 3, wrong: 0, buildable: false }
         ];
-        assert.deepStrictEqual(wrongBlocks.describeShortage({ list, unloaded: 0 }), ['📋 還缺 2 種、共 15 個（🙋 BOT 不會放）：鵝卵石 12（蓋錯 2）、🙋rail 3']);
+        assert.deepStrictEqual(wrongBlocks.describeShortage({ list, unloaded: 0 }), ['📋 還缺 2 種、共 15 個（🙋 BOT 不會放）：鵝卵石 12（蓋錯 2）、🙋oak_wall_sign 3']);
         assert.deepStrictEqual(wrongBlocks.describeShortage({ list: [], unloaded: 4 }), ['📋 藍圖的方塊都蓋好了，不用補貨（另有 4 格沒載入，沒算到）。']);
 
         const many = Array.from({ length: 30 }, (_, i) => ({ block: `block_number_${i}`, missing: 30 - i, wrong: 0, buildable: false }));

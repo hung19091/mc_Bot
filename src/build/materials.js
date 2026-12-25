@@ -28,9 +28,13 @@ const STATION_CONFIG = {
     standWalkTimeoutMs: 15000
 };
 
-// 物品和放在地上的方塊名稱不一樣的：樣品用地上的方塊找。紅石粉灑在地板上面，所以多找上面一層
+// 物品和放在地上的方塊名稱不一樣的：樣品用地上的方塊找（blocks 列的都算）。
+// 不是完整方塊的樣品（紅石粉、火把、鐵軌、按鈕、拉桿…）放在地板上面，所以多找上面一層
 const MARKER_BLOCKS = {
-    redstone: { block: 'redstone_wire', extraY: [1] }
+    redstone: { blocks: ['redstone_wire'] },
+    redstone_torch: { blocks: ['redstone_torch', 'redstone_wall_torch'] },
+    torch: { blocks: ['torch', 'wall_torch'] },
+    soul_torch: { blocks: ['soul_torch', 'soul_wall_torch'] }
 };
 
 function station() {
@@ -88,14 +92,15 @@ function watchPickups(bot) {
  * @returns {{box: any|null, boxPos?: any, reason?: string}} boxPos：找到樣品時盒子應該在的位置（盒子不在也有）
  */
 function findMaterialBox(bot, name) {
-    const marker = MARKER_BLOCKS[name] || { block: name, extraY: [] };
-    const blockType = bot.registry.blocksByName[marker.block];
-    if (!blockType) return { box: null, reason: `${name} 不是方塊，材料站用不了樣品方塊找` };
+    const markerNames = (MARKER_BLOCKS[name] || { blocks: [name] }).blocks;
+    const blockTypes = markerNames.map((n) => bot.registry.blocksByName[n]).filter(Boolean);
+    if (blockTypes.length === 0) return { box: null, reason: `${name} 不是方塊，材料站用不了樣品方塊找` };
     const { markerY, boxY } = station();
-    const levels = [markerY, ...marker.extraY.map((dy) => markerY + dy)];
-    const markers = bot.findBlocks({ matching: blockType.id, maxDistance: STATION_CONFIG.searchDistance, count: STATION_CONFIG.searchCount })
+    const fullBlock = blockTypes.every((t) => t.boundingBox === 'block');
+    const levels = fullBlock ? [markerY] : [markerY, markerY + 1];
+    const markers = bot.findBlocks({ matching: blockTypes.map((t) => t.id), maxDistance: STATION_CONFIG.searchDistance, count: STATION_CONFIG.searchCount })
         .filter((pos) => levels.includes(pos.y));
-    if (markers.length === 0) return { box: null, reason: `材料站 Y=${levels.join('/')} 找不到 ${marker.block} 樣品` };
+    if (markers.length === 0) return { box: null, reason: `材料站 Y=${levels.join('/')} 找不到 ${markerNames[0]} 樣品` };
     const here = bot.entity.position;
     markers.sort((a, b) => a.distanceTo(here) - b.distanceTo(here));
     const found = markers[0];

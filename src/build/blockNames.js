@@ -1,5 +1,9 @@
 // 建築模式認得的方塊：中文名稱 ↔ 方塊 ID，以及放的時候要注意什麼。
-// 目前只支援「放下去就好」的方塊（沒有方向，或只有原木那種軸向）和音階盒。
+//   音階盒、紅石粉、中繼器：各自有專門的放法
+//   簡單方塊：沒有方向（或只有原木那種軸向）的完整方塊。下面 SIMPLE_BLOCKS 是有中文名稱的，
+//             其他同類的（各色羊毛、混凝土、原木…）也會放，名稱用英文 ID
+//   靠著別的方塊的（ATTACHED_BLOCKS）：火把、鐵軌、梯子、拉桿、按鈕、箱子…，見 attachedBlock.js
+// 還不會放的：告示牌（要寫字）、樓梯、半磚、門、柵欄這類形狀會變的方塊，列給主人自己蓋。
 
 // 簡單方塊：中文名稱（第一個是回報用的）
 const SIMPLE_BLOCKS = {
@@ -17,7 +21,36 @@ const SIMPLE_BLOCKS = {
 // 紅石類：要放在撐得住的方塊上面；中繼器要轉方向、調延遲。物品名稱和方塊不一樣的寫在 item
 const REDSTONE_BLOCKS = {
     redstone_wire: { names: ['紅石粉', '紅石', '紅石線', 'redstone'], item: 'redstone' },
-    repeater: { names: ['中繼器', '紅石中繼器'], item: 'repeater' }
+    repeater: { names: ['中繼器', '紅石中繼器'], item: 'repeater' },
+    comparator: { names: ['比較器', '紅石比較器'], item: 'comparator' }
+};
+
+// 靠著別的方塊放的：mount 決定靠哪個方塊、點哪一面（attachedBlock.js）
+//   floor：放在底下方塊的頂面（底下要實心）
+//   wall：貼在牆上，facing 是朝外的方向，撐它的方塊在反方向
+//   face：拉桿、按鈕，看 face 是 floor／wall／ceiling
+//   look：箱子、熔爐、雕刻南瓜，方向看 BOT 面向哪邊（朝向 BOT），隔空放就好
+const ATTACHED_BLOCKS = {
+    redstone_torch: { names: ['紅石火把'], item: 'redstone_torch', mount: 'floor' },
+    redstone_wall_torch: { names: ['牆上的紅石火把'], item: 'redstone_torch', mount: 'wall' },
+    torch: { names: ['火把'], item: 'torch', mount: 'floor' },
+    wall_torch: { names: ['牆上的火把'], item: 'torch', mount: 'wall' },
+    soul_torch: { names: ['靈魂火把'], item: 'soul_torch', mount: 'floor' },
+    soul_wall_torch: { names: ['牆上的靈魂火把'], item: 'soul_torch', mount: 'wall' },
+    rail: { names: ['鐵軌', '軌道'], item: 'rail', mount: 'floor' },
+    powered_rail: { names: ['動力鐵軌', '充能鐵軌'], item: 'powered_rail', mount: 'floor' },
+    detector_rail: { names: ['偵測鐵軌'], item: 'detector_rail', mount: 'floor' },
+    activator_rail: { names: ['觸發鐵軌'], item: 'activator_rail', mount: 'floor' },
+    ladder: { names: ['梯子'], item: 'ladder', mount: 'wall' },
+    lever: { names: ['拉桿'], item: 'lever', mount: 'face' },
+    stone_button: { names: ['石頭按鈕', '石按鈕'], item: 'stone_button', mount: 'face' },
+    chest: { names: ['箱子'], item: 'chest', mount: 'look' },
+    trapped_chest: { names: ['陷阱箱'], item: 'trapped_chest', mount: 'look' },
+    furnace: { names: ['熔爐'], item: 'furnace', mount: 'look' },
+    blast_furnace: { names: ['高爐'], item: 'blast_furnace', mount: 'look' },
+    smoker: { names: ['煙燻爐'], item: 'smoker', mount: 'look' },
+    carved_pumpkin: { names: ['雕刻南瓜'], item: 'carved_pumpkin', mount: 'look' },
+    jack_o_lantern: { names: ['南瓜燈'], item: 'jack_o_lantern', mount: 'look' }
 };
 
 const NOTE_BLOCK = 'note_block';
@@ -40,13 +73,46 @@ function resolveBlockName(word) {
     for (const [id, aliases] of Object.entries(SIMPLE_BLOCKS)) {
         if (aliases.includes(text)) return id;
     }
+    for (const [id, { names }] of Object.entries(ATTACHED_BLOCKS)) {
+        if (names.includes(text)) return id;
+    }
+    if (attachedInfo(text) || isPlainFullBlock(text)) return text; // 英文 ID：red_wool、oak_button…
     return null;
 }
 
 function displayName(id) {
     if (id === NOTE_BLOCK) return '音階盒';
     if (REDSTONE_BLOCKS[id]) return REDSTONE_BLOCKS[id].names[0];
+    if (ATTACHED_BLOCKS[id]) return ATTACHED_BLOCKS[id].names[0];
     return SIMPLE_BLOCKS[id] ? SIMPLE_BLOCKS[id][0] : id;
+}
+
+let registry = null;
+/** 方塊資料（形狀、狀態）：照 config 的遊戲版本，第一次用到才讀。 */
+function blockRegistry() {
+    if (!registry) registry = require('prismarine-registry')(require('../../config').BOT_OPTIONS.version);
+    return registry;
+}
+
+const own = (table, id) => Object.prototype.hasOwnProperty.call(table, id);
+
+/**
+ * 靠著別的方塊放的方塊資料（{ names, item, mount }）；不是回傳 null。
+ * 各種木頭按鈕跟石頭按鈕一樣放，名稱用英文 ID。
+ */
+function attachedInfo(id) {
+    if (own(ATTACHED_BLOCKS, id)) return ATTACHED_BLOCKS[id];
+    if (typeof id === 'string' && id.endsWith('_button') && blockRegistry().blocksByName[id]) return { names: [id], item: id, mount: 'face' };
+    return null;
+}
+
+/** 沒有方向（或只有軸向）的完整方塊，而且有同名的物品：照簡單方塊放（各色羊毛、混凝土、原木…）。 */
+function isPlainFullBlock(id) {
+    if (own(SIMPLE_BLOCKS, id)) return true;
+    const reg = blockRegistry();
+    const block = reg.blocksByName[id];
+    if (!block || block.boundingBox !== 'block' || !reg.itemsByName[id]) return false;
+    return (block.states || []).every((state) => state.name === 'axis');
 }
 
 function isGravityBlock(id) {
@@ -55,7 +121,11 @@ function isGravityBlock(id) {
 
 /** BOT 會不會放這種方塊（全部蓋時，不會的列給主人自己蓋）。 */
 function isBuildable(id) {
-    return id === NOTE_BLOCK || Object.prototype.hasOwnProperty.call(SIMPLE_BLOCKS, id) || Object.prototype.hasOwnProperty.call(REDSTONE_BLOCKS, id);
+    return id === NOTE_BLOCK || own(REDSTONE_BLOCKS, id) || Boolean(attachedInfo(id)) || isPlainFullBlock(id);
+}
+
+function isAttachedBlock(id) {
+    return Boolean(attachedInfo(id));
 }
 
 function isRedstoneBlock(id) {
@@ -64,7 +134,9 @@ function isRedstoneBlock(id) {
 
 /** 方塊要用身上哪種物品放（紅石粉 → redstone），其他跟方塊同名。 */
 function itemForBlock(id) {
-    return (REDSTONE_BLOCKS[id] && REDSTONE_BLOCKS[id].item) || id;
+    if (REDSTONE_BLOCKS[id]) return REDSTONE_BLOCKS[id].item;
+    const attached = attachedInfo(id);
+    return attached ? attached.item : id;
 }
 
 /** 主人打「全部」：全部蓋藍圖裡 BOT 會放的所有方塊。 */
@@ -75,7 +147,12 @@ function isAllWord(word) {
 }
 
 function supportedText() {
-    return ['音階盒', ...Object.values(SIMPLE_BLOCKS).map((aliases) => aliases[0]), ...Object.values(REDSTONE_BLOCKS).map((b) => b.names[0])].join('、');
+    return ['音階盒', ...Object.values(SIMPLE_BLOCKS).map((aliases) => aliases[0]), ...Object.values(REDSTONE_BLOCKS).map((b) => b.names[0]),
+        ...Object.values(ATTACHED_BLOCKS).filter((b) => !b.names[0].startsWith('牆上')).map((b) => b.names[0]),
+        '其他沒有方向的完整方塊（用英文 ID，例如 red_wool）'].join('、');
 }
 
-module.exports = { resolveBlockName, displayName, isGravityBlock, isBuildable, isRedstoneBlock, itemForBlock, isAllWord, supportedText, NOTE_BLOCK, SIMPLE_BLOCKS, REDSTONE_BLOCKS };
+module.exports = {
+    resolveBlockName, displayName, isGravityBlock, isBuildable, isRedstoneBlock, isAttachedBlock, attachedInfo, isPlainFullBlock,
+    itemForBlock, isAllWord, supportedText, NOTE_BLOCK, SIMPLE_BLOCKS, REDSTONE_BLOCKS, ATTACHED_BLOCKS
+};

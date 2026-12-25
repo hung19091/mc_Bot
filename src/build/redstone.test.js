@@ -52,7 +52,8 @@ test('名稱：紅石粉、中繼器認得中文；紅石粉放的時候用 reds
     assert.strictEqual(itemForBlock('stone'), 'stone');
     assert.strictEqual(displayName('redstone_wire'), '紅石粉');
     assert.ok(isBuildable('repeater'));
-    assert.ok(!isBuildable('comparator'));
+    assert.ok(isBuildable('comparator'));
+    assert.ok(!isBuildable('oak_wall_sign'));
 });
 
 test('中繼器：延遲 1→4 循環的右鍵次數；BOT 要面向 facing 的反方向放', () => {

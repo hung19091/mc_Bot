@@ -1,10 +1,11 @@
 // 每種方塊「列出要做的格子」和「做一格」的方法。測試模式和全部蓋共用。
-const { surveyNoteBlocks, describeNoteSurvey, isAirBelow } = require('./survey');
+const { surveyNoteBlocks, describeNoteSurvey, isAirBelow, worldProps } = require('./survey');
 const { endHover, getWithinReach } = require('./hover');
 const { placeNoteBlock, tuneNoteBlock, readNote } = require('./noteBlock');
 const { surveySimpleBlocks, describeSimpleSurvey, placeSimpleBlock, describeStateProblem } = require('./simpleBlock');
-const { surveyRedstone, describeRedstoneSurvey, placeRedstone, setRepeaterDelay, describeFacingProblem } = require('./redstoneBlock');
-const { NOTE_BLOCK, displayName, isGravityBlock, isRedstoneBlock } = require('./blockNames');
+const { surveyRedstone, describeRedstoneSurvey, placeRedstone, setRepeaterDelay, setComparatorMode, describeFacingProblem } = require('./redstoneBlock');
+const { surveyAttached, describeAttachedSurvey, placeAttached, describeAttachedProblem } = require('./attachedBlock');
+const { NOTE_BLOCK, displayName, isGravityBlock, isRedstoneBlock, isAttachedBlock } = require('./blockNames');
 const { pause } = require('./site');
 
 function travelText(reach) {
@@ -89,6 +90,7 @@ async function buildOneRedstone(bot, target, isActive, nav = {}) {
         if (!placed.ok) return placed;
         method = placed.method === 'air' ? ' 隔空放' : ' 點底下放';
     }
+    if (target.name === 'comparator') return finishComparator(bot, target, isActive, nav, method, moveText);
     if (target.name !== 'repeater') return { ok: true, text: `${method}${moveText}` };
     if (!isActive()) return { ok: false, reason: '已停止' };
 
@@ -107,6 +109,42 @@ async function buildOneRedstone(bot, target, isActive, nav = {}) {
         ok: true,
         text: `${method}、延遲 ${target.props.delay}（按 ${tuned.clicks} 下${reach.flying ? '，在空中調' : ''}）${moveText}${describeFacingProblem(bot, target)}`
     };
+}
+
+/** 比較器放好後（或只要切模式的）：模式不對就站著右鍵切換。 */
+async function finishComparator(bot, target, isActive, nav, method, moveText) {
+    if (!isActive()) return { ok: false, reason: '已停止' };
+    const want = target.props.mode;
+    const block = bot.blockAt(target.pos);
+    const now = block && block.name === 'comparator' ? worldProps(block).mode : undefined;
+    if (!want || now === want) return { ok: true, text: `${method}${moveText}${describeFacingProblem(bot, target)}` };
+    const reach = await getWithinReach(bot, target.pos, isActive, nav);
+    if (!reach.ok) return reach;
+    let switched;
+    try {
+        switched = await setComparatorMode(bot, target.pos, want, isActive);
+    } finally {
+        if (reach.flying) await endHover(bot);
+    }
+    if (!switched.ok) return switched;
+    return { ok: true, text: `${method}、模式 ${want}（按 ${switched.clicks} 下）${moveText || travelText(reach)}${describeFacingProblem(bot, target)}` };
+}
+
+/**
+ * 放一個靠著別的方塊的方塊（火把、鐵軌、梯子、拉桿、按鈕、箱子…）：搆不到就飛過去放，放完馬上落地。
+ * @returns {Promise<{ok: boolean, text?: string, reason?: string}>}
+ */
+async function buildOneAttached(bot, target, isActive, nav = {}) {
+    const reach = await getWithinReach(bot, target.pos, isActive, nav);
+    if (!reach.ok) return reach;
+    let placed;
+    try {
+        placed = await placeAttached(bot, target);
+    } finally {
+        if (reach.flying) await endHover(bot);
+    }
+    if (!placed.ok) return placed;
+    return { ok: true, text: `${placed.method === 'air' ? ' 隔空放' : ' 點旁邊的方塊放'}${travelText(reach)}${describeAttachedProblem(bot, target)}` };
 }
 
 /**
@@ -136,9 +174,9 @@ function planJob(bot, bp, { block, onlyFloating = false }) {
         const survey = surveyRedstone(bot, bp, block);
         // 紅石類不能懸空放（底下要撐得住），所以「只做懸空的」沒有東西可做
         const places = onlyFloating ? [] : survey.placeable;
-        const label = (t) => (block === 'repeater'
-            ? `(${t.pos.x}, ${t.pos.y}, ${t.pos.z}) ${displayName(block)} ${t.props.facing} 延遲${t.props.delay}`
-            : `(${t.pos.x}, ${t.pos.y}, ${t.pos.z}) ${displayName(block)}`);
+        const extra = (t) => (block === 'repeater' ? ` ${t.props.facing} 延遲${t.props.delay}`
+            : block === 'comparator' ? ` ${t.props.facing} ${t.props.mode}` : '');
+        const label = (t) => `(${t.pos.x}, ${t.pos.y}, ${t.pos.z}) ${displayName(block)}${extra(t)}`;
         return {
             summary: describeRedstoneSurvey(survey, displayName(block)),
             pool: [
@@ -150,6 +188,21 @@ function planJob(bot, bp, { block, onlyFloating = false }) {
             total: survey.total,
             label,
             buildOne: (b, t, active) => buildOneRedstone(b, t, active, nav)
+        };
+    }
+    if (isAttachedBlock(block)) {
+        const survey = surveyAttached(bot, bp, block);
+        // 這些都要靠著別的方塊（箱子類雖然可以隔空放，「只做懸空的」還是不做）
+        const places = onlyFloating ? [] : survey.placeable;
+        const facingText = (t) => [t.props.face, t.props.facing, t.props.shape].filter(Boolean).join(' ');
+        return {
+            summary: describeAttachedSurvey(survey, displayName(block)),
+            pool: places.map((t) => ({ ...t, action: 'place' })),
+            placeLeft: places.length,
+            done: survey.ok.length,
+            total: survey.total,
+            label: (t) => `(${t.pos.x}, ${t.pos.y}, ${t.pos.z}) ${displayName(block)}${facingText(t) ? ` ${facingText(t)}` : ''}`,
+            buildOne: (b, t, active) => buildOneAttached(b, t, active, nav)
         };
     }
     const survey = surveySimpleBlocks(bot, bp, block);
@@ -165,4 +218,4 @@ function planJob(bot, bp, { block, onlyFloating = false }) {
     };
 }
 
-module.exports = { planJob, buildOneNote, buildOneSimple, buildOneRedstone };
+module.exports = { planJob, buildOneNote, buildOneSimple, buildOneRedstone, buildOneAttached };

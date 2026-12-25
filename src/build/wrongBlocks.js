@@ -3,7 +3,8 @@
 // bp check 另外列出每種方塊還缺幾個（還沒蓋＋蓋錯要換的），方便去材料站補貨。
 const { AIR_NAMES } = require('./placement');
 const { worldProps } = require('./survey');
-const { displayName, isBuildable } = require('./blockNames');
+const { displayName, isBuildable, isAttachedBlock } = require('./blockNames');
+const { stateDifferences } = require('./attachedBlock');
 
 const WRONG_CONFIG = {
     replyCount: 10,  // 私訊列出最近的幾格（太長會被截成精簡版）
@@ -14,8 +15,8 @@ const FACING_NAMES = { north: '北', south: '南', east: '東', west: '西' };
 
 /**
  * 藍圖裡每一格跟現場比：現場是空氣的不算（那是還沒蓋），沒載入的另外算。
- * 中繼器方塊對了但方向不對也算蓋錯（BOT 不會轉方向）。
- * @returns {{wrong: {pos, want: string, current: string, facing?: {now: string, want: string}}[], unloaded: number}}
+ * 中繼器、比較器、火把、梯子、拉桿、按鈕、箱子方塊對了但方向不對（鐵軌形狀不對）也算蓋錯（BOT 不會轉方向）。
+ * @returns {{wrong: {pos, want: string, current: string, facing?: {now: string, want: string}, state?: {key: string, now: string, want: string}}[], unloaded: number}}
  */
 function surveyWrongBlocks(bot, bp) {
     const wrong = [];
@@ -31,10 +32,19 @@ function surveyWrongBlocks(bot, bp) {
             wrong.push({ pos: target.pos, want: target.name, current: block.name });
             continue;
         }
-        const wantFacing = target.name === 'repeater' && target.props && target.props.facing;
+        const wantFacing = (target.name === 'repeater' || target.name === 'comparator') && target.props && target.props.facing;
         if (wantFacing) {
             const now = worldProps(block).facing;
             if (now && now !== wantFacing) wrong.push({ pos: target.pos, want: target.name, current: block.name, facing: { now, want: wantFacing } });
+            continue;
+        }
+        if (isAttachedBlock(target.name)) {
+            const diff = stateDifferences(block, target)[0];
+            if (!diff) continue;
+            const entry = { pos: target.pos, want: target.name, current: block.name };
+            if (diff.key === 'facing') entry.facing = { now: diff.now, want: diff.want };
+            else entry.state = diff;
+            wrong.push(entry);
         }
     }
     return { wrong, unloaded };
@@ -52,12 +62,14 @@ const posText = (pos) => `(${pos.x},${pos.y},${pos.z})`;
 
 /** 私訊用的短格式：(1,2,3)要音階盒是石頭、(4,5,6)中繼器朝北要朝東 */
 function shortText(w) {
+    if (w.state) return `${posText(w.pos)}${displayName(w.want)} ${w.state.key} 是 ${w.state.now} 要 ${w.state.want}`;
     if (w.facing) return `${posText(w.pos)}${displayName(w.want)}朝${FACING_NAMES[w.facing.now] || w.facing.now}要朝${FACING_NAMES[w.facing.want] || w.facing.want}`;
     return `${posText(w.pos)}要${displayName(w.want)}是${displayName(w.current)}`;
 }
 
 /** 小黑窗用的完整格式。 */
 function longText(w) {
+    if (w.state) return `${posText(w.pos)}：${displayName(w.want)} ${w.state.key} 是 ${w.state.now}，要 ${w.state.want}`;
     if (w.facing) return `${posText(w.pos)}：${displayName(w.want)}方向是 ${w.facing.now}，要 ${w.facing.want}`;
     return `${posText(w.pos)}：要 ${displayName(w.want)}（${w.want}），現在是 ${displayName(w.current)}（${w.current}）`;
 }

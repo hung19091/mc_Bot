@@ -5,6 +5,7 @@ const { AIR_NAMES } = require('./placement');
 const { isGravityBlock } = require('./blockNames');
 const { worldProps } = require('./survey');
 const { waitForCondition, errorMessage } = require('../core/utils');
+const { withSneak } = require('./attachedBlock');
 
 const SIMPLE_CONFIG = {
     placeWaitMs: 1500 // 放了之後等伺服器回報那格變成目標方塊
@@ -76,11 +77,12 @@ async function placeSimpleBlock(bot, target) {
         if (await waitForCondition(isPlaced, SIMPLE_CONFIG.placeWaitMs)) return { ok: true, method: 'air' };
         console.log(`⚠️ [建築] ${pos} 隔空放 ${name} 沒反應，改點旁邊的方塊`);
 
-        // 旁邊找一個實心方塊點它朝向這格的那一面（有軸向的方塊這樣放方向不一定對，回報會標出來）
+        // 旁邊找一個實心方塊點它朝向這格的那一面（有軸向的方塊這樣放方向不一定對，回報會標出來）；
+        // 蹲著點：旁邊是音階盒、箱子的話，不蹲會變成調音／開箱
         for (const offset of NEIGHBOURS) {
             const ref = bot.blockAt(pos.plus(offset));
             if (!ref || ref.boundingBox !== 'block') continue;
-            await bot.placeBlock(ref, offset.scaled(-1));
+            await withSneak(bot, () => bot.placeBlock(ref, offset.scaled(-1)));
             if (isPlaced()) return { ok: true, method: 'neighbour' };
         }
     } catch (err) {
