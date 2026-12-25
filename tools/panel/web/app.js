@@ -1028,18 +1028,25 @@ window.addEventListener("resize", () => { if (activeView === "income") loadIncom
 
 // 取物：下拉選單列出倉庫裡有的物品（點欄位時重讀，BOT 剛存了新物品也看得到）
 function loadStorageItems() {
-  fetch("/api/storage-items").then((res) => res.json()).then((list) => {
-    const box = $("storage-items");
-    box.replaceChildren(...list.map((item) => {
+  fetch("/api/storage-items").then((res) => (res.ok ? res.json() : [])).then((list) => {
+    const select = $("fetch-select");
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = list.length ? `倉庫物品（${list.length} 種）…` : "倉庫還沒有物品";
+    select.replaceChildren(placeholder, ...list.map((item) => {
       const option = document.createElement("option");
       option.value = item.zh;
-      option.label = item.id;
+      option.textContent = `${item.zh}（${item.id}）`;
       return option;
     }));
   }).catch(() => {});
 }
 loadStorageItems();
-document.querySelector("#fetch-form input").addEventListener("focus", loadStorageItems);
+// 選單打開前重讀（BOT 剛存了新物品也看得到），選了就填進輸入框
+$("fetch-select").addEventListener("focus", loadStorageItems);
+$("fetch-select").addEventListener("change", () => {
+  if ($("fetch-select").value) $("fetch-input").value = $("fetch-select").value;
+});
 
 fetch("/api/item-names").then((res) => res.json()).then((names) => {
   Object.assign(itemNames, names);

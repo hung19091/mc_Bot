@@ -1,8 +1,9 @@
 // 取物（物資定位）：BOT 到倉儲區、走到那種物品的箱子前面，送 /tpahere 把主人拉過來，主人到了 BOT 就回基地待命。
 // 倉儲清單（storage-map.json）記著每種物品在哪個箱子，所以 BOT 知道要站哪裡。
 //
-// 只拉主人（MY_MASTER_ID）：/tpahere 等於把人帶進倉庫，倉庫位置、箱子裡的東西都會被看到，
-// 拉誰應該由主人決定，不開放給私訊或別的帳號指定。主人要先在遊戲裡（另一個帳號），按 /tpaccept 接受。
+// 拉誰：主人和 BOTS 裡的帳號之間「另一個」——HIRO_NAGA 帶路就拉主人 HIRO_QQX；主人帳號當 BOT 帶路就拉 HIRO_NAGA
+// （人玩哪個帳號，就叫另一個 BOT 帶路）。第三個人不拉：/tpahere 等於把人帶進倉庫，倉庫位置、箱子裡的東西都會被看到。
+// 被拉的人要在遊戲裡按 /tpaccept。帶路的帳號自己要有 /homes storage（在倉儲區門口 sethome storage）。
 const config = require('../../config');
 const { Vec3 } = require('vec3');
 const { goals } = require('mineflayer-pathfinder');
@@ -11,15 +12,27 @@ const { zhName, resolveItemName } = require('../core/itemNames');
 const { ensureShard } = require('../core/shard');
 const { blinkTravel } = require('../core/blink');
 const { warpHome } = require('../task/home');
-const { sleep, withTimeout, haltBot, errorMessage } = require('../core/utils');
+const { sleep, withTimeout, haltBot, errorMessage, conciseChatText } = require('../core/utils');
 
 const FETCH_CONFIG = {
     acceptWaitMs: 90000,    // 送出 /tpahere 後等主人接受、傳送過來多久
     arriveDistance: 6,      // 主人出現在 BOT 這麼近就算到了
     stayMs: 3000,           // 主人到了之後 BOT 再待一下才走
     walkTimeoutMs: 20000,
-    deniedPattern: /拒絕|過期|取消|不在線|離線|找不到玩家/
+    deniedPattern: /拒絕|過期|取消|不在線|離線|找不到玩家/,
+    nearStorage: 64         // 傳送後離物品箱子超過這麼遠：這個帳號的 /homes storage 不在倉儲區
 };
+
+/**
+ * 要拉誰過來：主人和 BOTS 帳號裡「不是自己」的第一個（主人優先）。都是自己（只有一個帳號）回傳 null。
+ * @param {string} self BOT 自己的帳號
+ * @param {{MY_MASTER_ID?: string, BOTS?: Array<{username?: string}>}} [cfg]
+ */
+function guideTarget(self, cfg = config) {
+    const names = [cfg.MY_MASTER_ID, ...(cfg.BOTS || []).map((b) => b && b.username)].filter(Boolean);
+    const me = String(self || '').toLowerCase();
+    return names.find((name) => name.toLowerCase() !== me) || null;
+}
 
 /**
  * 在倉儲清單裡找物品：英文 ID、中文名（清單記的）完全一樣先，再用物品名稱表解析，最後部分符合。
@@ -111,8 +124,8 @@ async function fetchItem(bot, query, isActive, reply) {
     }
     const found = findStored(data.items, query, bot.registry);
     if (found.error) return { ok: false, reason: found.error };
-    const master = config.MY_MASTER_ID;
-    if (!master) return { ok: false, reason: 'config 沒設定主人 ID（MY_MASTER_ID）' };
+    const master = guideTarget(bot.username);
+    if (!master) return { ok: false, reason: '找不到要拉的帳號（config 的 MY_MASTER_ID、BOTS 只有自己）' };
     const label = found.entry.zh || zhName(found.name);
     const base = new Vec3(...found.entry.pos);
     const front = map.frontOf(s, base);
@@ -121,13 +134,24 @@ async function fetchItem(bot, query, isActive, reply) {
     if (!shard.ok) return { ok: false, reason: shard.reason };
     await warpHome(bot, isActive, { command: s.COMMAND, label: '取物：到倉儲區', timing: { attempts: 1, arriveWaitMs: Math.max(s.WAIT * 1000, 10000) } });
     if (!isActive()) return { ok: false, reason: 'cancelled' };
+    if (bot.entity.position.distanceTo(front) > FETCH_CONFIG.nearStorage) {
+        return { ok: false, reason: `${bot.username} 送了 ${s.COMMAND} 後不在倉儲區附近（在 ${Math.floor(bot.entity.position.x)}, ${Math.floor(bot.entity.position.y)}, ${Math.floor(bot.entity.position.z)}）：這個帳號要在倉儲區門口設 home（私訊 sethome storage）` };
+    }
     if (!(await walkTo(bot, front, isActive))) {
         if (!isActive()) return { ok: false, reason: 'cancelled' };
         return { ok: false, reason: `走不到 ${label} 的箱子 (${base.x}, ${base.y}, ${base.z}) 前面` };
     }
 
     console.log(`📍 [取物] 到 ${label} 的箱子前面了 (${front.x}, ${front.y}, ${front.z})，拉主人過來：/tpahere ${master}`);
-    reply(`📍 我在 ${label} 的箱子前面（${s.SHARD ? `${s.SHARD} 分流 ` : ''}${front.x}, ${front.y}, ${front.z}），送出傳送請求了，請 /tpaccept（${FETCH_CONFIG.acceptWaitMs / 1000} 秒內）`);
+    const where = `📍 我在 ${label} 的箱子前面（${s.SHARD ? `${s.SHARD} 分流 ` : ''}${front.x}, ${front.y}, ${front.z}），送出傳送請求了，請 /tpaccept（${FETCH_CONFIG.acceptWaitMs / 1000} 秒內）`;
+    if (master === config.MY_MASTER_ID) {
+        reply(where);
+    } else {
+        // 拉的是另一個 BOT 帳號（人正在玩那個帳號）：私訊它
+        const prefix = `/m ${master} `;
+        bot.chat(prefix + conciseChatText(where, prefix).text);
+        console.log(`↩️ [取物] 私訊 ${master}：${where}`);
+    }
     bot.chat(`/tpahere ${master}`);
     const came = await waitForMaster(bot, master, isActive);
     if (!isActive()) return { ok: false, reason: 'cancelled' };
@@ -137,7 +161,7 @@ async function fetchItem(bot, query, isActive, reply) {
     }
     if (!isActive()) return { ok: false, reason: 'cancelled' };
     await warpHome(bot, isActive, { command: config.WARP_BASE_COMMAND, label: '取物完回基地待命' });
-    return came.ok ? { ok: true, label } : { ok: false, reason: came.reason };
+    return came.ok ? { ok: true, label, target: master } : { ok: false, reason: came.reason };
 }
 
-module.exports = { fetchItem, findStored, storedList, FETCH_CONFIG };
+module.exports = { fetchItem, findStored, storedList, guideTarget, FETCH_CONFIG };

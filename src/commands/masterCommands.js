@@ -203,7 +203,7 @@ async function fetchNow(bot, query) {
   replyMaster(bot, `收到，去倉儲區找「${query}」。`);
   const result = await fetchItem(bot, query, isActive, (text) => replyMaster(bot, text));
   if (!isActive()) return;
-  replyMaster(bot, result.ok ? `✅ 帶你到 ${result.label} 的箱子了，我回基地待命。` : `⚠️ 取物沒成功：${result.reason}`);
+  replyMaster(bot, result.ok ? `✅ 帶 ${result.target} 到 ${result.label} 的箱子了，我回基地待命。` : `⚠️ 取物沒成功：${result.reason}`);
   if (resumeTask) {
     taskManager.startTaskLoop(bot);
     replyMaster(bot, '繼續任務模式。');

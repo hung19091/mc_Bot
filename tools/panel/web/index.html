@@ -213,11 +213,11 @@
           <button class="btn">make</button>
         </form>
         <form class="param" data-template="fetch {0}" id="fetch-form">
-          <label title="BOT 到倉儲區那種物品的箱子前面，/tpahere 把主人拉過去（主人要按 /tpaccept），到了 BOT 回基地">取物</label>
-          <input name="0" list="storage-items" placeholder="倉庫裡的物品（選或打中文／英文 ID）" required>
+          <label title="這個分頁的 BOT 到倉儲區那種物品的箱子前面，/tpahere 把另一個帳號（你正在玩的）拉過去（要按 /tpaccept），到了 BOT 回基地">取物</label>
+          <select id="fetch-select" title="倉庫裡有的物品"><option value="">倉庫物品…</option></select>
+          <input name="0" id="fetch-input" placeholder="或打中文／英文 ID" required>
           <button class="btn">fetch</button>
         </form>
-        <datalist id="storage-items"></datalist>
         <form class="param" data-template="sethome {0}">
           <label>設定 home</label>
           <input name="0" placeholder="名稱（可空白）">

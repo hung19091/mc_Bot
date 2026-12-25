@@ -25,3 +25,12 @@ test('storedList：控制台下拉選單用，照中文名排序', () => {
     assert.deepStrictEqual(list.find((x) => x.id === 'raw_iron'), { id: 'raw_iron', zh: '鐵原礦' });
     assert.deepStrictEqual(storedList({}), []);
 });
+
+test('guideTarget：拉「另一個」帳號——HIRO_NAGA 帶路拉主人，主人帳號當 BOT 帶路拉 HIRO_NAGA，第三人不拉', () => {
+    const { guideTarget } = require('./fetch');
+    const cfg = { MY_MASTER_ID: 'HIRO_QQX', BOTS: [{ username: 'HIRO_NAGA' }, { username: 'HIRO_QQX' }] };
+    assert.strictEqual(guideTarget('HIRO_NAGA', cfg), 'HIRO_QQX');
+    assert.strictEqual(guideTarget('HIRO_QQX', cfg), 'HIRO_NAGA');
+    assert.strictEqual(guideTarget('hiro_qqx', cfg), 'HIRO_NAGA');
+    assert.strictEqual(guideTarget('HIRO_QQX', { MY_MASTER_ID: 'HIRO_QQX', BOTS: [{ username: 'HIRO_QQX' }] }), null);
+});
