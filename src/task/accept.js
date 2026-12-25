@@ -6,6 +6,7 @@ const { describeTask } = require('./taskInfo');
 const { TASK_CONFIG, pause, readTask, positionText } = require('./shared');
 const { Vec3 } = require('vec3');
 const { warpHome } = require('./home');
+const { walkStraightTo } = require('./movement');
 
 // 接任務時手上拿的東西：優先空手，沒有空格才拿這些沒有右鍵功能的普通方塊
 const PLAIN_BLOCKS = new Set([
@@ -169,18 +170,57 @@ async function clickFloor(bot, notices, isActive) {
     return true;
 }
 
+/** 完整一格的方塊（不是樓梯、半磚、地毯之類）。測試的假方塊沒有 shapes，當作完整的。 */
+function isFullCube(block) {
+    if (!block || !Array.isArray(block.shapes)) return Boolean(block);
+    return block.shapes.length === 1 && block.shapes[0].join(',') === '0,0,0,1,1,1';
+}
+
+const isOpen = (block) => Boolean(block) && block.boundingBox === 'empty' && !/water|lava/.test(block.name);
+
 /**
- * @param {import('mineflayer').Bot} bot
- * @param {() => boolean} isActive
- * @param {object} notices
- * @param {{storeItems?: () => Promise<void>}} [options] storeItems：快捷欄沒空格時呼叫，回基地存倉
+ * 旁邊 acceptMoveRange 格內可以站、腳下是完整一格可以點的地板（近的先），不含現在站的那格。
+ * @returns {Vec3[]} 腳要站的位置
  */
-async function acceptTask(bot, isActive, notices, { storeItems } = {}) {
-    console.log('✨ [任務] 目前沒有任務，嘗試接取...');
-    await freeHand(bot, isActive, storeItems);
-    if (!isActive()) return;
+function plainFloorSpots(bot) {
+    const { x, y, z } = bot.entity.position;
+    const floorY = Math.floor(y - 0.01);
+    const here = new Vec3(Math.floor(x), floorY, Math.floor(z));
+    const spots = [];
+    const range = TASK_CONFIG.acceptMoveRange;
+    for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -range; dx <= range; dx++) {
+            for (let dz = -range; dz <= range; dz++) {
+                const floor = here.offset(dx, dy, dz);
+                if (floor.equals(here)) continue;
+                const block = bot.blockAt(floor);
+                if (!isClickable(block) || !isFullCube(block)) continue;
+                if (!isOpen(bot.blockAt(floor.offset(0, 1, 0))) || !isOpen(bot.blockAt(floor.offset(0, 2, 0)))) continue;
+                spots.push(floor.offset(0, 1, 0));
+            }
+        }
+    }
+    const center = bot.entity.position;
+    return spots.sort((a, b) => a.offset(0.5, 0, 0.5).distanceTo(center) - b.offset(0.5, 0, 0.5).distanceTo(center));
+}
+
+/** 走到旁邊一塊普通地板上。走到了回傳 true。 */
+async function moveToPlainFloor(bot, isActive, why) {
+    for (const spot of plainFloorSpots(bot).slice(0, 3)) {
+        if (!isActive()) return false;
+        console.log(`🚶 [任務] ${why}，走到旁邊的地板 (${spot.x}, ${spot.y}, ${spot.z}) 再點`);
+        if (await walkStraightTo(bot, spot.x, spot.y, spot.z, isActive, { quiet: true })) return true;
+    }
+    return false;
+}
+
+/**
+ * 點地板接任務，最多 acceptAttempts 次。
+ * @returns {Promise<'accepted'|'failed'|'noclick'>} noclick：騰不出空手、找不到地板，換位置也沒用
+ */
+async function tryAccept(bot, isActive, notices) {
     for (let attempt = 1; attempt <= TASK_CONFIG.acceptAttempts && isActive(); attempt++) {
-        if (!(await clickFloor(bot, notices, isActive))) break;
+        if (!(await clickFloor(bot, notices, isActive))) return 'noclick';
 
         const accepted = await waitForCondition(
             () => {
@@ -195,14 +235,41 @@ async function acceptTask(bot, isActive, notices, { storeItems } = {}) {
             notices.clear('accept:failed', 'accept:no-hand', 'accept:no-floor');
             const info = readTask(bot);
             console.log(`✅ [任務] 接到任務：${info ? describeTask(info) : '（讀不到）'}`);
-            return;
+            return 'accepted';
         }
         console.log(`⚠️ [任務] 第 ${attempt} 次點擊後側邊欄沒有變化`);
     }
+    return 'failed';
+}
 
+/**
+ * @param {import('mineflayer').Bot} bot
+ * @param {() => boolean} isActive
+ * @param {object} notices
+ * @param {{storeItems?: () => Promise<void>}} [options] storeItems：快捷欄沒空格時呼叫，回基地存倉
+ */
+async function acceptTask(bot, isActive, notices, { storeItems } = {}) {
+    console.log('✨ [任務] 目前沒有任務，嘗試接取...');
+    await freeHand(bot, isActive, storeItems);
     if (!isActive()) return;
-    notices.once('accept:failed', '接不到任務，之後每分鐘再試一次。');
+
+    // 腳下是樓梯、半磚之類：先換到普通地板（點這種方塊伺服器可能不認）
+    const floor = findFloor(bot);
+    if (TASK_CONFIG.acceptRelocate && floor && !isFullCube(floor)) await moveToPlainFloor(bot, isActive, `腳下是 ${floor.name}`);
+    if (!isActive()) return;
+
+    let result = await tryAccept(bot, isActive, notices);
+    // 點了沒反應：原地每分鐘重試不會變好，先換到旁邊的地板，再不行回基地
+    if (result === 'failed' && TASK_CONFIG.acceptRelocate && isActive()) {
+        if (await moveToPlainFloor(bot, isActive, '點了接不到')) result = await tryAccept(bot, isActive, notices);
+        if (result === 'failed' && config.TASK_HOME_COMMAND && isActive()) {
+            await warpHome(bot, isActive, { label: '接不到任務，回基地再試', timing: TASK_CONFIG.acceptHomeTiming });
+            if (isActive()) result = await tryAccept(bot, isActive, notices);
+        }
+    }
+    if (result === 'accepted' || !isActive()) return;
+    notices.once('accept:failed', `接不到任務（換了位置、回基地都點過了，現在在 ${positionText(bot)}），之後每分鐘再試一次。`);
     await pause(TASK_CONFIG.acceptRetryCooldownMs, isActive);
 }
 
-module.exports = { acceptTask, findFloor };
+module.exports = { acceptTask, findFloor, plainFloorSpots, isFullCube };

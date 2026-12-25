@@ -11,6 +11,9 @@ const TASK_CONFIG = {
     acceptAttempts: 3,
     acceptVerifyMs: 6000,          // 點地板後等側邊欄出現任務的時間
     acceptRetryCooldownMs: 60000,  // 連續接不到時，隔多久再試
+    acceptRelocate: true,          // 點了接不到：先換到旁邊普通地板再點，再不行回基地再點，都不行才等 acceptRetryCooldownMs
+    acceptMoveRange: 3,            // 換地板時往旁邊找幾格內
+    acceptHomeTiming: {},          // 接不到回基地時的傳送等待（測試用，覆蓋 home.js 的 HOME_CONFIG）
     stepFailCooldownMs: 60000,     // 步驟失敗（例如走不到）後，隔多久重來
     stuckMs: 20 * 60 * 1000,       // 同一個任務進度這麼久都沒動，就當成卡住：跳過任務並私訊主人
     stuckCheckMs: 30000,           // 多久檢查一次有沒有卡住
