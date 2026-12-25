@@ -19,6 +19,7 @@ const BLINK_CONFIG = {
     testDistance: 5,     // tptest 移動幾格
     lookahead: 48,       // 沿路線找「最遠能直接瞬移到」的點時，往後看幾個路線點
     planTimeoutMs: 2000, // 算路線最多想多久
+    maxHops: 12,         // 一次規劃最多接幾段（轉幾個彎）
     maxRounds: 12,       // 瞬移一段 → 走一小段（上下樓梯）→ 重算路線，最多幾輪
     walkStepTimeoutMs: 10000,
     pullPauseMs: 30 * 1000,      // 被拉回一次：暫停這麼久不瞬移（可能只是 LAG）
@@ -165,67 +166,56 @@ async function tryBlink(bot, cell, enabled = blinkEnabled()) {
  * @returns {Promise<{index: number, count: number, rejected?: boolean}>} index：下一個還沒到的路線點
  */
 async function blinkAlongPoints(bot, points) {
-    let index = 0;
-    let count = 0;
-    while (index < points.length) {
-        const from = bot.entity.position.clone();
-        let best = -1;
-        for (let j = Math.min(points.length - 1, index + BLINK_CONFIG.lookahead); j >= index; j--) {
-            if (!blinkProblem(bot, from, points[j])) { best = j; break; }
-        }
-        if (best < 0 || from.distanceTo(points[best]) < BLINK_CONFIG.minDistance) {
-            // 直線到不了遠處（例如起點不在 1 格寬走道的正中央，斜線會擦到兩旁箱子的角）：
-            // 找一個中繼點（這格正中央、或路線上的點），先瞬移過去對齊，再直衝遠處
-            const hop = findTwoHop(bot, from, points, index);
-            if (hop) {
-                if (from.distanceTo(hop.mid) > 0.05) {
-                    const first = await blinkTo(bot, hop.mid);
-                    if (first.rejected) return { index, count, rejected: true };
-                    if (!first.ok) return { index, count, reason: first.reason || '瞬移沒成功' };
-                }
-                const second = await blinkTo(bot, points[hop.j]);
-                if (second.rejected) return { index, count, rejected: true };
-                if (!second.ok) return { index, count, reason: second.reason || '瞬移沒成功' };
-                count++;
-                index = hop.j + 1;
-                continue;
-            }
-            // 記下為什麼沒瞬移（給 blinkTravel 印出來）：離起點夠遠的第一個路線點被什麼擋住
-            const far = points.slice(index).find((p) => from.distanceTo(p) >= BLINK_CONFIG.minDistance);
-            const reason = !far ? '剩下的路不到 3 格' : best < 0 || from.distanceTo(points[best]) < BLINK_CONFIG.minDistance ? blinkProblem(bot, from, far) || '直線能到的點都不到 3 格' : null;
-            return { index, count, reason: reason && `從 ${fmt(from)}：${reason}` };
-        }
-        const result = await blinkTo(bot, points[best]);
-        if (result.rejected) return { index, count, rejected: true };
-        if (!result.ok) return { index, count, reason: result.reason || '瞬移沒成功' };
-        count++;
-        index = best + 1;
+    const from = bot.entity.position.clone();
+    const chain = planChain(bot, from, points, 0);
+    const reached = chain.length > 0 ? chain[chain.length - 1] : null;
+    if (!reached || from.distanceTo(reached.to) < BLINK_CONFIG.minDistance) {
+        // 記下為什麼沒瞬移（給 blinkTravel 印出來）：離起點夠遠的第一個路線點被什麼擋住
+        const far = points.find((p) => from.distanceTo(p) >= BLINK_CONFIG.minDistance);
+        const reason = !far ? '剩下的路不到 3 格' : blinkProblem(bot, from, far) || '直線能到的點都不到 3 格';
+        return { index: 0, count: 0, reason: `從 ${fmt(from)}：${reason}` };
     }
-    return { index, count };
+    let count = 0;
+    for (const hop of chain) {
+        const result = await blinkTo(bot, hop.to);
+        if (result.rejected) return { index: hop.j < 0 ? 0 : hop.j, count, rejected: true };
+        if (!result.ok) return { index: hop.j < 0 ? 0 : hop.j, count, reason: result.reason || '瞬移沒成功' };
+        count++;
+    }
+    return { index: reached.j + 1, count };
 }
 
 /**
- * 兩段瞬移：找中繼點 mid，起點能直線到 mid、mid 能直線到路線上離起點至少 minDistance 的點 j（越遠越好）。
- * 中繼點候選：起點那格的正中央（對齊走道）、路線上起點直線到得了的點。找不到回傳 null。
- * @returns {{mid: Vec3, j: number}|null}
+ * 一段一段接下去：每段都瞬移到「從目前位置直線到得了、最遠的路線點」，到了再找下一段（轉幾個彎就分幾段，
+ * 每段都是直線，不會斜著擦到 1 格寬走道兩旁、箱子之間空隙的箱子角）。一開始哪個點都直線到不了，
+ * 先對齊目前這格的正中央。只規劃不移動。
+ * @returns {Array<{to: Vec3, j: number}>} j 是路線點的索引（-1 代表對齊用的這格正中央）
  */
-function findTwoHop(bot, from, points, index) {
-    const last = Math.min(points.length - 1, index + BLINK_CONFIG.lookahead);
-    const center = new Vec3(Math.floor(from.x) + 0.5, from.y, Math.floor(from.z) + 0.5);
-    const mids = [];
-    if (!blinkProblem(bot, from, center)) mids.push(center);
-    for (let k = index; k <= last; k++) {
-        if (!blinkProblem(bot, from, points[k])) mids.push(points[k]);
-    }
-    if (mids.length === 0) return null;
-    for (let j = last; j >= index; j--) {
-        if (from.distanceTo(points[j]) < BLINK_CONFIG.minDistance) continue;
-        for (const mid of mids) {
-            if (mid === points[j] || mid.distanceTo(points[j]) < 0.5) continue;
-            if (!blinkProblem(bot, mid, points[j])) return { mid, j };
+function planChain(bot, from, points, index) {
+    const chain = [];
+    let cur = from;
+    let next = index;
+    while (next < points.length && chain.length < BLINK_CONFIG.maxHops) {
+        const last = Math.min(points.length - 1, next + BLINK_CONFIG.lookahead);
+        let best = -1;
+        for (let j = last; j >= next; j--) {
+            if (!blinkProblem(bot, cur, points[j])) { best = j; break; }
         }
+        if (best < 0) {
+            if (chain.length > 0) break;
+            const center = new Vec3(Math.floor(cur.x) + 0.5, cur.y, Math.floor(cur.z) + 0.5);
+            if (cur.distanceTo(center) < 0.05 || blinkProblem(bot, cur, center)) break;
+            chain.push({ to: center, j: -1 });
+            cur = center;
+            continue;
+        }
+        chain.push({ to: points[best], j: best });
+        cur = points[best];
+        next = best + 1;
     }
-    return null;
+    // 結尾只對齊、沒前進的不算
+    while (chain.length > 0 && chain[chain.length - 1].j < 0) chain.pop();
+    return chain;
 }
 
 /**
@@ -311,4 +301,4 @@ async function testBlink(bot) {
 }
 
 module.exports = {
-    findTwoHop, blinkTo, tryBlink, blinkTravel, blinkAlongPoints, testBlink, blinkProblem, blinkEnabled, blinkAllowed, markRejected, BLINK_CONFIG, blinkState: state };
+    planChain, blinkTo, tryBlink, blinkTravel, blinkAlongPoints, testBlink, blinkProblem, blinkEnabled, blinkAllowed, markRejected, BLINK_CONFIG, blinkState: state };

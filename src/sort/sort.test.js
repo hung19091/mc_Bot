@@ -608,10 +608,34 @@ test('blinkAlongPoints：起點不在 1 格寬走道正中央，斜線會擦到�
         // 直線斜著過去會擦到箱子
         assert.match(blink.blinkProblem(bot, position.clone(), points[points.length - 1]), /擋著/);
         const jump = await blink.blinkAlongPoints(bot, points);
-        assert.strictEqual(jump.count, 1);
+        assert.strictEqual(jump.count, 2); // 先對齊這格正中央，再直衝到底
         assert.strictEqual(jump.index, points.length);
         assert.deepStrictEqual([position.x, position.z], [120.5, 199.5]);
     } finally {
         clearInterval(ticker);
+    }
+});
+
+test('planChain：路線要轉彎（沿走道 → 鑽過兩個箱子中間的空隙 → 隔壁走道）就分幾段，每段都是直線', () => {
+    // 走道 A：z = 199（x = 100～110）；箱子排：z = 198，只有 x = 106 是空隙；走道 B：z = 197
+    const blocks = {};
+    for (let x = 95; x <= 115; x++) {
+        if (x !== 106) blocks[`${x},40,198`] = 'chest';
+        blocks[`${x},40,200`] = 'chest';
+        blocks[`${x},40,196`] = 'chest';
+    }
+    const w = world(blocks);
+    const points = [];
+    for (let x = 101; x <= 106; x++) points.push(new Vec3(x + 0.5, 40, 199.5));
+    points.push(new Vec3(106.5, 40, 198.5));
+    for (let x = 106; x >= 102; x--) points.push(new Vec3(x + 0.5, 40, 197.5));
+    const chain = blink.planChain(w, new Vec3(100.5, 40, 199.5), points, 0);
+    // 走道 A 直衝到空隙前 → 穿過空隙到走道 B → 走道 B 直衝到底
+    assert.deepStrictEqual(chain.map((h) => [h.to.x, h.to.z]), [[106.5, 199.5], [106.5, 197.5], [102.5, 197.5]]);
+    // 每段都真的是直線過得去
+    let cur = new Vec3(100.5, 40, 199.5);
+    for (const hop of chain) {
+        assert.strictEqual(blink.blinkProblem(w, cur, hop.to), null);
+        cur = hop.to;
     }
 });
