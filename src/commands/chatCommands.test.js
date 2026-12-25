@@ -119,3 +119,9 @@ test('parseCommandText：fetch／取物 後面接物品名稱', () => {
     assert.deepEqual(parseCommandText('取物 raw_iron'), { command: 'fetch', text: '取物 raw_iron', args: 'raw_iron' });
     assert.strictEqual(parseCommandText('fetch').command, null);
 });
+
+test('standscan 可以帶半徑', () => {
+    const { parseCommandText } = require('./chatCommands');
+    assert.deepStrictEqual(parseCommandText('standscan'), { command: 'standscan', text: 'standscan', args: '' });
+    assert.strictEqual(parseCommandText('standscan 48').args, '48');
+});

@@ -8,7 +8,7 @@ const OWN_MESSAGE_PATTERN = /^\[(?:你|您) -> /;
 // tpa 預期為同樣開頭（[系統] 玩家 想要...傳送...），公頻訊息無法以「[系統]」開頭偽造。
 const TELEPORT_REQUEST_PATTERN = /^\[系統\] ([A-Za-z0-9_]{1,16}) 想要.*傳送/;
 
-const COMMANDS = new Set(['go', 'stop', 'storage', 'throw', 'board', 'task', 'here', 'reload', 'sethome', 'test', 'tptest', 'sortsetup', 'sortqueue', 'sortcheck']);
+const COMMANDS = new Set(['go', 'stop', 'storage', 'throw', 'board', 'task', 'here', 'reload', 'sethome', 'test', 'tptest', 'sortsetup', 'sortqueue', 'sortcheck', 'standscan']);
 // 可以帶參數的指令：「sethome」「sethome 名稱」「set home 名稱」
 const SET_HOME_PATTERN = /^set\s*home(?:\s+(\S+))?$/i;
 // 試跑：「test 關鍵字」「test 關鍵字 秒數」，關鍵字可以有空白（例如 test 成熟收穫 甜莓 30）
@@ -65,6 +65,8 @@ function parseCommandText(rawText) {
     if (make) return { command: 'make', text, args: (make[1] || '').trim() };
     const fetchItem = /^(?:fetch|取物)\s+(.+)$/i.exec(text);
     if (fetchItem) return { command: 'fetch', text, args: fetchItem[1].trim() };
+    const standScan = /^standscan(?:\s+(\d+))?$/i.exec(text);
+    if (standScan) return { command: 'standscan', text, args: standScan[1] || '' };
     const sortSetup = /^sortsetup(?:\s+(\d+))?(?:\s+(\d+))?$/i.exec(text);
     if (sortSetup) return { command: 'sortsetup', text, args: [sortSetup[1], sortSetup[2]].filter(Boolean).join(' ') };
     const testRun = TEST_PATTERN.exec(text);

@@ -6,3 +6,5 @@ config.local.js.bak
 storage-map.json
 storage-map.json.tmp
 cache/
+# standscan 掃描盔甲座存的資料
+scans/

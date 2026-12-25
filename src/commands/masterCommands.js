@@ -16,14 +16,15 @@ const store = require('../task/store'); // 用 store.storeAtBase 呼叫，測試
 const { testBlink } = require('../core/blink');
 const { setupFromCorner, sortQueue, sortCheck, autoSetup } = require('../sort/sortItems');
 const { fetchItem } = require('../sort/fetch');
+const { scanStands } = require('../scan/standScan');
 const { readTask } = require('../task/shared');
 const buildMode = require('../build/buildMode');
 const { handleBuildCommand } = require('../build/buildCommands');
 const makeItem = require('../make/makeItem');
 const spectator = require('../build/spectator');
 
-const HELP_SHORT = '可用指令：go、stop、storage、throw、board、task、here、reload、sethome、test、wp、payme、notify、bp、make、tptest、sortsetup、sortqueue、sortcheck、fetch（各指令說明見小黑窗）';
-const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）、payme 數字（執行 /pay 主人 數字，轉帳給主人）、notify [on|off]（開關 BOT 主動私訊你，預設關閉）、bp（建築模式，單打 bp 看用法）、make 物品 [數量]（到合成區拿材料自動合成，放進成品箱；物品打中文全名或英文 ID，例如 make 中繼器 256、make 儲物箱 64；不寫數量做到材料用完；材料不對會回覆缺什麼）、tptest（瞬移測試：往旁邊 5 格瞬移再回來，看伺服器准不准，成功才在 config.local.js 寫 BLINK: true，分類倉儲和建築移動都會瞬移）、sortsetup [一排幾個] [幾排]（分類倉儲懶人設定：在倉庫角落用綠寶石方塊排一個 L，長邊＝一排箱子延伸的方向、短邊＝換排的方向，BOT 傳送過去自己算起點、方向、量空地決定放幾個；後面的數字可以限制最多用幾個）、sortqueue（分類倉儲佇列區：到倉儲區把「佇列區」箱子裡的雜物一趟一趟搬出來分類，裝了東西的界伏盒會拆開或整盒放好，清完私訊你；任務中做完繼續任務）、sortcheck（倉庫檢查：敲掉箱子上多出來的告示牌、補貼漏掉的告示牌、撿回地上的界伏盒、之前擋住現在空了的格子重新開放）、fetch 物品（取物：BOT 到倉儲區那種物品的箱子前面，/tpahere 把你拉過去，你到了它回基地；物品打中文名或英文 ID）';
+const HELP_SHORT = '可用指令：go、stop、storage、throw、board、task、here、reload、sethome、test、wp、payme、notify、bp、make、tptest、sortsetup、sortqueue、sortcheck、fetch、standscan（各指令說明見小黑窗）';
+const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）、payme 數字（執行 /pay 主人 數字，轉帳給主人）、notify [on|off]（開關 BOT 主動私訊你，預設關閉）、bp（建築模式，單打 bp 看用法）、make 物品 [數量]（到合成區拿材料自動合成，放進成品箱；物品打中文全名或英文 ID，例如 make 中繼器 256、make 儲物箱 64；不寫數量做到材料用完；材料不對會回覆缺什麼）、tptest（瞬移測試：往旁邊 5 格瞬移再回來，看伺服器准不准，成功才在 config.local.js 寫 BLINK: true，分類倉儲和建築移動都會瞬移）、sortsetup [一排幾個] [幾排]（分類倉儲懶人設定：在倉庫角落用綠寶石方塊排一個 L，長邊＝一排箱子延伸的方向、短邊＝換排的方向，BOT 傳送過去自己算起點、方向、量空地決定放幾個；後面的數字可以限制最多用幾個）、sortqueue（分類倉儲佇列區：到倉儲區把「佇列區」箱子裡的雜物一趟一趟搬出來分類，裝了東西的界伏盒會拆開或整盒放好，清完私訊你；任務中做完繼續任務）、sortcheck（倉庫檢查：敲掉箱子上多出來的告示牌、補貼漏掉的告示牌、撿回地上的界伏盒、之前擋住現在空了的格子重新開放）、fetch 物品（取物：BOT 到倉儲區那種物品的箱子前面，/tpahere 把你拉過去，你到了它回基地；物品打中文名或英文 ID）、standscan [半徑]（掃描附近的盔甲座和展示實體：位置、頭身手腳角度、頭上戴什麼、隱形縮小，存成 scans 資料夾的 JSON，回覆數量和用到的方塊；預設半徑 32 格，只讀不動東西，工作中也能用）';
 
 function replyMaster(bot, text) {
   console.log(`↩️ [回覆主人] ${text}`); // 控制台和小黑窗也看得到回覆
@@ -62,7 +63,7 @@ let storeRun = 0;
 // 全部蓋結束後「回基地、等一下自動開始任務模式」的計時器；主人下了會動到工作的指令就取消
 let afterBuildTimer = null;
 // 不會動到工作的指令（查詢、設定），不取消上面的計時器
-const PASSIVE_COMMANDS = new Set(['board', 'here', 'notify', 'reload', 'payme', 'sethome']);
+const PASSIVE_COMMANDS = new Set(['board', 'here', 'notify', 'reload', 'payme', 'sethome', 'standscan']);
 
 function cancelAfterBuild(reason) {
   if (!afterBuildTimer) return;
@@ -632,6 +633,18 @@ function dispatchCommand(bot, parsed) {
 
     case 'sortqueue':
       sortQueueNow(bot).catch((err) => console.error('❌ [sortqueue]', err));
+      return;
+
+    case 'standscan':
+      // 掃描附近盔甲座／展示實體存檔（只讀資料，不動東西，工作中也能用）
+      try {
+        const text = scanStands(bot, parsed.args);
+        console.log(text);
+        replyMaster(bot, text);
+      } catch (err) {
+        console.error('❌ [standscan]', err);
+        replyMaster(bot, `掃描失敗：${err.message}`);
+      }
       return;
 
     case 'sethome':
