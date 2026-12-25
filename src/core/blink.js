@@ -158,10 +158,15 @@ async function blinkAlongPoints(bot, points) {
         for (let j = Math.min(points.length - 1, index + BLINK_CONFIG.lookahead); j >= index; j--) {
             if (!blinkProblem(bot, from, points[j])) { best = j; break; }
         }
-        if (best < 0 || from.distanceTo(points[best]) < BLINK_CONFIG.minDistance) break;
+        if (best < 0 || from.distanceTo(points[best]) < BLINK_CONFIG.minDistance) {
+            // 記下為什麼沒瞬移（給 blinkTravel 印出來）：離起點夠遠的第一個路線點被什麼擋住
+            const far = points.slice(index).find((p) => from.distanceTo(p) >= BLINK_CONFIG.minDistance);
+            const reason = !far ? '剩下的路不到 3 格' : best < 0 || from.distanceTo(points[best]) < BLINK_CONFIG.minDistance ? blinkProblem(bot, from, far) || '直線能到的點都不到 3 格' : null;
+            return { index, count, reason: reason && `從 ${fmt(from)}：${reason}` };
+        }
         const result = await blinkTo(bot, points[best]);
         if (result.rejected) return { index, count, rejected: true };
-        if (!result.ok) break;
+        if (!result.ok) return { index, count, reason: result.reason || '瞬移沒成功' };
         count++;
         index = best + 1;
     }
@@ -182,14 +187,16 @@ async function blinkTravel(bot, goal, { movements, isActive = () => true, label 
     if (!blinkAllowed() || !moves || typeof bot.pathfinder.getPathTo !== 'function') return result;
     const atGoal = () => goal.isEnd(bot.entity.position.floored());
     const start = bot.entity.position.clone();
+    let why = null; // 第一個沒瞬移的原因（整段都沒瞬移時印出來）
     for (let round = 0; round < BLINK_CONFIG.maxRounds && isActive(); round++) {
         if (atGoal()) break;
-        if (!bot.entity.onGround) break;
+        if (!bot.entity.onGround) { why = why || '沒站在地上'; break; }
         haltBot(bot);
         const plan = bot.pathfinder.getPathTo(moves, goal, BLINK_CONFIG.planTimeoutMs);
-        if (!plan || plan.status === 'noPath' || !plan.path || plan.path.length === 0) break;
+        if (!plan || plan.status === 'noPath' || !plan.path || plan.path.length === 0) { why = why || `算不出路線（${plan ? plan.status : '沒有結果'}）`; break; }
         const points = plan.path.map((node) => new Vec3(node.x + 0.5, node.y, node.z + 0.5));
         const jump = await blinkAlongPoints(bot, points);
+        if (jump.reason) why = why || jump.reason;
         result.blinks += jump.count;
         if (jump.rejected) {
             markRejected(label, `伺服器把 BOT 拉回去了（現在在 ${fmt(bot.entity.position)}）`, (text) => notifyMaster(bot, text));
@@ -210,6 +217,10 @@ async function blinkTravel(bot, goal, { movements, isActive = () => true, label 
     }
     result.arrived = atGoal();
     if (result.blinks > 0) console.log(`⚡ [瞬移] ${label}：${fmt(start)} → ${fmt(bot.entity.position)}，瞬移 ${result.blinks} 段${result.arrived ? '' : '（剩下的用走的）'}`);
+    else if (why && !/不到 3 格/.test(why)) {
+        // 完全沒瞬移、原因又不是「路太短」：寫出原因，方便查（例如每段都被擋、沒站在地上）
+        console.log(`🐢 [瞬移] ${label}：${fmt(start)} 這段沒瞬移，用走的${why ? `（${why}）` : ''}`);
+    }
     return result;
 }
 
