@@ -212,6 +212,12 @@
           <input name="1" class="short" inputmode="numeric" pattern="[0-9]+" placeholder="數量">
           <button class="btn">make</button>
         </form>
+        <form class="param" data-template="fetch {0}" id="fetch-form">
+          <label title="BOT 到倉儲區那種物品的箱子前面，/tpahere 把主人拉過去（主人要按 /tpaccept），到了 BOT 回基地">取物</label>
+          <input name="0" list="storage-items" placeholder="倉庫裡的物品（選或打中文／英文 ID）" required>
+          <button class="btn">fetch</button>
+        </form>
+        <datalist id="storage-items"></datalist>
         <form class="param" data-template="sethome {0}">
           <label>設定 home</label>
           <input name="0" placeholder="名稱（可空白）">

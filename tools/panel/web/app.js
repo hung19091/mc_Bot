@@ -1026,6 +1026,21 @@ function syncIncomeChips() {
 syncIncomeChips();
 window.addEventListener("resize", () => { if (activeView === "income") loadIncome(true); });
 
+// 取物：下拉選單列出倉庫裡有的物品（點欄位時重讀，BOT 剛存了新物品也看得到）
+function loadStorageItems() {
+  fetch("/api/storage-items").then((res) => res.json()).then((list) => {
+    const box = $("storage-items");
+    box.replaceChildren(...list.map((item) => {
+      const option = document.createElement("option");
+      option.value = item.zh;
+      option.label = item.id;
+      return option;
+    }));
+  }).catch(() => {});
+}
+loadStorageItems();
+document.querySelector("#fetch-form input").addEventListener("focus", loadStorageItems);
+
 fetch("/api/item-names").then((res) => res.json()).then((names) => {
   Object.assign(itemNames, names);
   lastInventoryKey = "";

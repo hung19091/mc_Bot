@@ -112,3 +112,10 @@ test('sortsetup 可以帶一排幾個、幾排', () => {
     assert.strictEqual(parseCommandText('sortsetup 6 4').args, '6 4');
     assert.strictEqual(parseCommandText('sortsetup 6').args, '6');
 });
+
+test('parseCommandText：fetch／取物 後面接物品名稱', () => {
+    const { parseCommandText } = require('./chatCommands');
+    assert.deepEqual(parseCommandText('fetch 鵝卵石'), { command: 'fetch', text: 'fetch 鵝卵石', args: '鵝卵石' });
+    assert.deepEqual(parseCommandText('取物 raw_iron'), { command: 'fetch', text: '取物 raw_iron', args: 'raw_iron' });
+    assert.strictEqual(parseCommandText('fetch').command, null);
+});

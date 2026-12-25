@@ -7,7 +7,7 @@
 // PANEL_NO_AUTOSTART=1 不自動啟動 BOT。
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -138,6 +138,24 @@ function broadcast(event) {
 
 const newBot = (spec) => ({ ...spec, child: null, status: null, msa: null, logs: [], wantRunning: false, restartTimer: null });
 const bots = new Map(loadBotList().map((spec) => [spec.id, newBot(spec)]));
+
+/**
+ * 倉庫裡有的物品（分類倉儲的倉儲清單 storage-map.json），取物下拉選單用：[{ id, zh }]。
+ * 每次重讀，BOT 剛存了新物品重新整理就看得到。沒有清單回傳空陣列。
+ */
+function readStorageItems() {
+  try {
+    const config = require(CONFIG_FILE);
+    const file = join(ROOT, (config.SORT && config.SORT.MAP_FILE) || "storage-map.json");
+    if (!existsSync(file)) return [];
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    return Object.entries(data.items || {})
+      .map(([id, entry]) => ({ id, zh: entry.zh || gameAssets.names[id] || id }))
+      .sort((a, b) => a.zh.localeCompare(b.zh, "zh-Hant"));
+  } catch (err) {
+    return [];
+  }
+}
 
 /** 設定畫面要的資料：表單的值、還沒設定好的地方、這台電腦找得到的 Litematica 資料夾。 */
 function readSetup() {
@@ -320,6 +338,9 @@ const server = createServer(async (req, res) => {
       const days = Math.min(90, Math.max(1, Number(new URL(req.url, "http://x").searchParams.get("days")) || 7));
       const dir = bot.logDir || join(ROOT, "logs");
       return send(200, { ...readIncome(dir, days), firstDate: firstLogDate(dir) });
+    }
+    if (req.method === "GET" && path === "/api/storage-items") {
+      return send(200, readStorageItems());
     }
     if (req.method === "GET" && path === "/api/tasks") {
       // 每次都重讀 tasks.js（跟 BOT 一樣的檢查），存檔後重新整理就看得到

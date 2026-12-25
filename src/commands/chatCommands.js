@@ -63,6 +63,8 @@ function parseCommandText(rawText) {
     if (build) return { command: 'bp', text, args: (build[1] || '').trim() };
     const make = MAKE_PATTERN.exec(text);
     if (make) return { command: 'make', text, args: (make[1] || '').trim() };
+    const fetchItem = /^(?:fetch|取物)\s+(.+)$/i.exec(text);
+    if (fetchItem) return { command: 'fetch', text, args: fetchItem[1].trim() };
     const sortSetup = /^sortsetup(?:\s+(\d+))?(?:\s+(\d+))?$/i.exec(text);
     if (sortSetup) return { command: 'sortsetup', text, args: [sortSetup[1], sortSetup[2]].filter(Boolean).join(' ') };
     const testRun = TEST_PATTERN.exec(text);
