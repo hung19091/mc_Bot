@@ -17,7 +17,7 @@ const { sleep, withTimeout, haltBot, errorMessage, conciseChatText } = require('
 const FETCH_CONFIG = {
     acceptWaitMs: 90000,    // 送出 /tpahere 後等主人接受、傳送過來多久
     arriveDistance: 6,      // 主人出現在 BOT 這麼近就算到了
-    stayMs: 3000,           // 主人到了之後 BOT 再待一下才走
+    stayMs: 0,              // 主人到了之後 BOT 再待多久才走（0 = 馬上走，不擋視線）
     walkTimeoutMs: 20000,
     deniedPattern: /拒絕|過期|取消|不在線|離線|找不到玩家/,
     nearStorage: 64         // 傳送後離物品箱子超過這麼遠：這個帳號的 /homes storage 不在倉儲區
@@ -156,8 +156,8 @@ async function fetchItem(bot, query, isActive, reply) {
     const came = await waitForMaster(bot, master, isActive);
     if (!isActive()) return { ok: false, reason: 'cancelled' };
     if (came.ok) {
-        console.log(`✅ [取物] 主人到了，${FETCH_CONFIG.stayMs / 1000} 秒後回基地待命`);
-        await sleep(FETCH_CONFIG.stayMs);
+        console.log(`✅ [取物] ${master} 到了，回基地待命`);
+        if (FETCH_CONFIG.stayMs > 0) await sleep(FETCH_CONFIG.stayMs);
     }
     if (!isActive()) return { ok: false, reason: 'cancelled' };
     await warpHome(bot, isActive, { command: config.WARP_BASE_COMMAND, label: '取物完回基地待命' });
