@@ -5,7 +5,7 @@
 // 流程（每種物品）：
 //   清單裡沒有 → 門口補給箱拿儲物箱、告示牌 → 走到下一個空格子放箱子、正面貼告示牌（物品名稱）→ 記進清單
 //   走到箱子正面 → 盒裝混搭散裝（看最上層的箱子，見 planStep）：
-//     空格超過一半 → 散裝直接放；剩一半以下 → 箱子裡的散裝拿出來跟身上的一起裝界伏盒（有裝一半的先接著裝，
+//     空格超過一半 → 散裝直接放；剩一半以下 → 身上剩下的散裝裝界伏盒，箱子裡的散裝不動（有裝一半的先接著裝，
 //     沒有用門口拿的空界伏盒；界伏盒放在旁邊地上、打開、放進去、用鎬敲回來）→ 放回箱子
 //     最上層一半以上是界伏盒 → 往上多疊一個箱子放散裝；疊到 MAX_LAYERS 層都滿了就私訊主人該清理了
 // 最後把多拿的儲物箱、告示牌、空界伏盒放回門口。
@@ -997,7 +997,7 @@ function planStep(layers, maxLayers, holdingBoxes) {
  *   身上有裝好（或裝一半）的界伏盒 → 放進最下面還有空格的那層
  *   最上層的界伏盒超過一半 → 往上多疊一層，新的那層放散裝（疊到 MAX_LAYERS 就不疊了）
  *   最上層空格超過一半 → 散裝直接放，放到空格剩一半
- *   空格剩一半以下 → 箱子裡的散裝拿出來，跟身上的一起裝進界伏盒（下一步再放回去）
+ *   空格剩一半以下 → 身上剩下的散裝裝進界伏盒（下一步再放回去）；箱子裡已經放的散裝不動
  * @returns {Promise<{ok?: true, need?: 'shulker'|'chest', skip?: string, stop?: string}>}
  */
 async function storeOneBox(ctx, entry, name) {
@@ -1046,7 +1046,7 @@ async function storeOneBox(ctx, entry, name) {
         }
     }
 
-    // 空格剩一半以下：散裝裝進界伏盒（先拿裝到一半的，沒有用空的）
+    // 空格剩一半以下：身上剩下的散裝裝進界伏盒（先拿裝到一半的，沒有用空的）；箱子裡已經放的散裝不動
     let box = heldPartial(bot, name);
     const partialLayer = scan.layers.findIndex((l) => l.partialSlot !== null);
     if (!box && partialLayer >= 0 && bot.inventory.emptySlotCount() > 0 && await withdrawPartial(ctx, entry, partialLayer, name)) {
@@ -1055,10 +1055,6 @@ async function storeOneBox(ctx, entry, name) {
     }
     if (!box) box = items(bot).find(isEmptyShulker);
     if (!box) return { need: 'shulker' };
-    if (top.loose > 0) {
-        const taken = await withdrawLoose(ctx, entry, topIndex, name);
-        if (taken > 0) console.log(`📤 [分類] 第 ${topIndex + 1} 層的散裝 ${zhName(name)} 拿出 ${taken} 個一起裝界伏盒`);
-    }
     const filled = await fillShulker(ctx, entry, name, box);
     if (filled.skip || filled.stop) return filled;
     return { ok: true }; // 下一步把裝好的界伏盒放回去
@@ -1083,28 +1079,6 @@ async function depositLoose(ctx, entry, layer, name, keepFree) {
     });
     await syncInventory(bot);
     return Math.max(0, before - countOf(bot, name));
-}
-
-/** 第 layer 層箱子裡的散裝 name 拿出來（背包留 2 格：放界伏盒、撿回來）。回傳拿了幾個。 */
-async function withdrawLoose(ctx, entry, layer, name) {
-    const { bot } = ctx;
-    const before = countOf(bot, name);
-    await runChestTransaction(bot, bot.blockAt(layerPos(entry, layer)), {
-        label: '分類拿散裝',
-        navigate: false,
-        isCancelled: () => !ctx.isActive(),
-        isDone: () => true,
-        work: async (chest) => {
-            const slots = chest.slots.slice(0, chest.inventoryStart).map((it, slot) => (it && it.name === name ? slot : -1)).filter((slot) => slot >= 0);
-            for (const slot of slots) {
-                if (windowFree(chest) <= 2 || !ctx.isActive()) break;
-                await shiftClick(bot, slot);
-            }
-            return undefined;
-        }
-    });
-    await syncInventory(bot);
-    return Math.max(0, countOf(bot, name) - before);
 }
 
 /** 箱子（視窗上半部）還有幾格空的。 */
