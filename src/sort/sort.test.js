@@ -473,3 +473,34 @@ test('倉儲清單：放在地上還沒敲回來的界伏盒（placedShulkers）
     sortMap.saveMap(file, data);
     assert.deepStrictEqual(sortMap.loadMap(file).placedShulkers, [[-1996, 26, 4586]]);
 });
+
+test('placeShulker：伺服器沒回應放置、地圖也沒更新，但背包的界伏盒少了 → 算放下了，地圖補上界伏盒', async () => {
+    const saved = { ...sorter.deps };
+    const spot = new Vec3(-1996, 26, 4586);
+    const set = new Map();
+    let bag = [{ name: 'shulker_box', count: 1, slot: 10 }, { name: 'shulker_box', count: 1, slot: 11 }];
+    const w = world();
+    const bot = {
+        inventory: { items: () => bag },
+        registry: { blocksByName: { shulker_box: { defaultState: 9999 } } },
+        world: { setBlockStateId: (pos, id) => set.set(pos.toString(), id) },
+        blockAt: (pos) => (set.has(pos.toString()) ? { name: 'shulker_box', boundingBox: 'block', position: pos } : w.blockAt(pos))
+    };
+    const ctx = { bot, map: { items: {} }, file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sortmap-')), 'm.json') };
+    try {
+        sorter.deps.lagCheckMs = 0;
+        sorter.deps.placeItem = async () => { throw new Error('Server did not answer the placement'); };
+        sorter.deps.syncInventory = async () => { bag = bag.slice(1); }; // 伺服器說：界伏盒少了一個
+        assert.strictEqual(await sorter.placeShulker(ctx, { name: 'shulker_box' }, spot), null);
+        assert.strictEqual(set.get(spot.toString()), 9999);
+        assert.deepStrictEqual(ctx.map.placedShulkers, [[-1996, 26, 4586]]); // 記著，敲回來才拿掉
+
+        // 背包沒少：真的沒放下 → 回傳原因、從清單拿掉
+        set.clear();
+        sorter.deps.syncInventory = async () => {};
+        assert.match(await sorter.placeShulker(ctx, { name: 'shulker_box' }, new Vec3(0, 40, 0)), /放界伏盒失敗/);
+        assert.deepStrictEqual(ctx.map.placedShulkers, [[-1996, 26, 4586]]);
+    } finally {
+        Object.assign(sorter.deps, saved);
+    }
+});

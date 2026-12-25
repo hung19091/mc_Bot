@@ -381,7 +381,7 @@ async function craftFromPlanks(ctx, product, crafts, planksEach) {
 }
 
 // 測試換得掉的部分（開箱、開工作台）
-const deps = { takeFromWoodBox, craftAtTable, returnWood: (ctx) => returnWood(ctx) };
+const deps = { takeFromWoodBox, craftAtTable, returnWood: (ctx) => returnWood(ctx), placeItem: (...args) => placeItem(...args), syncInventory: (bot) => syncInventory(bot), lagCheckMs: 1500 };
 
 /** 記下補給過程中木頭材料多了多少（拿的、做的），做完只把這些放回原木箱，身上本來要分類的不動。 */
 async function trackWood(ctx, work) {
@@ -821,14 +821,26 @@ async function fillShulker(ctx, entry, name, shulkerItem) {
 async function placeShulker(ctx, item, spot) {
     const { bot } = ctx;
     rememberShulker(ctx, spot);
+    const before = shulkerTotal(bot);
     let error = null;
     try {
-        await placeItem(bot, item, bot.blockAt(spot.offset(0, -1, 0)), UP);
+        await deps.placeItem(bot, item, bot.blockAt(spot.offset(0, -1, 0)), UP);
     } catch (err) {
         error = errorMessage(err);
-        await sleep(1500);
+        await sleep(deps.lagCheckMs);
     }
-    const placed = bot.blockAt(spot);
+    let placed = bot.blockAt(spot);
+    if (error && !(placed && isShulker(placed.name))) {
+        // LAG 時「這格放了界伏盒」的方塊更新可能一直沒送到，BOT 的地圖還以為是空氣（之後會直接走進去、卡住）。
+        // 以背包為準：向伺服器要一次背包內容，界伏盒少了一個就是真的放下了，把地圖上那格補成界伏盒
+        await deps.syncInventory(bot);
+        const info = bot.registry.blocksByName[item.name];
+        if (shulkerTotal(bot) < before && info && bot.world && typeof bot.world.setBlockStateId === 'function') {
+            bot.world.setBlockStateId(spot, info.defaultState);
+            placed = bot.blockAt(spot);
+            console.log(`⚠️ [分類] 放界伏盒時伺服器沒回應，但背包的界伏盒少了一個：${posText(spot)} 其實放下了（地圖沒更新，自己補上）`);
+        }
+    }
     if (placed && isShulker(placed.name)) {
         if (error) console.log(`⚠️ [分類] 放界伏盒時伺服器沒回應（${error}），但 ${posText(spot)} 其實放下了，繼續`);
         return null;
@@ -1524,4 +1536,4 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 
 module.exports = {
     setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
-    woodNeed, woodNames, pickStash, missingSigns, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
+    woodNeed, woodNames, pickStash, missingSigns, placeShulker, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
