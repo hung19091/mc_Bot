@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { Vec3 } = require('vec3');
-const { acceptTask } = require('./accept');
+const { acceptTask, findFloor } = require('./accept');
 const { TASK_CONFIG, createNotices } = require('./shared');
 
 function createBot(hotbar, { backpackFull = false } = {}) {
@@ -60,4 +60,27 @@ test('接任務：有空格就不存倉', async () => {
     await acceptTask(bot, () => true, createNotices(bot), { storeItems: async () => { stored += 1; } });
     assert.strictEqual(stored, 0);
     assert.strictEqual(bot.quickBarSlot, 1);
+});
+
+test('findFloor：站在格子邊緣找隔壁那格、站在半磚上找半磚本身、懸空回傳 null', () => {
+    const blocks = new Map();
+    const put = (x, y, z, name, extra = {}) => blocks.set(`${x},${y},${z}`, { name, boundingBox: 'block', hardness: 1.5, position: new Vec3(x, y, z), ...extra });
+    const bot = { entity: { position: new Vec3(0.5, 64, 0.5) }, blockAt: (p) => blocks.get(`${p.x},${p.y},${p.z}`) || { name: 'air', boundingBox: 'empty', hardness: 0, position: p } };
+
+    // 腳的整數座標 (0, 63, 0) 是空氣，但身體壓在 x=1 那格上
+    put(1, 63, 0, 'stone');
+    bot.entity.position = new Vec3(0.9, 64, 0.5);
+    assert.strictEqual(findFloor(bot).position.x, 1);
+
+    // 站在 y=63 的下半磚上（腳在 63.5），下面是空氣
+    blocks.clear();
+    put(0, 63, 0, 'oak_slab');
+    bot.entity.position = new Vec3(0.5, 63.5, 0.5);
+    assert.strictEqual(findFloor(bot).name, 'oak_slab');
+
+    // 花草一按就壞，不算
+    blocks.clear();
+    put(0, 63, 0, 'short_grass', { hardness: 0 });
+    bot.entity.position = new Vec3(0.5, 64, 0.5);
+    assert.strictEqual(findFloor(bot), null);
 });
