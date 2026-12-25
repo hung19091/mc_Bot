@@ -2,6 +2,7 @@
 // 任務步驟 { store: true }、規則的 storeAfter、接任務時快捷欄塞滿都會用到。
 const config = require('../../config');
 const { warpHome } = require('./home');
+const { notifyMaster } = require('../core/utils');
 const { storeAllItemsToSignChest } = require('../mining/storage');
 const sorter = require('../sort/sortItems'); // 用 sorter.xxx 呼叫，測試才換得掉
 
@@ -19,6 +20,7 @@ async function storeAtBase(bot, isActive) {
             return true;
         }
         console.log(`⚠️ [任務] 分類倉儲沒做完：${sorted.reason}，剩下的回基地存倉儲區`);
+        if (sorted.reason !== 'cancelled') notifyMaster(bot, `⚠️ 分類倉儲沒做完，改回基地塞倉儲區：${sorted.reason}`);
     }
     // 沒到也照樣找倉儲區告示牌，找不到時 storage 模組會私訊主人 BOT 在哪
     await warpHome(bot, isActive, { command: config.WARP_BASE_COMMAND, label: '回基地存倉' });

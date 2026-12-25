@@ -26,6 +26,7 @@ const { equipToHand } = require('../task/equipItem');
 const { syncInventory } = require('../task/inventoryCraft');
 const { blinkTravel } = require('../core/blink');
 const { ensureShard } = require('../core/shard');
+const { warpHome } = require('../task/home');
 const { craftInTable, getLastCraftFailure } = require('../task/tableCraft');
 const { openStationTable } = require('../make/makeItem');
 const { sleep, withTimeout, haltBot, errorMessage, notifyMaster, waitForCondition } = require('../core/utils');
@@ -141,19 +142,49 @@ async function shiftClick(bot, slot) {
     await sleep(SORT_TIMING.clickPauseMs);
 }
 
-/** 附近寫了「SIGN_OWNER + keyword」的告示牌旁邊的容器方塊座標（找不到回傳 null）。 */
-function findOwnerContainer(bot, keyword) {
+const NEIGHBOURS = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0], [0, 1, 0]];
+// 比對告示牌時去掉空白：字分在兩行（「空界」「伏盒」）讀出來中間會多一個空白
+const squash = (text) => String(text).replace(/\s+/g, '');
+
+function nearbySigns(bot) {
     const signIds = bot.registry.blocksArray.filter((block) => block.name.includes('sign')).map((block) => block.id);
-    const positions = bot.findBlocks({ matching: signIds, maxDistance: SORT_TIMING.signSearchDistance, count: SORT_TIMING.signSearchCount });
-    for (const pos of positions) {
-        const text = getSignText(bot.blockAt(pos));
-        if (!text.includes(keyword) || (config.SIGN_OWNER && !text.includes(config.SIGN_OWNER))) continue;
-        for (const offset of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0], [0, 1, 0]]) {
-            const block = bot.blockAt(pos.offset(...offset));
-            if (block && CONTAINER_NAMES.has(block.name)) return block.position.clone();
-        }
+    return bot.findBlocks({ matching: signIds, maxDistance: SORT_TIMING.signSearchDistance, count: SORT_TIMING.signSearchCount });
+}
+
+/** 告示牌旁邊（上下左右前後）的容器方塊；沒有回傳 null。 */
+function containerBeside(bot, pos) {
+    for (const offset of NEIGHBOURS) {
+        const block = bot.blockAt(pos.offset(...offset));
+        if (block && CONTAINER_NAMES.has(block.name)) return block;
     }
     return null;
+}
+
+/** 附近寫了「SIGN_OWNER + keyword」的告示牌旁邊的容器方塊座標（找不到回傳 null）。 */
+function findOwnerContainer(bot, keyword) {
+    for (const pos of nearbySigns(bot)) {
+        const text = squash(getSignText(bot.blockAt(pos)));
+        if (!text.includes(squash(keyword)) || (config.SIGN_OWNER && !text.includes(squash(config.SIGN_OWNER)))) continue;
+        const block = containerBeside(bot, pos);
+        if (block) return block.position.clone();
+    }
+    return null;
+}
+
+/**
+ * 找不到門口箱子時的現場：BOT 在哪、附近最近的幾塊告示牌寫什麼、旁邊有沒有箱子，方便看是字不對、太遠還是沒貼在箱子上。
+ */
+function describeNearbySigns(bot) {
+    const here = bot.entity.position;
+    const signs = nearbySigns(bot).sort((a, b) => a.distanceTo(here) - b.distanceTo(here));
+    const where = `BOT 在 ${posText(here.floored())}`;
+    if (signs.length === 0) return `${where}，附近 ${SORT_TIMING.signSearchDistance} 格內一塊告示牌都沒有（傳送沒到，或區塊還沒載入）`;
+    const shown = signs.slice(0, 8).map((pos) => {
+        const text = getSignText(bot.blockAt(pos)).trim() || '（空白）';
+        const box = containerBeside(bot, pos);
+        return `${posText(pos)}「${text.slice(0, 30)}」${box ? `旁邊是${zhName(box.name)}` : '旁邊沒有箱子'}`;
+    });
+    return `${where}，附近 ${signs.length} 塊告示牌，最近的：${shown.join('；')}`;
 }
 
 /** 門口的工作台（BOT 附近 tableSearchDistance 格內），沒有回傳 null。 */
@@ -944,17 +975,25 @@ async function sortInventory(bot, isActive) {
     const shard = await ensureShard(bot, s.SHARD, isActive, { label: '分類' });
     if (!shard.ok) return { ok: false, reason: shard.reason };
 
-    console.log(`🌀 [分類] 到地下倉儲區：${s.COMMAND}`);
-    bot.chat(s.COMMAND);
-    await sleep(s.WAIT * 1000);
+    // 確認傳送到了（收到「已抵達」或被傳到遠處）；/homes 的訊息可能不同，沒確認到也照樣找門口的箱子
+    const arrived = await warpHome(bot, isActive, { command: s.COMMAND, label: '到地下倉儲區', timing: { attempts: 1, arriveWaitMs: Math.max(s.WAIT * 1000, 10000) } });
+    if (!isActive()) return { ok: false, reason: 'cancelled' };
+    // 剛傳送到，告示牌所在的區塊可能還沒載入：等幾秒再找
+    await waitForCondition(() => Boolean(findOwnerContainer(bot, s.SUPPLY.shulker)), arrived ? 5000 : 8000, () => !isActive(), 500);
     if (!isActive()) return { ok: false, reason: 'cancelled' };
 
     for (const kind of ['chest', 'sign', 'shulker', 'wood']) ctx.places[kind] = findOwnerContainer(bot, s.SUPPLY[kind]);
     ctx.places.trash = findOwnerContainer(bot, s.TRASH_SIGN);
     ctx.places.table = findTable(bot);
     if (!ctx.places.shulker) {
-        return { ok: false, reason: `送了 ${s.COMMAND} 後附近找不到「${config.SIGN_OWNER} ${s.SUPPLY.shulker}」告示牌的箱子（傳送沒到？）` };
+        const scene = describeNearbySigns(bot);
+        console.log(`🔍 [分類] 找不到門口的「${s.SUPPLY.shulker}」箱子：${scene}`);
+        return { ok: false, reason: `送了 ${s.COMMAND} 後附近找不到「${config.SIGN_OWNER} ${s.SUPPLY.shulker}」告示牌的箱子。${scene}` };
     }
+    const missing = ['wood', 'trash'].filter((key) => !ctx.places[key]).map((key) => (key === 'trash' ? s.TRASH_SIGN : s.SUPPLY.wood));
+    if (missing.length > 0) console.log(`ℹ️ [分類] 門口沒找到：${missing.map((m) => `「${config.SIGN_OWNER} ${m}」`).join('、')}（${describeNearbySigns(bot)}）`);
+    console.log(`🧭 [分類] 門口：空界伏盒 ${posText(ctx.places.shulker)}、原木 ${ctx.places.wood ? posText(ctx.places.wood) : '沒有'}、`
+        + `工作台 ${ctx.places.table ? posText(ctx.places.table) : '沒有'}、垃圾桶 ${ctx.places.trash ? posText(ctx.places.trash) : '沒有'}`);
 
     await throwJunk(ctx);
 
