@@ -117,3 +117,66 @@ test('bp wrong／bp 錯：在工地回座標，不在工地只回距離', async 
         Object.assign(buildMode, saved);
     }
 });
+
+test('surveyShortage：每種方塊還缺幾個（還沒蓋＋蓋錯），不限 BOT 會不會放；對的、方向不對、沒載入的不算缺', () => {
+    const bp = fakeBlueprint([
+        { pos: new Vec3(1, 0, 0), name: 'note_block' },  // 空氣 → 還沒蓋
+        { pos: new Vec3(2, 0, 0), name: 'note_block' },  // 石頭 → 蓋錯
+        { pos: new Vec3(3, 0, 0), name: 'note_block' },  // 對
+        { pos: new Vec3(4, 0, 0), name: 'rail' },        // BOT 不會放，還沒蓋
+        { pos: new Vec3(5, 0, 0), name: 'repeater', props: { facing: 'east' } }, // 方向不對：不用多拿材料
+        { pos: new Vec3(6, 0, 0), name: 'glass' }        // 沒載入
+    ]);
+    const bot = fakeBot({ '2,0,0': { name: 'stone' }, '3,0,0': { name: 'note_block' }, '5,0,0': repeater('west') }, { unloaded: ['6,0,0'] });
+    const { list, unloaded } = wrongBlocks.surveyShortage(bot, bp);
+    assert.strictEqual(unloaded, 1);
+    assert.deepStrictEqual(list, [
+        { block: 'note_block', missing: 1, wrong: 1, buildable: true },
+        { block: 'rail', missing: 1, wrong: 0, buildable: false }
+    ]);
+});
+
+test('describeShortage：多的排前面、BOT 不會放的加 🙋；太長分成好幾則，超過則數就說還有幾種；全部小黑窗都印', () => {
+    const logs = [];
+    const origLog = console.log;
+    console.log = (text) => logs.push(text);
+    try {
+        const list = [
+            { block: 'cobblestone', missing: 10, wrong: 2, buildable: true },
+            { block: 'rail', missing: 3, wrong: 0, buildable: false }
+        ];
+        assert.deepStrictEqual(wrongBlocks.describeShortage({ list, unloaded: 0 }), ['📋 還缺 2 種、共 15 個（🙋 BOT 不會放）：鵝卵石 12（蓋錯 2）、🙋rail 3']);
+        assert.deepStrictEqual(wrongBlocks.describeShortage({ list: [], unloaded: 4 }), ['📋 藍圖的方塊都蓋好了，不用補貨（另有 4 格沒載入，沒算到）。']);
+
+        const many = Array.from({ length: 30 }, (_, i) => ({ block: `block_number_${i}`, missing: 30 - i, wrong: 0, buildable: false }));
+        logs.length = 0;
+        const messages = wrongBlocks.describeShortage({ list: many, unloaded: 0 }, { maxChars: 120, maxMessages: 2 });
+        assert.strictEqual(messages.length, 2);
+        assert.ok(messages.every((m) => m.length <= 140));
+        assert.match(messages[1], /^📋 （續）/);
+        assert.match(messages[1], /…還有 \d+ 種（看小黑窗）$/);
+        assert.strictEqual(logs.filter((l) => l.includes('📋 🙋')).length, 30);
+    } finally {
+        console.log = origLog;
+    }
+});
+
+test('bp check：私訊吻合度、蓋錯幾格，再列出每種還缺幾個', async () => {
+    const bp = fakeBlueprint([{ pos: new Vec3(1, 0, 0), name: 'glass' }, { pos: new Vec3(2, 0, 0), name: 'glass' }, { pos: new Vec3(3, 0, 0), name: 'sand' }]);
+    bp.counts = { glass: 2, sand: 1 };
+    const saved = { getBlueprint: buildMode.getBlueprint };
+    buildMode.getBlueprint = () => bp;
+    const origLog = console.log;
+    console.log = () => { };
+    try {
+        const replies = [];
+        await handleBuildCommand(fakeBot({ '1,0,0': { name: 'glass' }, '2,0,0': { name: 'dirt' } }), 'check', { reply: (t) => replies.push(t), stopOtherModes: () => { } });
+        assert.deepStrictEqual(replies, [
+            '🔍 全部方塊吻合 1/3（33%）｜蓋錯 1 格（BOT 不拆，bp wrong 看座標）',
+            '📋 還缺 2 種、共 2 個：玻璃 1（蓋錯 1）、沙子 1'
+        ]);
+    } finally {
+        console.log = origLog;
+        Object.assign(buildMode, saved);
+    }
+});

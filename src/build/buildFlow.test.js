@@ -680,6 +680,29 @@ test('全部蓋：沒有要做的就直接結束，不去拿材料', async () =>
     }
 });
 
+test('全部蓋：剛開始先到工地看還缺幾個，只拿缺的（不照藍圖總數拿）', async () => {
+    const { s, remaining, restore } = fakeBuildSite({ cells: [1, 2] });
+    const asked = [];
+    const restoreFetch = override(materials, {
+        fetchMaterial: async (bot, item, count) => { asked.push(count); s.inventory += count; return { ok: true, got: count }; }
+    });
+    const origLog = console.log;
+    const logs = [];
+    console.log = (text) => logs.push(text);
+    try {
+        const replies = await runBuildToEnd(buildBot());
+        assert.deepStrictEqual(asked, [2]);          // 現場只缺 2 個，就拿 2 個
+        assert.deepStrictEqual([...remaining], []);
+        assert.ok(logs.some((t) => t.includes('先看過工地：還要放 音階盒 2')));
+        assert.ok(replies.some((t) => t.startsWith('📊 第 1 輪結束')));  // 先看工地那趟不算一輪
+        assert.ok(!replies.some((t) => t.startsWith('📊 第 2 輪結束')));
+    } finally {
+        console.log = origLog;
+        restoreFetch();
+        restore();
+    }
+});
+
 test('全部蓋：拿不到材料就停下回報', async () => {
     const { restore } = fakeBuildSite({ cells: [1, 2] });
     const restoreFetch = override(materials, { fetchMaterial: async () => ({ ok: false, got: 0, reason: '材料站的 note_block 界伏盒空了' }) });

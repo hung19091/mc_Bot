@@ -326,6 +326,9 @@ function resolveBuildBlocks(bp, options) {
     return { blocks: wanted.filter((b) => bp.counts[b]), unsupported: [], absent: wanted.filter((b) => !bp.counts[b]) };
 }
 
+/** buildRound 回傳：剛開始先到工地看過缺什麼（還沒開始蓋），接著去材料站，不算一輪。 */
+const SURVEYED = 'surveyed';
+
 function buildName(options, blocks) {
     if (options.all) return '全部方塊';
     return blocks.map(displayName).join('、');
@@ -377,7 +380,8 @@ function takeNext(bot, pool) {
 
 /**
  * 全部蓋：一輪一輪做到完成（可以同時蓋好幾種材料）。
- *   1. 剩下要做的格子，身上的材料一個都做不了（或剛開始身上什麼都沒有），就去材料站一趟：背包平均分給還缺的材料；
+ *   0. 剛開始先到工地看一次還缺什麼（不照藍圖總數拿，蓋好的就不拿）；全部蓋好就直接結束
+ *   1. 剩下要做的格子，身上的材料一個都做不了，就去材料站一趟：背包平均分給還缺的材料；
  *      拿不到的材料（沒貨、沒有樣品）私訊主人、先跳過，下一趟再試；一種都沒拿到就停下
  *   2. 到工地（第一輪和傳送後確認安全模式）、比對現場
  *   3. 只做身上有材料的格子，由下往上、由近到遠；某種材料用完就跳過那種，全部做不了就結束這一輪
@@ -431,6 +435,7 @@ async function runBuild(bot, options, isActive, reply) {
             }
             const keepGoing = await buildRound(round);
             if (!keepGoing) return;
+            if (keepGoing === SURVEYED) round -= 1; // 剛開始先看工地那趟不算一輪
         }
     } finally {
         deaths.remove();
@@ -487,7 +492,7 @@ async function runBuild(bot, options, isActive, reply) {
         return { ok: true };
     }
 
-    /** 一輪；回傳 false 代表整個全部蓋結束。 */
+    /** 一輪；回傳 false 代表整個全部蓋結束，SURVEYED 代表剛看過工地、這輪不算。 */
     async function buildRound(round) {
         // 0. 上次 /cgm 沒切回來（斷線重連、被打死）就先切回來：觀察者模式拿不了材料、放不了方塊
         if (spectator.isSpectator(bot)) {
@@ -499,8 +504,8 @@ async function runBuild(bot, options, isActive, reply) {
             }
         }
 
-        // 1. 材料：剩下的格子身上的材料都做不了（剛開始：身上什麼都沒有）才去拿
-        const needTrip = remaining ? remaining.length > 0 && !remaining.some(workable) : carried() === 0;
+        // 1. 材料：剩下的格子身上的材料都做不了才去拿（剛開始還沒看過工地：先去工地看缺什麼，不拿）
+        const needTrip = Boolean(remaining) && remaining.length > 0 && !remaining.some(workable);
         if (needTrip) {
             const material = await restock(round);
             if (!isActive()) return false;
@@ -530,6 +535,13 @@ async function runBuild(bot, options, isActive, reply) {
             return false;
         }
         const pool = job.pool.filter(workable);
+        if (pool.length === 0 && remaining === null) {
+            // 剛開始：看過工地了，身上的材料都用不上 → 照現場還缺的去材料站拿（不算一輪沒做事）
+            remaining = job.pool;
+            const left = blocks.map((b) => [b, remaining.filter((t) => t.block === b && t.action === 'place').length]).filter(([, n]) => n > 0);
+            console.log(`🔍 [建築] 先看過工地：還要放 ${left.map(([b, n]) => `${displayName(b)} ${n}`).join('、') || '0'}，去材料站拿`);
+            return SURVEYED;
+        }
 
         // 3. 由下往上、由近到遠做（身上沒有的材料先跳過）
         let doneThisRound = 0;
