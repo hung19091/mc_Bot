@@ -29,6 +29,7 @@ const { installPanelBridge, reportMsaCode } = require('./src/core/panelBridge');
 const buildMode = require('./src/build/buildMode');
 const testRun = require('./src/task/testRun');
 const { installDamageRetreat } = require('./src/core/damageRetreat');
+const { installAutoEat } = require('./src/core/autoEat');
 const makeItem = require('./src/make/makeItem');
 const { handleAuthError } = require('./src/core/authHelp');
 
@@ -67,6 +68,8 @@ let resumeTaskAfterReconnect = false;
 let resumeBuildAfterReconnect = null;
 // 受傷撤退（config.DAMAGE_RETREAT）；每個 bot 實例各裝一個
 let damageRetreat = null;
+// 自動吃飯（config.AUTO_EAT）；每個 bot 實例各裝一個
+let autoEat = null;
 
 /**
  * 受傷撤退用：停下目前在做的事，回傳原本的模式和恢復它的函式（補滿血後呼叫）。
@@ -116,6 +119,10 @@ function createBotInstance() {
   installFlightTracker(bot);
   installPlayerInputSync(bot);
   damageRetreat = installDamageRetreat(bot, { pauseActivity });
+  // 挖土模式有自己的吃飯步驟、受傷撤退時由撤退流程吃，那時候讓給它們
+  autoEat = installAutoEat(bot, {
+    canEat: () => !fsm.state.isLoopRunning && !(damageRetreat && damageRetreat.isRetreating())
+  });
   installBotEventHandlers(bot);
   return bot;
 }
@@ -199,6 +206,7 @@ function installBotEventHandlers(bot) {
       if (pausedMode === 'mining') resumeLoopAfterReconnect = true;
       damageRetreat.remove();
     }
+    if (autoEat) autoEat.remove();
     // 任務循環綁著舊的 bot，重連後會在新 bot 的 spawn 重新啟動
     if (taskManager.isTaskLoopRunning()) {
       resumeTaskAfterReconnect = true;

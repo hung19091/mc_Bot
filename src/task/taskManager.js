@@ -11,6 +11,7 @@ const { getTaskRules, addPendingSkipRule } = require('./taskRules');
 const { TASK_CONFIG, pause, readTask, createNotices, positionText } = require('./shared');
 const { acceptTask } = require('./accept');
 const { warpHome } = require('./home');
+const { restockFood } = require('../core/autoEat');
 const { runSteps, stopWorkers } = require('./steps');
 const { returnToChests } = require('./borrow');
 const { waitForTaskEnd, waitForPayout, reportResult } = require('./payout');
@@ -309,6 +310,8 @@ async function handleStuck(bot, borrowed, isActive, notices) {
         }
     }
     await warpHome(bot, isActive, { notify: (text) => notifyMaster(bot, text) });
+    if (!isActive()) return;
+    await restockFood(bot, isActive); // 回到基地順便補牛排（夠的話不動）
 }
 
 /**
@@ -482,6 +485,8 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
     }
 
     await warpHome(bot, isActive, { notify: (text) => notifyMaster(bot, text) });
+    if (!isActive()) return;
+    await restockFood(bot, isActive); // 回到基地順便補牛排（夠的話不動）
 }
 
 /**
