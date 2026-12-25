@@ -122,7 +122,8 @@ const items = (bot) => bot.inventory.items();
 const countOf = (bot, name) => items(bot).filter((it) => it.name === name).reduce((sum, it) => sum + it.count, 0);
 const stackSize = (bot, name) => (bot.registry.itemsByName[name] && bot.registry.itemsByName[name].stackSize) || 64;
 const posText = (pos) => `(${pos.x}, ${pos.y}, ${pos.z})`;
-const isAir = (block) => Boolean(block) && /^(cave_|void_)?air$/.test(block.name);
+// 空氣；光源方塊（light，看不見、沒碰撞，放方塊會直接蓋掉）也算
+const isAir = (block) => Boolean(block) && /^((cave_|void_)?air|light)$/.test(block.name);
 const isSolid = (block) => Boolean(block) && block.boundingBox === 'block';
 // 可以當地板放界伏盒的方塊：實心，而且不是箱子、界伏盒、工作台之類（不然會選到箱子上面那格）
 const isFloor = (block) => isSolid(block) && !CONTAINER_NAMES.has(block.name) && !isShulker(block.name)
@@ -1426,6 +1427,9 @@ async function arriveAtStorage(ctx) {
     console.log(`🧭 [分類] 門口：空界伏盒 ${at(ctx.places.shulker)}、原木 ${at(ctx.places.wood)}、工作台 ${at(ctx.places.table)}、`
         + `暫存區 ${at(ctx.places.stash)}、垃圾桶 ${at(ctx.places.trash)}`);
     await recoverPlacedShulkers(ctx);
+    // 之前記成「擋住」的格子，現在空了就重新開放（新物品照順序會先補）
+    const freed = unblockSlots(ctx);
+    if (freed.length > 0) console.log(`🧹 [分類] 之前擋住的第 ${freed.join('、')} 格現在空了，重新開放`);
     return isActive() ? null : 'cancelled';
 }
 

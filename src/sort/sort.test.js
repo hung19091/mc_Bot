@@ -576,3 +576,12 @@ test('slotProblem：說出是哪一格什麼方塊擋住', () => {
     assert.match(sorter.slotProblem(world({ '100,41,200': 'deepslate' }), LAYOUT, base), /箱子位置 \(100, 41, 200\) 有 deepslate/);
     assert.match(sorter.slotProblem(world({ '100,40,199': 'stone' }), LAYOUT, base), /前面站的地方/);
 });
+
+test('slotUsable：光源方塊（light）當空氣，箱子放得下', () => {
+    const base = new Vec3(100, 40, 200);
+    const w = world();
+    const at = w.blockAt;
+    const bot = { blockAt: (pos) => (pos.equals(new Vec3(100, 42, 200)) ? { name: 'light', boundingBox: 'empty', position: pos } : at(pos)) };
+    assert.strictEqual(sorter.slotUsable(bot, LAYOUT, base), true);
+    assert.strictEqual(sorter.slotProblem(bot, LAYOUT, base), null);
+});
