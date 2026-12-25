@@ -201,6 +201,16 @@ function planChain(bot, from, points, index) {
         for (let j = last; j >= next; j--) {
             if (!blinkProblem(bot, cur, points[j])) { best = j; break; }
         }
+        // 比直線更遠的點，拆成 L 形兩段（先橫再直、或先直再橫）到得了的話走 L 形：
+        // 路線斜著鑽進箱子中間的空隙時，斜線會擦到箱子角，先對齊空隙再直直進去就不會
+        const corner = lCorner(bot, cur, points, Math.max(best + 1, next), last);
+        if (corner) {
+            chain.push({ to: corner.mid, j: -1 });
+            chain.push({ to: points[corner.j], j: corner.j });
+            cur = points[corner.j];
+            next = corner.j + 1;
+            continue;
+        }
         if (best < 0) {
             if (chain.length > 0) break;
             const center = new Vec3(Math.floor(cur.x) + 0.5, cur.y, Math.floor(cur.z) + 0.5);
@@ -216,6 +226,23 @@ function planChain(bot, from, points, index) {
     // 結尾只對齊、沒前進的不算
     while (chain.length > 0 && chain[chain.length - 1].j < 0) chain.pop();
     return chain;
+}
+
+/**
+ * 找最遠的路線點 j（from ～ to 之間），從 cur 拆成 L 形兩段（轉角在 (j.x, cur.z) 或 (cur.x, j.z)）兩段都直線過得去。
+ * 找不到回傳 null。
+ * @returns {{mid: Vec3, j: number}|null}
+ */
+function lCorner(bot, cur, points, from, to) {
+    for (let j = to; j >= from; j--) {
+        const p = points[j];
+        if (Math.abs(p.y - cur.y) > 0.01) continue;
+        for (const mid of [new Vec3(p.x, cur.y, cur.z), new Vec3(cur.x, cur.y, p.z)]) {
+            if (mid.distanceTo(cur) < 0.05 || mid.distanceTo(p) < 0.05) continue;
+            if (!blinkProblem(bot, cur, mid) && !blinkProblem(bot, mid, p)) return { mid, j };
+        }
+    }
+    return null;
 }
 
 /**
@@ -301,4 +328,4 @@ async function testBlink(bot) {
 }
 
 module.exports = {
-    planChain, blinkTo, tryBlink, blinkTravel, blinkAlongPoints, testBlink, blinkProblem, blinkEnabled, blinkAllowed, markRejected, BLINK_CONFIG, blinkState: state };
+    planChain, lCorner, blinkTo, tryBlink, blinkTravel, blinkAlongPoints, testBlink, blinkProblem, blinkEnabled, blinkAllowed, markRejected, BLINK_CONFIG, blinkState: state };

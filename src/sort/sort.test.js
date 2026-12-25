@@ -639,3 +639,27 @@ test('planChain：路線要轉彎（沿走道 → 鑽過兩個箱子中間的空
         cur = hop.to;
     }
 });
+
+test('planChain：路線斜著一步鑽進箱子中間的空隙（斜線會擦到箱子角）→ 拆成 L 形，先對齊空隙再直直進去', () => {
+    // 走道 z = 199；z = 200 是一排箱子，只有 x = 106 是空隙；z = 201 是另一邊的走道；z = 198、202 是箱子
+    const blocks = {};
+    for (let x = 95; x <= 115; x++) {
+        if (x !== 106) blocks[`${x},40,200`] = 'chest';
+        blocks[`${x},40,198`] = 'chest';
+        blocks[`${x},40,202`] = 'chest';
+    }
+    const w = world(blocks);
+    const points = [];
+    for (let x = 101; x <= 105; x++) points.push(new Vec3(x + 0.5, 40, 199.5));
+    points.push(new Vec3(106.5, 40, 200.5)); // pathfinder 斜著走一步進空隙
+    for (let x = 106; x >= 102; x--) points.push(new Vec3(x + 0.5, 40, 201.5));
+    const start = new Vec3(100.5, 40, 199.5);
+    const chain = blink.planChain(w, start, points, 0);
+    assert.ok(chain.length > 0);
+    assert.deepStrictEqual([chain[chain.length - 1].to.x, chain[chain.length - 1].to.z], [102.5, 201.5]); // 接到終點
+    let cur = start;
+    for (const hop of chain) {
+        assert.strictEqual(blink.blinkProblem(w, cur, hop.to), null);
+        cur = hop.to;
+    }
+});
