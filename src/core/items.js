@@ -56,12 +56,13 @@ function describeMissingSupplies(bot) {
 }
 
 /**
- * 存倉時要保留在身上的核心物資。
+ * 存倉時要保留在身上的核心物資：鏟子、鎬子、牛排、釣竿、鑽石劍、獄髓劍。
  * @param {string} name
  * @returns {boolean}
  */
 function isProtectedItem(name) {
-    return name.includes('shovel') || name.includes('pickaxe') || name === 'cooked_beef' || name === 'fishing_rod';
+    return name.includes('shovel') || name.includes('pickaxe') || name === 'cooked_beef' || name === 'fishing_rod'
+        || name === 'diamond_sword' || name === 'netherite_sword'; // 好劍留著打怪（木石鐵金劍是廢裝，分類倉儲丟垃圾桶）
 }
 
 // 倉儲區全滿、背包也沒空位時會丟掉雜物，這些東西一定留著（必要物資與貴重物品）。要多留什麼加在這裡。

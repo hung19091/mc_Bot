@@ -75,7 +75,8 @@ test('isJunk／isSortable／supplyKind：廢裝丟、鎬鏟留著、補給品不
     assert.ok(!sorter.isJunk({ name: 'iron_pickaxe' }));   // BOT 自己要用
     assert.ok(!sorter.isJunk({ name: 'diamond_sword' }));
     assert.ok(sorter.isSortable({ name: 'cobblestone' }));
-    assert.ok(sorter.isSortable({ name: 'diamond_sword' }));
+    assert.ok(!sorter.isSortable({ name: 'diamond_sword' }));   // 好劍留在身上
+    assert.ok(!sorter.isSortable({ name: 'netherite_sword' }));
     assert.ok(!sorter.isSortable({ name: 'cooked_beef' }));
     assert.ok(!sorter.isSortable({ name: 'iron_boots' }));
     assert.strictEqual(sorter.supplyKind({ name: 'chest' }), 'chest');
