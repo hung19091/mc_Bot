@@ -417,3 +417,37 @@ test('pickStash：背包太滿時挑疊數最少的整種暫放，湊到空出�
     assert.deepStrictEqual(picked.find((g) => g.name === 'carrot'), { name: 'carrot', count: 97, stacks: 2 });
     assert.deepStrictEqual(sorter.pickStash(bag, 0, sorter.woodNames({ CRAFT_WOOD: 'cherry' })), []);
 });
+
+// ── 佇列區：界伏盒分三種、拆盒的空地、沒有建造權限的提示 ──
+
+test('packedName／isMixedShulker：只裝一種可分類物品的整盒存；混裝、裝廢裝備要拆；空盒是補給', () => {
+    const packed = shulkerItem([['cobblestone', 64], ['cobblestone', 20]]);
+    const mixed = shulkerItem([['cobblestone', 64], ['dirt', 3]], 'red_shulker_box');
+    const junk = shulkerItem([['iron_sword', 1], ['iron_sword', 1]]);
+    const empty = shulkerItem([]);
+    assert.strictEqual(sorter.packedName(packed), 'cobblestone');
+    assert.strictEqual(sorter.isMixedShulker(packed), false);
+    assert.strictEqual(sorter.packedName(mixed), null);
+    assert.strictEqual(sorter.isMixedShulker(mixed), true);
+    assert.strictEqual(sorter.isMixedShulker(junk), true);
+    assert.strictEqual(sorter.isMixedShulker(empty), false);
+    assert.strictEqual(sorter.supplyKind(empty), 'shulker');
+    assert.strictEqual(sorter.packedName({ name: 'dirt', count: 5 }), null);
+});
+
+test('openSpot：找 BOT 旁邊最近、這格和上面空、下面實心的位置；BOT 站的那格不算', () => {
+    const w = world({ '101,40,200': 'stone' });
+    const bot = { blockAt: w.blockAt, entity: { position: new Vec3(100.5, 40, 200.5) } };
+    const spot = sorter.openSpot(bot);
+    assert.ok(spot);
+    assert.ok(!spot.equals(new Vec3(100, 40, 200)) && !spot.equals(new Vec3(101, 40, 200)));
+    assert.strictEqual(spot.y, 40);
+    assert.ok(Math.abs(spot.x - 100) <= 1 && Math.abs(spot.z - 200) <= 1);
+    assert.strictEqual(sorter.openSpot({ blockAt: () => ({ name: 'stone', boundingBox: 'block' }), entity: { position: new Vec3(0.5, 40, 0.5) } }), null);
+});
+
+test('withDenial：放方塊前幾秒伺服器說沒有許可，錯誤就附上，提醒給 BOT 建造權限', () => {
+    const ctx = { bot: { username: 'HIRO_NAGA' }, denial: () => '[領地] 您沒有 HIRO_QQX 的許可在這裡建造。' };
+    assert.match(sorter.withDenial(ctx, '放箱子失敗'), /放箱子失敗。伺服器說：「\[領地\].*」→ 請在領地給 HIRO_NAGA 建造權限/);
+    assert.strictEqual(sorter.withDenial({ bot: {}, denial: () => null }, '放箱子失敗'), '放箱子失敗');
+});

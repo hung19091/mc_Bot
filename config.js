@@ -59,6 +59,9 @@ module.exports = buildConfig({
     // 門口放這些箱子，告示牌寫 SIGN_OWNER 加上 SUPPLY／TRASH_SIGN 的字：
     //   櫻花原木（SUPPLY.wood，放櫻花原木）＋旁邊一個工作台：儲物箱、告示牌 BOT 自己做，做多的、沒用完的木板木棍放回這箱，下次直接拿
     //   空界伏盒、垃圾桶（箱子／漏斗都行）
+    //   暫存區（SUPPLY.stash，全空的箱子）：背包太滿做不了箱子時，BOT 先把幾種東西暫放這裡，分類完拿回來（沒有就暫放原木箱）
+    //   佇列區（QUEUE_SIGN，可以好幾個箱子）：塞雜物（含裝了東西的界伏盒），私訊 sortqueue 讓 BOT 搬出來分類；
+    //     只裝一種的界伏盒整盒放進那種物品的箱子，混裝的在 BOT 旁邊空地放下打開拿出來，拆空的放回空界伏盒箱
     //   （沒放原木箱就照舊從「空箱子」「空告示牌」兩個箱子拿現成的。想換木頭改 CRAFT_WOOD，例如 'oak'，告示牌字也跟著改）
     // 格子：ORIGIN 是第一格箱子的座標（最下層；大箱子是「左半邊」，右半邊在它往 ROW_DIR 一格）。同一排往 ROW_DIR 每 SPACING 格一個
     // （小箱子 SPACING 2 = 中間空 1 格，不然會跟旁邊的合成大箱子；大箱子佔 2 格寬，SPACING 3），一排 PER_ROW 個，
@@ -87,7 +90,8 @@ module.exports = buildConfig({
         PER_ROW: 10,
         ROWS: 10,
         MAX_LAYERS: 3,
-        SUPPLY: { chest: '空箱子', sign: '空告示牌', shulker: '空界伏盒', wood: '櫻花原木' },
+        SUPPLY: { chest: '空箱子', sign: '空告示牌', shulker: '空界伏盒', wood: '櫻花原木', stash: '暫存區' },
+        QUEUE_SIGN: '佇列區',
         CRAFT_WOOD: 'cherry',                // 原木箱的木頭：cherry → 櫻花原木做櫻花木板、櫻花木告示牌
         TRASH_SIGN: '垃圾桶',
         MAP_FILE: 'storage-map.json',
