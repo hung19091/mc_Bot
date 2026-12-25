@@ -585,3 +585,33 @@ test('slotUsable：光源方塊（light）當空氣，箱子放得下', () => {
     assert.strictEqual(sorter.slotUsable(bot, LAYOUT, base), true);
     assert.strictEqual(sorter.slotProblem(bot, LAYOUT, base), null);
 });
+
+test('blinkAlongPoints：起點不在 1 格寬走道正中央，斜線會擦到兩旁箱子 → 先對齊這格正中央，再直衝走道深處', async () => {
+    // 走道 z = 199（x = 101～120），兩旁 z = 198、z = 200 都是箱子；x ≤ 100 是空地（門口）
+    const blocks = {};
+    for (let x = 101; x <= 120; x++) { blocks[`${x},40,198`] = 'chest'; blocks[`${x},40,200`] = 'chest'; }
+    const w = world(blocks);
+    const bot = new EventEmitter();
+    bot.blockAt = w.blockAt;
+    let position = new Vec3(100.5, 40, 199.2); // 偏北 0.3
+    bot.entity = {
+        onGround: true,
+        velocity: new Vec3(0, 0, 0),
+        get position() { return position; },
+        set position(value) { position = value; setImmediate(() => bot.emit('physicsTick')); }
+    };
+    const ticker = setInterval(() => bot.emit('physicsTick'), 1);
+    blink.blinkState.rejected = false;
+    try {
+        const points = [];
+        for (let x = 101; x <= 120; x++) points.push(new Vec3(x + 0.5, 40, 199.5));
+        // 直線斜著過去會擦到箱子
+        assert.match(blink.blinkProblem(bot, position.clone(), points[points.length - 1]), /擋著/);
+        const jump = await blink.blinkAlongPoints(bot, points);
+        assert.strictEqual(jump.count, 1);
+        assert.strictEqual(jump.index, points.length);
+        assert.deepStrictEqual([position.x, position.z], [120.5, 199.5]);
+    } finally {
+        clearInterval(ticker);
+    }
+});

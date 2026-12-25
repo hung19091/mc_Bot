@@ -174,6 +174,22 @@ async function blinkAlongPoints(bot, points) {
             if (!blinkProblem(bot, from, points[j])) { best = j; break; }
         }
         if (best < 0 || from.distanceTo(points[best]) < BLINK_CONFIG.minDistance) {
+            // 直線到不了遠處（例如起點不在 1 格寬走道的正中央，斜線會擦到兩旁箱子的角）：
+            // 找一個中繼點（這格正中央、或路線上的點），先瞬移過去對齊，再直衝遠處
+            const hop = findTwoHop(bot, from, points, index);
+            if (hop) {
+                if (from.distanceTo(hop.mid) > 0.05) {
+                    const first = await blinkTo(bot, hop.mid);
+                    if (first.rejected) return { index, count, rejected: true };
+                    if (!first.ok) return { index, count, reason: first.reason || '瞬移沒成功' };
+                }
+                const second = await blinkTo(bot, points[hop.j]);
+                if (second.rejected) return { index, count, rejected: true };
+                if (!second.ok) return { index, count, reason: second.reason || '瞬移沒成功' };
+                count++;
+                index = hop.j + 1;
+                continue;
+            }
             // 記下為什麼沒瞬移（給 blinkTravel 印出來）：離起點夠遠的第一個路線點被什麼擋住
             const far = points.slice(index).find((p) => from.distanceTo(p) >= BLINK_CONFIG.minDistance);
             const reason = !far ? '剩下的路不到 3 格' : best < 0 || from.distanceTo(points[best]) < BLINK_CONFIG.minDistance ? blinkProblem(bot, from, far) || '直線能到的點都不到 3 格' : null;
@@ -186,6 +202,30 @@ async function blinkAlongPoints(bot, points) {
         index = best + 1;
     }
     return { index, count };
+}
+
+/**
+ * 兩段瞬移：找中繼點 mid，起點能直線到 mid、mid 能直線到路線上離起點至少 minDistance 的點 j（越遠越好）。
+ * 中繼點候選：起點那格的正中央（對齊走道）、路線上起點直線到得了的點。找不到回傳 null。
+ * @returns {{mid: Vec3, j: number}|null}
+ */
+function findTwoHop(bot, from, points, index) {
+    const last = Math.min(points.length - 1, index + BLINK_CONFIG.lookahead);
+    const center = new Vec3(Math.floor(from.x) + 0.5, from.y, Math.floor(from.z) + 0.5);
+    const mids = [];
+    if (!blinkProblem(bot, from, center)) mids.push(center);
+    for (let k = index; k <= last; k++) {
+        if (!blinkProblem(bot, from, points[k])) mids.push(points[k]);
+    }
+    if (mids.length === 0) return null;
+    for (let j = last; j >= index; j--) {
+        if (from.distanceTo(points[j]) < BLINK_CONFIG.minDistance) continue;
+        for (const mid of mids) {
+            if (mid === points[j] || mid.distanceTo(points[j]) < 0.5) continue;
+            if (!blinkProblem(bot, mid, points[j])) return { mid, j };
+        }
+    }
+    return null;
 }
 
 /**
@@ -270,4 +310,5 @@ async function testBlink(bot) {
     return `❌ 附近找不到 ${BLINK_CONFIG.testDistance} 格直線沒擋的平地可以測（${[...new Set(tried)].join('、')}），換個空曠的地方再測`;
 }
 
-module.exports = { blinkTo, tryBlink, blinkTravel, blinkAlongPoints, testBlink, blinkProblem, blinkEnabled, blinkAllowed, markRejected, BLINK_CONFIG, blinkState: state };
+module.exports = {
+    findTwoHop, blinkTo, tryBlink, blinkTravel, blinkAlongPoints, testBlink, blinkProblem, blinkEnabled, blinkAllowed, markRejected, BLINK_CONFIG, blinkState: state };
