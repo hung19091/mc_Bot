@@ -33,7 +33,7 @@ module.exports = {
     // MAKE: { STATION_COMMANDS: [{ cmd: '/warp 你的基地', wait: 7 }, { cmd: '/homes 合成區的home', wait: 7 }] },
 
     // 自動分類倉儲：第一格箱子的座標（填了才會用；門口要放櫻花原木（旁邊放工作台）、空界伏盒、垃圾桶三個告示牌箱子，說明見 config.js 的 SORT）
-    // SORT: { COMMAND: '/homes storage', ORIGIN: [0, 64, 0], FACING: 'north', ROW_DIR: 'east', NEXT_ROW_DIR: 'south' },
+    // SORT: { COMMAND: '/homes storage', SHARD: 37, ORIGIN: [0, 64, 0], FACING: 'north', ROW_DIR: 'east', NEXT_ROW_DIR: 'south' },  // SHARD：倉庫在第幾分流（存倉前不在就 /ts 切過去）
     // 懶人做法：不用寫 SORT.ORIGIN，在倉庫角落用綠寶石方塊排一個 L，私訊 sortsetup（說明見 config.js 的 SORT）
     // 倉庫小的話改 PER_ROW（一排幾個箱子）、ROWS（幾排），倉庫大小算法見 config.js 的 SORT 說明
 

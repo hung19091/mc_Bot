@@ -76,6 +76,7 @@ module.exports = buildConfig({
     SORT: {
         COMMAND: '/homes storage',
         WAIT: 7,                             // 傳送後等幾秒
+        SHARD: null,                         // 倉庫在第幾分流（例如 37）：出發前讀側邊欄，不在就送 /ts 37 切過去再傳送；null 不切
         ORIGIN: null,                        // [x, y, z]（寫在 config.local.js）
         FACING: 'north',                     // east／west／south／north（東西南北也可以）
         ROW_DIR: 'east',

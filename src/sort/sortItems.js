@@ -25,6 +25,7 @@ const { zhName } = require('../core/itemNames');
 const { equipToHand } = require('../task/equipItem');
 const { syncInventory } = require('../task/inventoryCraft');
 const { blinkTravel } = require('../core/blink');
+const { ensureShard } = require('../core/shard');
 const { craftInTable, getLastCraftFailure } = require('../task/tableCraft');
 const { openStationTable } = require('../make/makeItem');
 const { sleep, withTimeout, haltBot, errorMessage, notifyMaster, waitForCondition } = require('../core/utils');
@@ -35,6 +36,7 @@ const { SHULKER_SLOTS, isShulker, shulkerContents, isEmptyShulker, shulkerRoom, 
 const SORT_DEFAULTS = {
     COMMAND: '/homes storage',
     WAIT: 7,
+    SHARD: null,             // 倉庫在第幾分流（例如 37）：出發前讀側邊欄，不在就 /ts 37 切過去；null 不管
     ORIGIN: null,
     FACING: 'north',
     ROW_DIR: 'east',
@@ -939,6 +941,9 @@ async function sortInventory(bot, isActive) {
     const pickaxe = await ensurePickaxe(bot, isActive);
     if (pickaxe) return { ok: false, reason: pickaxe };
 
+    const shard = await ensureShard(bot, s.SHARD, isActive, { label: '分類' });
+    if (!shard.ok) return { ok: false, reason: shard.reason };
+
     console.log(`🌀 [分類] 到地下倉儲區：${s.COMMAND}`);
     bot.chat(s.COMMAND);
     await sleep(s.WAIT * 1000);
@@ -1004,6 +1009,9 @@ async function setupFromCorner(bot, isActive, limit = {}) {
     } catch (err) {
         return `❌ ${errorMessage(err)}`;
     }
+
+    const shard = await ensureShard(bot, base.SHARD, isActive, { label: '分類設定' });
+    if (!shard.ok) return shard.reason === 'cancelled' ? '已停止' : `❌ ${shard.reason}`;
 
     console.log(`🌀 [分類設定] 到地下倉儲區找 L 型：${base.COMMAND}`);
     bot.chat(base.COMMAND);
