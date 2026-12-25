@@ -63,3 +63,12 @@ test('warpHome：停下就不再重送、不通知', async () => {
     assert.strictEqual(bot.chats.length, 1);
     assert.deepStrictEqual(notes, []);
 });
+
+test('warpHome：/homes 回「傳送到 storage。」也算到了（本來就在那裡，沒移動）', async () => {
+    const bot = createBot((b) => b.emit('messagestr', '傳送到 storage。', 'system'));
+    assert.strictEqual(await warpHome(bot, () => true, { command: '/homes storage', timing: FAST }), true);
+    assert.strictEqual(bot.chats.length, 1);
+    // 玩家聊天裡提到「傳送到」不算
+    const chat = createBot((b) => b.emit('messagestr', '[閒聊] <某人> 傳送到哪', 'system'));
+    assert.strictEqual(await warpHome(chat, () => true, { command: '/homes storage', timing: { ...FAST, attempts: 1 } }), false);
+});

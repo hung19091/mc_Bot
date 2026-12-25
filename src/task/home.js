@@ -9,8 +9,9 @@ const HOME_CONFIG = {
     attempts: 3,            // 最多送幾次指令
     arriveWaitMs: 20000,    // 每次送出後最多等多久（廢土的傳送常要 10 秒左右）
     settleMs: 2000,         // 到了之後再等一下讓區塊載入
-    movedDistance: 8,       // 被拉到這麼遠以外也算到了（/homes 之類的訊息可能不是「已抵達」）
-    arrivedPattern: /已抵達/
+    movedDistance: 8,       // 被拉到這麼遠以外也算到了
+    // /warp 回「已抵達 公共傳送點…」，/homes 回「傳送到 storage。」（本來就在那裡時也沒移動，只能靠這句）
+    arrivedPattern: /已抵達|^傳送到/
 };
 
 /**
@@ -59,7 +60,7 @@ async function sendAndWait(bot, command, settings, isActive, replies) {
         // 只看系統訊息，排除私訊（含 ->）和玩家聊天
         if (!text || (position && position !== 'system') || text.includes(' -> ')) return;
         replies.push(text);
-        if (settings.arrivedPattern.test(text)) arrived = '收到已抵達';
+        if (settings.arrivedPattern.test(text)) arrived = `收到「${text.slice(0, 20)}」`;
     };
     const onForcedMove = () => {
         if (bot.entity.position.distanceTo(start) >= settings.movedDistance) arrived = arrived || '被傳送到別處';
