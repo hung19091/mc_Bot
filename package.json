@@ -5,6 +5,8 @@
   },
   "scripts": {
     "start": "node index.js",
-    "test": "node --require ./tools/test-setup/useTestConfig.cjs --test --test-isolation=none"
+    "test": "node tools/test-setup/runTests.cjs",
+    "test:parallel": "node tools/test-setup/runTests.cjs --parallel",
+    "test:serial": "node tools/test-setup/runTests.cjs --serial"
   }
 }
