@@ -4,8 +4,8 @@
 // L 型怎麼看：
 //   - 轉角那格 = 倉庫的角落；長的那一邊 = 一排大箱子延伸的方向（ROW_DIR），短的那一邊 = 一排一排往後的方向（NEXT_ROW_DIR）
 //   - 箱子背對 L、正面朝 L 裡面（FACING = NEXT_ROW_DIR），BOT 站在箱子前面的走道操作
-//   - L 擺在地板上（像兩道矮牆）：第一個大箱子左半邊在轉角斜對面那格（L 裡面）
-//   - L 嵌在地板裡（把地板換成綠寶石方塊）：第一個大箱子左半邊就放在轉角那格上面
+//   - L 擺在地板上（像兩道矮牆）：第一個箱子（大箱子是左半邊）在轉角斜對面那格（L 裡面）
+//   - L 嵌在地板裡（把地板換成綠寶石方塊）：第一個箱子就放在轉角那格上面
 const { Vec3 } = require('vec3');
 const map = require('./sortMap');
 
@@ -71,8 +71,8 @@ function measure(bot, origin, dir, layers) {
     return n;
 }
 
-/** 可用長度 length 格放得下幾個（每個佔 2 格：大箱子兩半，或箱子 + 前面的走道），每隔 spacing 一個。 */
-const fitCount = (length, spacing) => (length >= 2 ? Math.floor((length - 2) / spacing) + 1 : 0);
+/** 可用長度 length 格放得下幾個（每個佔 size 格：小箱子 1、大箱子兩半 2、箱子 + 前面的走道 2），每隔 spacing 一個。 */
+const fitCount = (length, spacing, size = 2) => (length >= size ? Math.floor((length - size) / spacing) + 1 : 0);
 
 /**
  * 從 L 型算出倉儲格子設定。
@@ -92,20 +92,22 @@ function layoutFromCorner(bot, positions, s, limit = {}) {
     // 嵌在地板裡：L 裡面同一層是地板（實心），轉角上面是空的 → 箱子放在 L 上面
     const embedded = isSolid(bot.blockAt(inside)) && isAir(bot.blockAt(corner.offset(0, 1, 0)));
     const origin = embedded ? corner.offset(0, 1, 0) : inside;
+    const double = s.CHEST === 'double';
+    const chestText = double ? '大箱子' : '箱子';
     if (!columnFree(bot, origin, s.MAX_LAYERS)) {
-        return { problem: `第一個大箱子的位置 ${fmt(origin)} 放不了（腳下要實心、上面 ${s.MAX_LAYERS} 格要空著）` };
+        return { problem: `第一個${chestText}的位置 ${fmt(origin)} 放不了（腳下要實心、上面 ${s.MAX_LAYERS} 格要空著）` };
     }
     const width = measure(bot, origin, row, s.MAX_LAYERS);
     const depth = measure(bot, origin, next, s.MAX_LAYERS);
-    let perRow = fitCount(width, s.SPACING);
+    let perRow = fitCount(width, s.SPACING, double ? 2 : 1);
     let rows = fitCount(depth, s.ROW_SPACING);
-    if (perRow < 1) return { problem: `從 ${fmt(origin)} 往${ZH_DIR[row]}只有 ${width} 格空地，放不下一個大箱子（要 2 格）` };
+    if (perRow < 1) return { problem: `從 ${fmt(origin)} 往${ZH_DIR[row]}只有 ${width} 格空地，放不下一個大箱子（要 2 格）` }; // 小箱子 width ≥ 1 一定放得下
     if (rows < 1) return { problem: `從 ${fmt(origin)} 往${ZH_DIR[next]}只有 ${depth} 格空地，放不下箱子加走道（要 2 格）` };
     if (limit.perRow > 0) perRow = Math.min(perRow, limit.perRow);
     if (limit.rows > 0) rows = Math.min(rows, limit.rows);
     const layout = { ORIGIN: [origin.x, origin.y, origin.z], FACING: next, ROW_DIR: row, NEXT_ROW_DIR: next, PER_ROW: perRow, ROWS: rows };
     const info = `L 型轉角 ${fmt(corner)}（${embedded ? '嵌在地板裡' : '擺在地板上'}），長邊往${ZH_DIR[row]}＝一排的方向，短邊往${ZH_DIR[next]}＝換排的方向；`
-        + `第一個大箱子左半邊 ${fmt(origin)}，箱子正面朝${ZH_DIR[next]}；`
+        + `第一個${double ? '大箱子左半邊' : '箱子'} ${fmt(origin)}，箱子正面朝${ZH_DIR[next]}；`
         + `量到空地 往${ZH_DIR[row]} ${width} 格、往${ZH_DIR[next]} ${depth} 格 → 一排 ${perRow} 個、${rows} 排，共 ${perRow * rows} 種物品`;
     return { layout, info };
 }

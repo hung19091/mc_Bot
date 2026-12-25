@@ -52,23 +52,26 @@ module.exports = buildConfig({
 
     // 自動分類倉儲（任務存倉、私訊 storage 都走這套；沒設定格子（ORIGIN 沒填、也沒 sortsetup）就照舊回基地塞「倉儲區」箱子）：
     // 送 COMMAND 到地下倉儲區 → 廢裝備（皮鐵金鎖鏈盔甲、木石鐵金的劍斧鋤）丟垃圾桶 → 其他每種物品裝進界伏盒，
-    // 放進那種物品專屬的大箱子。新物品 BOT 自己在下一個空格子放大箱子（一次用 2 個儲物箱）、左半邊正面貼告示牌；
-    // 大箱子滿了往上疊到 MAX_LAYERS 層，疊滿私訊主人該清理了。哪種物品在哪一格記在 MAP_FILE（BOT 自己寫，不進 git）。
+    // 放進那種物品專屬的箱子。新物品 BOT 自己在下一個空格子放箱子、正面貼告示牌；
+    // 箱子滿了往上疊到 MAX_LAYERS 層，疊滿私訊主人該清理了。哪種物品在哪一格記在 MAP_FILE（BOT 自己寫，不進 git）。
+    // CHEST：每格放小箱子（'single'，預設）或大箱子（'double'，一次用 2 個儲物箱，SPACING 要改 3）。
+    //   小箱子裝 27 個界伏盒（約 4.7 萬個物品），疊 3 層 81 個；大部分物資一個小箱子都裝不滿，用小箱子倉庫小很多
     // 門口放這些箱子，告示牌寫 SIGN_OWNER 加上 SUPPLY／TRASH_SIGN 的字：
     //   櫻花原木（SUPPLY.wood，放櫻花原木）＋旁邊一個工作台：儲物箱、告示牌 BOT 自己做，做多的、沒用完的木板木棍放回這箱，下次直接拿
     //   空界伏盒、垃圾桶（箱子／漏斗都行）
     //   （沒放原木箱就照舊從「空箱子」「空告示牌」兩個箱子拿現成的。想換木頭改 CRAFT_WOOD，例如 'oak'，告示牌字也跟著改）
-    // 格子：ORIGIN 是第一格大箱子「左半邊」的座標（最下層），右半邊在它往 ROW_DIR 一格。同一排往 ROW_DIR 每 SPACING 格一個
-    // （大箱子佔 2 格寬，SPACING 3 就是中間空 1 格），一排 PER_ROW 個，滿了往 NEXT_ROW_DIR 隔 ROW_SPACING 格開下一排。
-    // 箱子正面朝 FACING，BOT 站左半邊正面那格操作，正面那格的左右要空著（界伏盒放那裡打開裝東西）。
+    // 格子：ORIGIN 是第一格箱子的座標（最下層；大箱子是「左半邊」，右半邊在它往 ROW_DIR 一格）。同一排往 ROW_DIR 每 SPACING 格一個
+    // （小箱子 SPACING 2 = 中間空 1 格，不然會跟旁邊的合成大箱子；大箱子佔 2 格寬，SPACING 3），一排 PER_ROW 個，
+    // 滿了往 NEXT_ROW_DIR 隔 ROW_SPACING 格開下一排（2 = 一排箱子、一排走道）。
+    // 箱子正面朝 FACING，BOT 站在箱子（左半邊）正面那格操作，正面那格的左右要空著（界伏盒放那裡打開裝東西）。
     // 倉庫要挖多大（地板到天花板中間）：
-    //   寬（ROW_DIR 方向）= (PER_ROW - 1) × SPACING + 2；深（NEXT_ROW_DIR 方向，含第一排前面的走道）= (ROWS - 1) × ROW_SPACING + 2；
-    //   高 = MAX_LAYERS 格（疊 3 層就要 3 格高的空氣）。預設 10 × 10 格 → 寬 29、深 29、高 3，放得下 100 種物品，
-    //   每種最多 3 層大箱子 = 162 個界伏盒。倉庫小就把 PER_ROW、ROWS 改小（例如 6 × 4 → 寬 17、深 11，24 種）。
+    //   寬（ROW_DIR 方向）= (PER_ROW - 1) × SPACING + 1（大箱子 + 2）；深（NEXT_ROW_DIR 方向，含第一排前面的走道）= (ROWS - 1) × ROW_SPACING + 2；
+    //   高 = MAX_LAYERS 格（疊 3 層就要 3 格高的空氣）。預設小箱子 10 × 10 格 → 寬 19、深 20、高 3，放得下 100 種物品，
+    //   每種最多 3 層 = 81 個界伏盒。倉庫小就把 PER_ROW、ROWS 改小（例如 6 × 4 → 寬 11、深 8，24 種）。
     // 出發前身上沒有鎬子（敲界伏盒用）會先回基地裝備區拿一把
     // 懶人設定（不用填 ORIGIN、方向）：在倉庫角落用 CORNER_BLOCK（預設綠寶石方塊）排一個 L，私訊 sortsetup。
     //   長邊＝一排箱子延伸的方向、短邊＝一排一排往後的方向，箱子背對 L、正面朝 L 裡面；
-    //   L 擺在地板上 → 第一個大箱子在轉角斜對面那格；L 嵌在地板裡 → 第一個大箱子在轉角上面。
+    //   L 擺在地板上 → 第一個箱子在轉角斜對面那格；L 嵌在地板裡 → 第一個箱子在轉角上面。
     //   BOT 會量空地自己決定一排幾個、幾排（sortsetup 6 4 可以限制最多 6 個 × 4 排），結果記在 MAP_FILE。config 填了 ORIGIN 就照 config
     SORT: {
         COMMAND: '/homes storage',
@@ -77,8 +80,9 @@ module.exports = buildConfig({
         FACING: 'north',                     // east／west／south／north（東西南北也可以）
         ROW_DIR: 'east',
         NEXT_ROW_DIR: 'south',
-        SPACING: 3,                          // 大箱子 2 格寬 + 空 1 格（至少 2）
-        ROW_SPACING: 3,
+        CHEST: 'single',                     // 'single' 小箱子；'double' 大箱子（SPACING 改 3）
+        SPACING: 2,                          // 小箱子 1 格 + 空 1 格（至少 2）
+        ROW_SPACING: 2,                      // 一排箱子、一排走道（至少 2）
         PER_ROW: 10,
         ROWS: 10,
         MAX_LAYERS: 3,

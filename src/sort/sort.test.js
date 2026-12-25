@@ -9,7 +9,9 @@ const sortMap = require('./sortMap');
 const shulker = require('./shulker');
 const sorter = require('./sortItems');
 
-const LAYOUT = { ...sorter.SORT_DEFAULTS, ORIGIN: [100, 40, 200], FACING: 'north', ROW_DIR: 'east', NEXT_ROW_DIR: 'south', SPACING: 2, ROW_SPACING: 3, PER_ROW: 3, ROWS: 2 };
+const LAYOUT_SINGLE = { ...sorter.SORT_DEFAULTS, ORIGIN: [100, 40, 200], FACING: 'north', ROW_DIR: 'east', NEXT_ROW_DIR: 'south', SPACING: 2, ROW_SPACING: 3, PER_ROW: 3, ROWS: 2 };
+
+const LAYOUT = LAYOUT_SINGLE;
 
 /** 1.20.4 界伏盒物品的 NBT：contents = [['cobblestone', 64], ...]。 */
 function shulkerItem(contents, name = 'shulker_box') {
@@ -117,6 +119,7 @@ test('shulkerSpot：先放正面那格的東邊，擋住換西邊，再擋換正
 
 test('slotUsable：大箱子另一半（往東一格）那疊也要空、腳下實心；旁邊本來有箱子沒關係', () => {
     const base = new Vec3(100, 40, 200);
+    const LAYOUT = { ...LAYOUT_SINGLE, CHEST: 'double' };
     assert.deepStrictEqual(sorter.partnerOf(LAYOUT, base), new Vec3(101, 40, 200));
     assert.strictEqual(sorter.slotUsable(world({ '101,41,200': 'dirt' }), LAYOUT, base), false); // 右半邊第二層擋住
     const hole = world();
@@ -266,7 +269,7 @@ test('analyzeL：找到轉角，長邊是一排的方向、短邊是換排的方
 });
 
 test('layoutFromCorner：L 擺在地板上 → 第一個箱子在轉角斜對面；嵌在地板裡 → 在轉角上面；量空地算一排幾個、幾排', () => {
-    const s = { ...sorter.SORT_DEFAULTS, SPACING: 3, ROW_SPACING: 3, MAX_LAYERS: 3 };
+    const s = { ...sorter.SORT_DEFAULTS, CHEST: 'double', SPACING: 3, ROW_SPACING: 3, MAX_LAYERS: 3 };
     // 往東 x=1..17 空著（x=18 有牆）→ 17 格 → (17-2)/3+1 = 6 個；往南 z=1..11（z=12 有牆）→ 11 格 → 4 排
     const walls = {};
     for (let z = -5; z <= 30; z++) walls[`18,${z}`] = true;
@@ -284,8 +287,31 @@ test('layoutFromCorner：L 擺在地板上 → 第一個箱子在轉角斜對面
     assert.deepStrictEqual([limited.layout.PER_ROW, limited.layout.ROWS], [2, 4]);
 });
 
-test('fitCount：每個佔 2 格、每隔 spacing 一個', () => {
+test('fitCount：每個佔 2 格（小箱子 1 格）、每隔 spacing 一個', () => {
     assert.deepStrictEqual([0, 1, 2, 4, 5, 29].map((n) => corner.fitCount(n, 3)), [0, 0, 1, 1, 2, 10]);
+    assert.deepStrictEqual([0, 1, 2, 3, 19].map((n) => corner.fitCount(n, 2, 1)), [0, 1, 1, 2, 10]);
+});
+
+test('小箱子模式（預設）：只看自己那疊，旁邊那格擋住沒關係；設定檢查 CHEST 要寫對', () => {
+    assert.strictEqual(sorter.SORT_DEFAULTS.CHEST, 'single');
+    assert.ok(!sorter.useDouble(sorter.SORT_DEFAULTS));
+    const base = new Vec3(100, 40, 200);
+    assert.strictEqual(sorter.slotUsable(world({ '101,41,200': 'dirt' }), LAYOUT_SINGLE, base), true);
+    assert.strictEqual(sorter.slotUsable(world({ '100,41,200': 'dirt' }), LAYOUT_SINGLE, base), false);
+    assert.strictEqual(sortMap.layoutProblem({ ...LAYOUT_SINGLE, CHEST: 'double' }), null);
+    assert.match(sortMap.layoutProblem({ ...LAYOUT_SINGLE, CHEST: 'big' }), /CHEST/);
+    assert.match(sortMap.layoutProblem({ ...LAYOUT_SINGLE, SPACING: 1 }), /合成大箱子/);
+});
+
+test('layoutFromCorner：小箱子每個佔 1 格寬、一排箱子一排走道', () => {
+    const s = { ...sorter.SORT_DEFAULTS, MAX_LAYERS: 3 };
+    // 往東 x=1..19（x=20 有牆）→ 19 格 → (19-1)/2+1 = 10 個；往南 z=1..20（z=21 有牆）→ 20 格 → (20-2)/2+1 = 10 排
+    const walls = {};
+    for (let z = -5; z <= 30; z++) walls[`20,${z}`] = true;
+    for (let x = -5; x <= 30; x++) walls[`${x},21`] = true;
+    const result = corner.layoutFromCorner(cornerWorld(lShape(40), { walls }), lShape(40), s);
+    assert.deepStrictEqual([result.layout.PER_ROW, result.layout.ROWS], [10, 10]);
+    assert.doesNotMatch(result.info, /大箱子/);
 });
 
 // ── 原木箱 + 工作台自己做儲物箱、告示牌 ──

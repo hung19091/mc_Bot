@@ -1,5 +1,6 @@
 // 自動分類倉儲：帶著身上的雜物 /homes storage 到地下倉儲區，廢裝備丟垃圾桶，其他每種物品裝進界伏盒、
 // 放進那種物品專屬的箱子（倉儲清單 storage-map.json 記在哪一格）。
+// 每格預設是小箱子（SORT.CHEST 'single'，27 個界伏盒，疊 3 層 81 個），改 'double' 每格放大箱子。
 //
 // 流程（每種物品）：
 //   清單裡沒有 → 門口補給箱拿儲物箱、告示牌 → 走到下一個空格子放箱子、正面貼告示牌（物品名稱）→ 記進清單
@@ -38,8 +39,9 @@ const SORT_DEFAULTS = {
     FACING: 'north',
     ROW_DIR: 'east',
     NEXT_ROW_DIR: 'south',
-    SPACING: 3,              // 大箱子佔 2 格寬，再空 1 格
-    ROW_SPACING: 3,
+    CHEST: 'single',         // 每格放小箱子；'double' 放大箱子（佔 2 格寬，SPACING 建議 3）
+    SPACING: 2,              // 小箱子 1 格 + 空 1 格（隔開才不會跟旁邊的合成大箱子）
+    ROW_SPACING: 2,          // 一排箱子、一排走道
     PER_ROW: 10,
     ROWS: 10,
     MAX_LAYERS: 3,
@@ -459,17 +461,19 @@ async function returnWood(ctx) {
 
 /** 大箱子的另一半：base 往 ROW_DIR 一格。 */
 const partnerOf = (s, base) => base.plus(map.dirVec(s.ROW_DIR));
+/** 新格子放大箱子嗎（SORT.CHEST 'double'）；預設小箱子。 */
+const useDouble = (s) => s.CHEST === 'double';
 
 /**
- * 這格能不能用：大箱子兩半那兩疊（各 MAX_LAYERS 格高）是空氣、下面是實心；正面站的那格能站。null 代表區塊沒載入。
- * 旁邊本來有箱子沒關係：左半邊蹲著放（不會跟旁邊的合併），右半邊蹲著點左半邊的側面放（只會跟左半邊合併）。
+ * 這格能不能用：箱子那疊（大箱子是兩半那兩疊，各 MAX_LAYERS 格高）是空氣、下面是實心；正面站的那格能站。null 代表區塊沒載入。
+ * 旁邊本來有箱子沒關係：都是蹲著放（不會跟旁邊的合併）；大箱子右半邊蹲著點左半邊的側面放（只會跟左半邊合併）。
  */
 function slotUsable(bot, s, base) {
     const front = map.frontOf(s, base);
-    const partner = partnerOf(s, base);
+    const bases = useDouble(s) ? [base, partnerOf(s, base)] : [base];
     const columns = [];
-    for (let i = 0; i < s.MAX_LAYERS; i++) columns.push(base.offset(0, i, 0), partner.offset(0, i, 0));
-    const floors = [base.offset(0, -1, 0), partner.offset(0, -1, 0), front.offset(0, -1, 0)];
+    for (let i = 0; i < s.MAX_LAYERS; i++) columns.push(...bases.map((b) => b.offset(0, i, 0)));
+    const floors = [...bases.map((b) => b.offset(0, -1, 0)), front.offset(0, -1, 0)];
     if ([...columns, ...floors, front, front.offset(0, 1, 0)].some((pos) => !bot.blockAt(pos))) return null;
     return floors.every((pos) => isSolid(bot.blockAt(pos)))
         && !isSolid(bot.blockAt(front)) && isAir(bot.blockAt(front.offset(0, 1, 0)))
@@ -510,6 +514,22 @@ async function placeDoubleChest(ctx, a, ref, face) {
     return doubleProblem(bot, a, b);
 }
 
+/** 蹲著點 ref 的 face 放一個小箱子，確認放好、沒跟旁邊的合成大箱子。回傳 null 代表成功，不然回傳原因。 */
+async function placeSingleChest(ctx, pos, ref, face) {
+    const { bot } = ctx;
+    try {
+        await placeItem(bot, items(bot).find((it) => it.name === 'chest'), ref, face);
+    } catch (err) {
+        return `在 ${posText(pos)} 放箱子失敗：${errorMessage(err)}`;
+    }
+    const block = bot.blockAt(pos);
+    if (!block || block.name !== 'chest') return `在 ${posText(pos)} 放箱子失敗（放完那格是 ${block ? block.name : '?'}）`;
+    if (typeof block.getProperties === 'function' && block.getProperties().type !== 'single') {
+        return `${posText(pos)} 的箱子跟旁邊的合成大箱子了（左右要隔開，SORT.SPACING 至少 2），請敲掉再試`;
+    }
+    return null;
+}
+
 /** 第一次存這種物品：找下一個空格子，放箱子、貼告示牌，記進清單。 */
 async function createSlot(ctx, name) {
     const { bot, s } = ctx;
@@ -530,15 +550,17 @@ async function createSlot(ctx, name) {
         }
         if (bot.entity.position.distanceTo(front.offset(0.5, 0, 0.5)) > 1.5) return { stop: `走不到第 ${index} 格箱子前面 ${posText(front)}` };
 
-        const failed = await placeDoubleChest(ctx, base, bot.blockAt(base.offset(0, -1, 0)), UP);
+        const double = useDouble(s);
+        const floor = bot.blockAt(base.offset(0, -1, 0));
+        const failed = double ? await placeDoubleChest(ctx, base, floor, UP) : await placeSingleChest(ctx, base, floor, UP);
         if (failed) {
             ctx.alert(`🚨 分類倉儲：${failed}`);
             return { stop: failed };
         }
-        console.log(`📦 [分類] 新物品 ${zhName(name)}：第 ${index} 格 ${posText(base)} 放了大箱子`);
+        console.log(`📦 [分類] 新物品 ${zhName(name)}：第 ${index} 格 ${posText(base)} 放了${double ? '大箱子' : '箱子'}`);
         await placeSign(ctx, base, name);
 
-        const entry = { slot: index, pos: [base.x, base.y, base.z], layers: 1, partial: false, double: true, zh: zhName(name) };
+        const entry = { slot: index, pos: [base.x, base.y, base.z], layers: 1, partial: false, double, zh: zhName(name) };
         ctx.map.items[name] = entry;
         save(ctx);
         return { entry };
@@ -735,13 +757,9 @@ async function addLayer(ctx, entry, name) {
             return failed;
         }
     } else {
-        // 舊清單的單箱格子：照舊疊單箱
-        try {
-            await placeItem(bot, items(bot).find((it) => it.name === 'chest'), below, UP);
-        } catch (err) {
-            return `疊箱子失敗：${errorMessage(err)}`;
-        }
-        if (!bot.blockAt(pos) || bot.blockAt(pos).name !== 'chest') return `疊箱子失敗（${posText(pos)} 是 ${bot.blockAt(pos) ? bot.blockAt(pos).name : '?'}）`;
+        // 小箱子格子：疊小箱子
+        const failed = await placeSingleChest(ctx, pos, below, UP);
+        if (failed) return `疊箱子失敗：${failed}`;
     }
     entry.layers += 1;
     save(ctx);
@@ -820,7 +838,7 @@ async function sortOneRounds(ctx, name) {
         if (countOf(bot, name) === 0 && shulkersWith(bot, name) === 0) break;
         let entry = ctx.map.items[name];
         if (!entry) {
-            const lack = await ensureSupply(ctx, { chest: 2, sign: 1 });
+            const lack = await ensureSupply(ctx, { chest: useDouble(ctx.s) ? 2 : 1, sign: 1 });
             if (lack) return lack;
             const created = await createSlot(ctx, name);
             if (created.stop) return created;
@@ -1017,5 +1035,5 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 }
 
 module.exports = {
-    setupFromCorner, partnerOf, doubleProblem, sortInventory, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
+    setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
     woodNeed, woodNames, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
