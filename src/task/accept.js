@@ -253,22 +253,27 @@ async function acceptTask(bot, isActive, notices, { storeItems } = {}) {
     await freeHand(bot, isActive, storeItems);
     if (!isActive()) return;
 
-    // 腳下是樓梯、半磚之類：先換到普通地板（點這種方塊伺服器可能不認）
+    // 腳下是樓梯、半磚之類，代表不在平常接任務的地方（例如剛登入停在上次的位置、回家傳送沒成功）：直接回基地
     const floor = findFloor(bot);
-    if (TASK_CONFIG.acceptRelocate && floor && !isFullCube(floor)) await moveToPlainFloor(bot, isActive, `腳下是 ${floor.name}`);
+    let warped = false;
+    if (TASK_CONFIG.acceptRelocate && floor && !isFullCube(floor) && config.TASK_HOME_COMMAND) {
+        console.log(`🏠 [任務] 腳下是 ${floor.name}，不像在基地，先回基地再接`);
+        await warpHome(bot, isActive, { label: '回基地接任務', timing: TASK_CONFIG.acceptHomeTiming });
+        warped = true;
+    }
     if (!isActive()) return;
 
     let result = await tryAccept(bot, isActive, notices);
-    // 點了沒反應：原地每分鐘重試不會變好，先換到旁邊的地板，再不行回基地
+    // 點了沒反應：原地每分鐘重試不會變好，先回基地（剛回過就不用），再不行換到旁邊的普通地板
     if (result === 'failed' && TASK_CONFIG.acceptRelocate && isActive()) {
-        if (await moveToPlainFloor(bot, isActive, '點了接不到')) result = await tryAccept(bot, isActive, notices);
-        if (result === 'failed' && config.TASK_HOME_COMMAND && isActive()) {
+        if (!warped && config.TASK_HOME_COMMAND) {
             await warpHome(bot, isActive, { label: '接不到任務，回基地再試', timing: TASK_CONFIG.acceptHomeTiming });
             if (isActive()) result = await tryAccept(bot, isActive, notices);
         }
+        if (result === 'failed' && isActive() && await moveToPlainFloor(bot, isActive, '點了接不到')) result = await tryAccept(bot, isActive, notices);
     }
     if (result === 'accepted' || !isActive()) return;
-    notices.once('accept:failed', `接不到任務（換了位置、回基地都點過了，現在在 ${positionText(bot)}），之後每分鐘再試一次。`);
+    notices.once('accept:failed', `接不到任務（回基地、換位置都點過了，現在在 ${positionText(bot)}），之後每分鐘再試一次。`);
     await pause(TASK_CONFIG.acceptRetryCooldownMs, isActive);
 }
 

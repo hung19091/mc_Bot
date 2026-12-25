@@ -127,3 +127,31 @@ test('接任務：點了接不到、旁邊也沒地板可換 → 回基地再點
         Object.assign(TASK_CONFIG, saved);
     }
 });
+
+test('接任務：腳下是樓梯（不像在基地）就先回基地再點，不用先點一輪', async () => {
+    const config = require('../../config');
+    const { EventEmitter } = require('events');
+    const saved = { ...TASK_CONFIG };
+    Object.assign(TASK_CONFIG, { acceptAttempts: 1, acceptVerifyMs: 10, acceptRetryCooldownMs: 10, acceptRelocate: true, acceptHomeTiming: { attempts: 1, arriveWaitMs: 50, settleMs: 0 } });
+    try {
+        const bot = createBot(['oak_log', null]);
+        const events = new EventEmitter();
+        Object.assign(bot, { on: events.on.bind(events), emit: events.emit.bind(events), removeListener: events.removeListener.bind(events) });
+        let onStairs = true;
+        bot.blockAt = (p) => (onStairs
+            ? { name: 'nether_brick_stairs', boundingBox: 'block', hardness: 2, shapes: [[0, 0, 0, 1, 0.5, 1], [0, 0.5, 0.5, 1, 1, 1]], position: p }
+            : { name: 'stone', boundingBox: 'block', hardness: 1.5, position: p });
+        const order = [];
+        bot._client.write = () => { order.push('click'); bot.clicks += 0.5; };
+        bot.chat = (text) => {
+            order.push(text);
+            onStairs = false;
+            setTimeout(() => bot.emit('messagestr', '[系統] 已抵達 公共傳送點', 'system'), 5);
+        };
+        await acceptTask(bot, () => true, createNotices(bot));
+        assert.strictEqual(order[0], config.TASK_HOME_COMMAND); // 先回基地
+        assert.strictEqual(order.filter((x) => x === config.TASK_HOME_COMMAND).length, 1); // 點了沒反應也不再回一次
+    } finally {
+        Object.assign(TASK_CONFIG, saved);
+    }
+});
