@@ -73,7 +73,6 @@ const SORT_TIMING = {
     pickaxeMinDurability: 20,  // 鎬子剩下耐久少於這個就先去裝備區換一把（敲一次界伏盒用 1）
     tableSearchDistance: 8,    // 原木箱旁邊的工作台：離 BOT（站在門口）多遠內算數
     queueMaxRounds: 300,
-    carriedMaxRounds: 20,      // 一般存倉：拆盒 → 分類最多幾輪
     maxSignFixes: 10,          // 每趟收尾最多補貼幾個沒貼到的告示牌       // sortqueue 最多來回幾輪（防止卡在迴圈）
     denialWindowMs: 5000,      // 放方塊失敗前幾秒內伺服器說「沒有許可」就附在錯誤裡
     workSlots: 4               // 分類要空的背包格數（做箱子、告示牌的原木木板木棍，放儲物箱、告示牌、界伏盒）
@@ -1193,22 +1192,15 @@ async function ensurePickaxe(bot, isActive) {
 async function sortInventory(bot, isActive) {
     return withTrip(bot, isActive, async (ctx) => {
         await moveOffhandToInventory(bot);
-        if (!items(bot).some((it) => isSortable(it) || isJunk(it) || packedName(it) || isMixedShulker(it))) {
+        if (!items(bot).some((it) => isSortable(it) || isJunk(it) || packedName(it))) {
             console.log('ℹ️ [分類] 身上沒有要分類的東西');
             return { ok: true };
         }
         const arrived = await arriveAtStorage(ctx);
         if (arrived) return { ok: false, reason: arrived };
-        // 身上有混裝的界伏盒（例如佇列區搬來、還沒拆完就停下）也拆開分類，不然會被當成「沒分類」塞回基地倉儲區
-        let stop = null;
-        for (let round = 0; round < SORT_TIMING.carriedMaxRounds && ctx.isActive(); round++) {
-            const before = bagSignature(bot);
-            stop = await unpackMixed(ctx);
-            if (stop) break;
-            stop = await sortCarried(ctx);
-            if (stop || !items(bot).some(isMixedShulker) || bagSignature(bot) === before) break;
-        }
-        return finishTrip(ctx, stop);
+        // 混裝的界伏盒（主人自己裝的）一般存倉不拆、不算沒分類，原封不動留在身上；要拆請放佇列區用 sortqueue
+        const stop = await sortCarried(ctx);
+        return finishTrip(ctx, stop, { keepMixed: true });
     });
 }
 
@@ -1347,8 +1339,11 @@ async function sortCarried(ctx) {
     return isActive() ? stop : 'cancelled';
 }
 
-/** 收尾：補給放回門口、私訊有狀況的地方。 */
-async function finishTrip(ctx, stop) {
+/**
+ * 收尾：補給放回門口、私訊有狀況的地方。
+ * @param {{keepMixed?: boolean}} [options] keepMixed：混裝的界伏盒不算沒分類（一般存倉不拆）
+ */
+async function finishTrip(ctx, stop, { keepMixed = false } = {}) {
     const { bot, isActive } = ctx;
     if (stop === 'cancelled' || !isActive()) {
         console.log('🛑 [分類] 停下來了');
@@ -1362,7 +1357,7 @@ async function finishTrip(ctx, stop) {
     console.log(`✅ [分類] 存好：${ctx.stored.join('、') || '（沒有）'}`);
     const problems = [...(stop ? [stop] : []), ...ctx.skipped, ...ctx.notes];
     if (problems.length > 0) ctx.alert(`⚠️ 分類倉儲有狀況：${problems.join('；')}`);
-    const left = items(bot).filter((it) => isSortable(it) || packedName(it) || isMixedShulker(it)).length;
+    const left = items(bot).filter((it) => isSortable(it) || packedName(it) || (!keepMixed && isMixedShulker(it))).length;
     if (stop || left > 0) return { ok: false, reason: stop || `還有 ${left} 疊沒分類（${ctx.skipped.join('；')}）` };
     return { ok: true };
 }
