@@ -663,3 +663,33 @@ test('planChain：路線斜著一步鑽進箱子中間的空隙（斜線會擦�
         cur = hop.to;
     }
 });
+
+test('airRoute／airBlink：地面過不去就從上面越過去——找三段都沒擋的最低高度；天花板太低要說', async () => {
+    // 起點 (100.5, 40, 199.5)，目標 (106.5, 40, 199.5)，中間 x = 103 有一道 2 格高的牆
+    const wall = { '103,40,199': 'stone', '103,41,199': 'stone' };
+    const route = blink.airRoute(world(wall), new Vec3(100.5, 40, 199.5), new Vec3(106.5, 40, 199.5));
+    assert.strictEqual(route.lift, 2); // 牆 2 格高：身體要抬到 42 才過得去
+    assert.deepStrictEqual(route.points.map((p) => [p.x, p.y, p.z]), [[100.5, 42, 199.5], [106.5, 42, 199.5], [106.5, 40, 199.5]]);
+    // 天花板：起點頭上 y = 42 有方塊
+    assert.match(blink.airRoute(world({ ...wall, '100,42,199': 'stone' }), new Vec3(100.5, 40, 199.5), new Vec3(106.5, 40, 199.5)).reason, /天花板/);
+
+    // 真的移動一次
+    const w = world(wall);
+    const bot = new EventEmitter();
+    bot.blockAt = w.blockAt;
+    let position = new Vec3(100.5, 40, 199.5);
+    bot.entity = {
+        onGround: true,
+        velocity: new Vec3(0, 0, 0),
+        get position() { return position; },
+        set position(value) { position = value; setImmediate(() => bot.emit('physicsTick')); }
+    };
+    const ticker = setInterval(() => bot.emit('physicsTick'), 1);
+    try {
+        const result = await blink.airBlink(bot, new Vec3(106.5, 40, 199.5));
+        assert.deepStrictEqual(result, { ok: true, lift: 2 });
+        assert.deepStrictEqual([position.x, position.y, position.z], [106.5, 40, 199.5]);
+    } finally {
+        clearInterval(ticker);
+    }
+});

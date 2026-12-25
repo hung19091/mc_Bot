@@ -20,6 +20,7 @@ const BLINK_CONFIG = {
     lookahead: 48,       // 沿路線找「最遠能直接瞬移到」的點時，往後看幾個路線點
     planTimeoutMs: 2000, // 算路線最多想多久
     maxHops: 12,         // 一次規劃最多接幾段（轉幾個彎）
+    maxLift: 6,          // 從上面越過去時最多抬高幾格
     maxRounds: 12,       // 瞬移一段 → 走一小段（上下樓梯）→ 重算路線，最多幾輪
     walkStepTimeoutMs: 10000,
     pullPauseMs: 30 * 1000,      // 被拉回一次：暫停這麼久不瞬移（可能只是 LAG）
@@ -173,7 +174,8 @@ async function blinkAlongPoints(bot, points) {
         // 記下為什麼沒瞬移（給 blinkTravel 印出來）：離起點夠遠的第一個路線點被什麼擋住
         const far = points.find((p) => from.distanceTo(p) >= BLINK_CONFIG.minDistance);
         const reason = !far ? '剩下的路不到 3 格' : blinkProblem(bot, from, far) || '直線能到的點都不到 3 格';
-        return { index: 0, count: 0, reason: `從 ${fmt(from)}：${reason}` };
+        const route = points.slice(0, 6).map((p) => `${p.x - 0.5},${p.z - 0.5}`).join(' → ');
+        return { index: 0, count: 0, reason: `從 ${fmt(from)}：${reason}；路線前幾格 ${route}` };
     }
     let count = 0;
     for (const hop of chain) {
@@ -245,6 +247,66 @@ function lCorner(bot, cur, points, from, to) {
     return null;
 }
 
+/** from 到 to 這條線上，身體每隔 sampleStep 都碰不到方塊（不管高度、腳下）。 */
+function segmentClear(bot, from, to) {
+    const distance = from.distanceTo(to);
+    for (let d = 0; d <= distance; d += BLINK_CONFIG.sampleStep) {
+        if (!bodyClear(bot, distance === 0 ? from : from.plus(to.minus(from).scaled(d / distance)))) return false;
+    }
+    return bodyClear(bot, to);
+}
+
+/**
+ * 從上面越過去的路線：往上抬 lift 格 → 橫越到目標正上方 → 落下。從 1 格開始往上試，找三段都沒擋的最低高度。
+ * 目標腳下要實心。找不到回傳 { reason }。
+ * @returns {{points: Vec3[], lift: number}|{reason: string}}
+ */
+function airRoute(bot, from, target) {
+    if (Math.abs(from.y - target.y) > BLINK_CONFIG.maxLift) return { reason: '起點終點高度差太多' };
+    if (!isSolid(bot.blockAt(target.offset(0, -0.5, 0).floored()))) return { reason: '終點腳下不是實心' };
+    const base = Math.max(from.y, target.y);
+    for (let lift = 1; lift <= BLINK_CONFIG.maxLift; lift++) {
+        const up = new Vec3(from.x, base + lift, from.z);
+        const over = new Vec3(target.x, base + lift, target.z);
+        if (!segmentClear(bot, from, up)) return { reason: `頭上 ${lift} 格內有方塊（天花板太低）` };
+        if (segmentClear(bot, up, over) && segmentClear(bot, over, target)) return { points: [up, over, target], lift: base + lift - from.y };
+    }
+    return { reason: `抬高 ${BLINK_CONFIG.maxLift} 格內橫越的路上都有方塊擋著` };
+}
+
+/**
+ * 從上面越過去：照 airRoute 一段一段移動（每 tick 最多 stepBlocks 格），不開飛行模式（只有幾個 tick 在空中）。
+ * @returns {Promise<{ok: boolean, rejected?: boolean, reason?: string, lift?: number}>}
+ */
+async function airBlink(bot, target) {
+    const from = bot.entity.position.clone();
+    const route = airRoute(bot, from, target);
+    if (route.reason) return { ok: false, reason: route.reason };
+    let pulledBack = false;
+    const onForcedMove = () => { pulledBack = true; };
+    bot.on('forcedMove', onForcedMove);
+    try {
+        let cur = from;
+        for (const point of route.points) {
+            const steps = Math.max(1, Math.ceil(cur.distanceTo(point) / BLINK_CONFIG.stepBlocks));
+            for (let i = 1; i <= steps && !pulledBack; i++) {
+                bot.entity.velocity.set(0, 0, 0);
+                bot.entity.position = cur.plus(point.minus(cur).scaled(i / steps));
+                await nextTick(bot);
+            }
+            if (pulledBack) break;
+            cur = point;
+        }
+        for (let i = 0; i < BLINK_CONFIG.settleTicks && !pulledBack; i++) await nextTick(bot);
+    } finally {
+        bot.removeListener('forcedMove', onForcedMove);
+    }
+    if (pulledBack || bot.entity.position.distanceTo(target) > 0.6) {
+        return { ok: false, rejected: true, reason: `從上面越過去時伺服器把 BOT 拉回去了（現在在 ${fmt(bot.entity.position)}）` };
+    }
+    return { ok: true, lift: route.lift };
+}
+
 /**
  * 用瞬移走到 goal（pathfinder 的 goal）：算好路線，平的直線段瞬移，上下樓梯那幾步走路，走完重算再瞬移。
  * 沒開、被拉回過、算不出路線都直接回傳（呼叫端照常用走的走完剩下的路）。
@@ -287,6 +349,24 @@ async function blinkTravel(bot, goal, { movements, isActive = () => true, label 
         }
         if (jump.count === 0 && bot.entity.position.distanceTo(before) < 0.5) break; // 跳不了也走不動
     }
+    // 地面上一段都沒瞬移成：試從上面越過去（往上 → 橫越 → 落到路線終點）
+    if (result.blinks === 0 && !atGoal() && isActive() && bot.entity.onGround && blinkAllowed()) {
+        const plan = bot.pathfinder.getPathTo(moves, goal, BLINK_CONFIG.planTimeoutMs);
+        const end = plan && plan.path && plan.path.length > 0 ? plan.path[plan.path.length - 1] : null;
+        if (end && goal.isEnd(new Vec3(end.x, end.y, end.z).floored())) {
+            const target = new Vec3(end.x + 0.5, end.y, end.z + 0.5);
+            const air = bot.entity.position.distanceTo(target) < BLINK_CONFIG.minDistance ? { ok: false } : await airBlink(bot, target);
+            if (air.rejected) {
+                markRejected(label, air.reason, (text) => notifyMaster(bot, text));
+            } else if (air.ok) {
+                result.blinks += 1;
+                why = null;
+                console.log(`🕊️ [瞬移] ${label}：從上面越過去（抬高 ${air.lift} 格）`);
+            } else if (air.reason) {
+                why = `${why || ''}${why ? '；' : ''}從上面也過不去：${air.reason}`;
+            }
+        }
+    }
     result.arrived = atGoal();
     if (result.blinks > 0) console.log(`⚡ [瞬移] ${label}：${fmt(start)} → ${fmt(bot.entity.position)}，瞬移 ${result.blinks} 段${result.arrived ? '' : '（剩下的用走的）'}`);
     else if (why && !/不到 3 格/.test(why)) {
@@ -328,4 +408,4 @@ async function testBlink(bot) {
 }
 
 module.exports = {
-    planChain, lCorner, blinkTo, tryBlink, blinkTravel, blinkAlongPoints, testBlink, blinkProblem, blinkEnabled, blinkAllowed, markRejected, BLINK_CONFIG, blinkState: state };
+    planChain, lCorner, airRoute, airBlink, blinkTo, tryBlink, blinkTravel, blinkAlongPoints, testBlink, blinkProblem, blinkEnabled, blinkAllowed, markRejected, BLINK_CONFIG, blinkState: state };
