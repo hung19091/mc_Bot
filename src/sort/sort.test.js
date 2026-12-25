@@ -700,3 +700,24 @@ test('cellCenter：pathfinder 整理過的路線點已經是 x.5，不能再加 
     assert.deepStrictEqual(blink.cellCenter({ x: -1989, y: 26, z: 4587 }), new Vec3(-1988.5, 26, 4587.5));
     assert.deepStrictEqual(blink.cellCenter({ x: 100.5, y: 40, z: 199.5 }), new Vec3(100.5, 40, 199.5));
 });
+
+test('isProtectedItem：鑽石／獄髓工具留著；任務借來還沒還的也留著（兩邊存倉都不存、不丟），還了就照常', () => {
+    const items = require('../core/items');
+    for (const name of ['diamond_sword', 'diamond_axe', 'diamond_hoe', 'netherite_sword', 'netherite_axe', 'iron_pickaxe', 'stone_shovel']) {
+        assert.ok(items.isProtectedItem(name), name);
+    }
+    assert.ok(!items.isProtectedItem('iron_sword'));
+    assert.ok(sorter.isJunk({ name: 'iron_sword' }));
+    assert.ok(!sorter.isSortable({ name: 'diamond_axe' }));
+
+    items.trackBorrowed([{ names: ['iron_sword', 'bone_meal'] }]);
+    try {
+        assert.ok(items.isProtectedItem('iron_sword'));
+        assert.ok(!sorter.isJunk({ name: 'iron_sword' }));     // 借來的鐵劍不能丟垃圾桶
+        assert.ok(!sorter.isSortable({ name: 'bone_meal' }));  // 借來的骨粉不能分類走
+    } finally {
+        items.trackBorrowed([]);
+    }
+    assert.ok(sorter.isJunk({ name: 'iron_sword' }));
+    assert.ok(sorter.isSortable({ name: 'bone_meal' }));
+});

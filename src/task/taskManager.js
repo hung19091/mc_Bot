@@ -5,6 +5,7 @@
 // 分工：accept.js 接任務、steps.js 執行步驟（走位在 movement.js）、payout.js 等獎金與回報。
 const config = require('../../config');
 const { haltBot, errorMessage, notifyMaster, sleep } = require('../core/utils');
+const { trackBorrowed } = require('../core/items');
 const { describeTask, findTaskRule } = require('./taskInfo');
 const { getTaskRules, addPendingSkipRule } = require('./taskRules');
 const { TASK_CONFIG, pause, readTask, createNotices, positionText } = require('./shared');
@@ -422,6 +423,7 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
 
     console.log(`📋 [任務] 開始執行：${label}`);
     const borrowed = []; // take 步驟從箱子借的東西，任務結束（或步驟失敗）後放回去
+    trackBorrowed(borrowed); // 還沒還之前，存倉（舊倉儲區、分類倉儲）都不會存走或丟掉
     state.restartRequested = false;
     // 這次嘗試是否還有效：任務模式關掉或 BOT 死掉都算結束
     const attemptActive = () => isActive() && !state.restartRequested;
@@ -565,6 +567,7 @@ async function giveBack(bot, borrowed, isActive, notices) {
     if (borrowed.length === 0) return;
     const problems = await returnToChests(bot, borrowed, isActive);
     if (problems.length > 0) notices.once(`return:${problems.join('|')}`, `借來的東西沒放回去：${problems.join('；')}`);
+    else trackBorrowed([]); // 都還了：之後存倉照常
 }
 
 module.exports = {

@@ -55,14 +55,28 @@ function describeMissingSupplies(bot) {
     return missing;
 }
 
+// 任務 take 步驟從箱子借來、還沒還的東西（taskManager 開始任務時登記，還完清掉）：存倉不能存走、不能丟，不然還不回去
+let borrowedRecords = [];
+
+/** 登記目前任務借來的紀錄（[{ names: [...] }]）；傳空陣列代表都還了。 */
+function trackBorrowed(records) {
+    borrowedRecords = Array.isArray(records) ? records : [];
+}
+
+const isBorrowed = (name) => borrowedRecords.some((record) => Array.isArray(record.names) && record.names.includes(name));
+
+// 鑽石、獄髓的工具（劍、斧、鋤、鎬、鏟）：好工具留著用（木石鐵金的劍斧鋤是廢裝，分類倉儲丟垃圾桶）
+const GOOD_TOOL_PATTERN = /^(diamond|netherite)_(sword|axe|hoe|pickaxe|shovel)$/;
+
 /**
- * 存倉時要保留在身上的核心物資：鏟子、鎬子、牛排、釣竿、鑽石劍、獄髓劍。
+ * 存倉時要保留在身上的：鏟子、鎬子、牛排、釣竿、鑽石／獄髓工具、任務借來還沒還的東西。
+ * 舊的倉儲區存倉（mining/storage.js）、分類倉儲（sort/sortItems.js）都用這個，兩邊留的東西一樣。
  * @param {string} name
  * @returns {boolean}
  */
 function isProtectedItem(name) {
     return name.includes('shovel') || name.includes('pickaxe') || name === 'cooked_beef' || name === 'fishing_rod'
-        || name === 'diamond_sword' || name === 'netherite_sword'; // 好劍留著打怪（木石鐵金劍是廢裝，分類倉儲丟垃圾桶）
+        || GOOD_TOOL_PATTERN.test(name) || isBorrowed(name);
 }
 
 // 倉儲區全滿、背包也沒空位時會丟掉雜物，這些東西一定留著（必要物資與貴重物品）。要多留什麼加在這裡。
@@ -147,6 +161,7 @@ async function tossAllItems(bot) {
 }
 
 module.exports = {
+    trackBorrowed,
     TOSS_CONFIG,
     getCarriedItems,
     tossAllItems,
