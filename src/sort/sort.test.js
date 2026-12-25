@@ -356,6 +356,7 @@ function woodWorld(boxItems, bagItems = {}) {
         if (product === 'chest') { crafts = Math.floor(n('cherry_planks') / 8); add('cherry_planks', -crafts * 8); add('chest', crafts); }
         return crafts;
     };
+    sorter.deps.returnWood = async () => {};
     const ctx = { bot, s: sorter.SORT_DEFAULTS, isActive: () => true, places: { wood: new Vec3(0, 40, 0), table: new Vec3(1, 40, 0) }, woodExtra: {} };
     return { ctx, bag, box, restore: () => Object.assign(sorter.deps, saved) };
 }
@@ -403,4 +404,16 @@ test('supplyFromWood：原木箱有上次多做的就先拿，不夠的才做；
     } finally {
         empty.restore();
     }
+});
+
+test('pickStash：背包太滿時挑疊數最少的整種暫放，湊到空出要的格數；木頭材料不挑', () => {
+    const bag = [
+        { name: 'end_stone_bricks', count: 64 }, { name: 'end_stone_bricks', count: 64 }, { name: 'end_stone_bricks', count: 64 },
+        { name: 'carrot', count: 64 }, { name: 'carrot', count: 33 },
+        { name: 'leather', count: 2 }, { name: 'rotten_flesh', count: 1 }, { name: 'stick', count: 3 }
+    ];
+    const picked = sorter.pickStash(bag, 3, sorter.woodNames({ CRAFT_WOOD: 'cherry' }));
+    assert.deepStrictEqual(picked.map((g) => g.name), ['leather', 'rotten_flesh', 'carrot']);
+    assert.deepStrictEqual(picked.find((g) => g.name === 'carrot'), { name: 'carrot', count: 97, stacks: 2 });
+    assert.deepStrictEqual(sorter.pickStash(bag, 0, sorter.woodNames({ CRAFT_WOOD: 'cherry' })), []);
 });

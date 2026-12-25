@@ -69,7 +69,8 @@ const SORT_TIMING = {
     maxShulkersPerTrip: 4,
     maxRoundsPerItem: 40,      // 一種物品最多來回幾次（防止卡在迴圈）
     pickaxeMinDurability: 20,  // 鎬子剩下耐久少於這個就先去裝備區換一把（敲一次界伏盒用 1）
-    tableSearchDistance: 8     // 原木箱旁邊的工作台：離 BOT（站在門口）多遠內算數
+    tableSearchDistance: 8,    // 原木箱旁邊的工作台：離 BOT（站在門口）多遠內算數
+    workSlots: 4               // 分類要空的背包格數（做箱子、告示牌的原木木板木棍，放儲物箱、告示牌、界伏盒）
 };
 
 const CONTAINER_NAMES = new Set(['chest', 'trapped_chest', 'barrel', 'hopper', 'dropper']);
@@ -331,7 +332,11 @@ async function craftAtTable(ctx, product, allowed) {
     if (!item) throw new Error(`沒有 ${product} 這種物品`);
     const recipe = bot.recipesAll(item.id, null, true).find((r) => r.delta.every((d) => d.count >= 0 || allowed.includes(bot.registry.items[d.id].name)));
     if (!recipe) throw new Error(`找不到用 ${allowed.join('、')} 做 ${product} 的配方`);
-    const window = await openStationTable(bot, bot.blockAt(ctx.places.table));
+    let window = await openStationTable(bot, bot.blockAt(ctx.places.table));
+    if (!window && ctx.isActive()) {
+        await sleep(1000);
+        window = await openStationTable(bot, bot.blockAt(ctx.places.table)); // 偶爾點了沒反應，再點一次
+    }
     if (!window) throw new Error(`門口的工作台 ${posText(ctx.places.table)} 打不開`);
     try {
         return await craftInTable(bot, recipe, window, 4);
@@ -371,7 +376,7 @@ async function craftFromPlanks(ctx, product, crafts, planksEach) {
 }
 
 // 測試換得掉的部分（開箱、開工作台）
-const deps = { takeFromWoodBox, craftAtTable };
+const deps = { takeFromWoodBox, craftAtTable, returnWood: (ctx) => returnWood(ctx) };
 
 /** 記下補給過程中木頭材料多了多少（拿的、做的），做完只把這些放回原木箱，身上本來要分類的不動。 */
 async function trackWood(ctx, work) {
@@ -392,7 +397,7 @@ async function trackWood(ctx, work) {
 async function supplyFromWood(ctx, kind, want) {
     const { bot } = ctx;
     const label = SUPPLY_LABELS[kind];
-    if (bot.inventory.emptySlotCount() === 0) return `背包沒有空格拿${label}`;
+    if (bot.inventory.emptySlotCount() === 0) return `背包沒有空格拿${label}（原木箱也放不下暫放的東西？）`;
     const isKind = (it) => supplyKind(it) === kind;
     await deps.takeFromWoodBox(ctx, isKind, want - countKind(bot, kind), label);
     if (!ctx.isActive()) return 'cancelled';
@@ -415,6 +420,8 @@ async function supplyFromWood(ctx, kind, want) {
     } catch (err) {
         failed = errorMessage(err);
     }
+    // 沒用完的木板、木棍馬上放回原木箱，不要佔著背包格子（後面還要放界伏盒）
+    if (ctx.isActive()) await deps.returnWood(ctx);
     if (failed) return failed === 'cancelled' ? failed : `做${label}失敗：${failed}`;
     return countKind(bot, kind) >= want ? null : `做${label}失敗（做完身上還是只有 ${countKind(bot, kind)} 個）`;
 }
@@ -457,6 +464,58 @@ async function throwJunk(ctx) {
     const names = junk.map((it) => zhName(it.name));
     const put = await putAllInto(ctx, ctx.places.trash, isJunk, '分類丟垃圾');
     console.log(`🗑️ [分類] 丟垃圾桶 ${put} 件：${names.join('、')}`);
+}
+
+/**
+ * 挑要暫放的物品：整種一起（之後拿回來才好一次分類），疊數最少的先，湊到空出 need 格。木頭材料不挑（做箱子要用）。
+ * @returns {Array<{name: string, count: number, stacks: number}>}
+ */
+function pickStash(sortable, need, wood) {
+    const groups = new Map();
+    for (const it of sortable) {
+        if ([wood.log, wood.planks, 'stick'].includes(it.name)) continue;
+        const g = groups.get(it.name) || { name: it.name, count: 0, stacks: 0 };
+        g.count += it.count;
+        g.stacks += 1;
+        groups.set(it.name, g);
+    }
+    const picked = [];
+    let freed = 0;
+    for (const g of [...groups.values()].sort((a, b) => a.stacks - b.stacks)) {
+        if (freed >= need) break;
+        picked.push(g);
+        freed += g.stacks;
+    }
+    return picked;
+}
+
+/**
+ * 背包太滿（空格少於 workSlots）沒辦法做箱子、告示牌：挑疊數最少的幾種物品整種先暫放進原木箱，
+ * 等其他東西分類完、背包空出來再拿回來分類（見 sortInventory）。回傳暫放了哪些 { name, count }。
+ */
+async function stashForRoom(ctx) {
+    const { bot, s } = ctx;
+    const need = SORT_TIMING.workSlots - bot.inventory.emptySlotCount();
+    if (need <= 0 || !ctx.places.wood) return [];
+    const picked = pickStash(items(bot).filter(isSortable), need, woodNames(s));
+    if (picked.length === 0) return [];
+    const names = new Set(picked.map((g) => g.name));
+    const put = await putAllInto(ctx, ctx.places.wood, (it) => names.has(it.name), '分類暫放');
+    const stashed = picked.filter((g) => countOf(bot, g.name) < g.count).map((g) => ({ name: g.name, count: g.count - countOf(bot, g.name) }));
+    if (put > 0) console.log(`📦 [分類] 背包太滿，先把 ${stashed.map((g) => `${zhName(g.name)}×${g.count}`).join('、')} 暫放進「${s.SUPPLY.wood}」箱子，其他分類完再拿回來`);
+    return stashed;
+}
+
+/** 把暫放在原木箱的拿回來。回傳拿回來的物品名稱（拿不回來的私訊主人）。 */
+async function takeBackStash(ctx, stashed) {
+    const back = [];
+    for (const g of stashed) {
+        if (!ctx.isActive()) break;
+        const got = await deps.takeFromWoodBox(ctx, (it) => it.name === g.name, g.count, zhName(g.name));
+        if (got > 0) back.push(g.name);
+        if (got < g.count) ctx.alert(`⚠️ 暫放在「${ctx.s.SUPPLY.wood}」箱子的 ${zhName(g.name)} 還有 ${g.count - got} 個沒拿回來（背包滿了？），請去拿一下`);
+    }
+    return back;
 }
 
 /** 多拿的儲物箱、告示牌、空界伏盒放回門口；有原木箱的話儲物箱、告示牌和補給時多出來的原木、木板、木棍放回原木箱。 */
@@ -997,23 +1056,17 @@ async function sortInventory(bot, isActive) {
 
     await throwJunk(ctx);
 
-    // 數量多的先存（最佔背包）
-    const totals = new Map();
-    for (const it of items(bot).filter(isSortable)) totals.set(it.name, (totals.get(it.name) || 0) + it.count);
-    const names = [...totals.keys()].sort((a, b) => totals.get(b) - totals.get(a));
-    console.log(`📦 [分類] 要分類 ${names.length} 種：${names.map((n) => `${zhName(n)}×${totals.get(n)}`).join('、')}`);
+    // 背包太滿先暫放幾種到原木箱，其他分類完再拿回來
+    const stashed = await stashForRoom(ctx);
+    if (!isActive()) return { ok: false, reason: 'cancelled' };
 
-    let stop = null;
-    for (const name of names) {
-        const result = await sortOne(ctx, name);
-        if (result.stop) {
-            stop = result.stop;
-            break;
-        }
-        if (result.skip) {
-            console.log(`⏭️ [分類] ${result.skip}`);
-            ctx.skipped.push(result.skip);
-        }
+    let stop = await sortNames(ctx, sortableNames(bot));
+    if (!stop && stashed.length > 0 && isActive()) {
+        const back = await takeBackStash(ctx, stashed);
+        if (back.length > 0) stop = await sortNames(ctx, back);
+    } else if (stashed.length > 0 && isActive()) {
+        // 分類停下來了：暫放的還是拿回身上（之後照舊回基地存倉）
+        await takeBackStash(ctx, stashed);
     }
     if (stop === 'cancelled' || !isActive()) {
         console.log('🛑 [分類] 停下來了');
@@ -1027,6 +1080,28 @@ async function sortInventory(bot, isActive) {
     const left = items(bot).filter(isSortable).length;
     if (stop || left > 0) return { ok: false, reason: stop || `還有 ${left} 疊沒分類（${ctx.skipped.join('；')}）` };
     return { ok: true };
+}
+
+/** 身上要分類的物品名稱，數量多的先（最佔背包）。 */
+function sortableNames(bot) {
+    const totals = new Map();
+    for (const it of items(bot).filter(isSortable)) totals.set(it.name, (totals.get(it.name) || 0) + it.count);
+    const names = [...totals.keys()].sort((a, b) => totals.get(b) - totals.get(a));
+    console.log(`📦 [分類] 要分類 ${names.length} 種：${names.map((n) => `${zhName(n)}×${totals.get(n)}`).join('、')}`);
+    return names;
+}
+
+/** 一種一種分類；停下來回傳原因，不然回傳 null。 */
+async function sortNames(ctx, names) {
+    for (const name of names) {
+        const result = await sortOne(ctx, name);
+        if (result.stop) return result.stop;
+        if (result.skip) {
+            console.log(`⏭️ [分類] ${result.skip}`);
+            ctx.skipped.push(result.skip);
+        }
+    }
+    return null;
 }
 
 // ── 懶人設定：L 型 ───────────────────────────────────────────────
@@ -1083,4 +1158,4 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 
 module.exports = {
     setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
-    woodNeed, woodNames, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
+    woodNeed, woodNames, pickStash, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
