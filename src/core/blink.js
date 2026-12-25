@@ -77,12 +77,27 @@ function markRejected(where, reason, notify) {
 const isSolid = (block) => Boolean(block) && block.boundingBox === 'block';
 const fmt = (pos) => `(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}, ${pos.z.toFixed(1)})`;
 
-/** 身體（0.6 寬、1.8 高）放在 feet 這個位置，會不會碰到方塊。 */
+/**
+ * 方塊的碰撞箱（相對方塊座標的 [minX, minY, minZ, maxX, maxY, maxZ] 列表）。有 shapes 照真正的形狀
+ * （箱子每邊比一格小 1/16、半磚只有半格…）；沒有 shapes 的（測試的假方塊）實心就當整格。
+ */
+function blockBoxes(block) {
+    if (!block || block.boundingBox !== 'block') return [];
+    if (Array.isArray(block.shapes) && block.shapes.length > 0) return block.shapes;
+    return [[0, 0, 0, 1, 1, 1]];
+}
+
+/** 身體（0.6 寬、1.8 高）放在 feet 這個位置，會不會碰到方塊（照方塊真正的形狀算）。 */
 function bodyClear(bot, feet) {
     const w = BLINK_CONFIG.halfWidth - 0.01;
-    for (const [dx, dz] of [[-w, -w], [-w, w], [w, -w], [w, w]]) {
-        for (const dy of [0.01, 1, 1.79]) {
-            if (isSolid(bot.blockAt(new Vec3(feet.x + dx, feet.y + dy, feet.z + dz).floored()))) return false;
+    const body = [feet.x - w, feet.y + 0.01, feet.z - w, feet.x + w, feet.y + 1.79, feet.z + w];
+    for (let x = Math.floor(body[0]); x <= Math.floor(body[3]); x++) {
+        for (let y = Math.floor(body[1]); y <= Math.floor(body[4]); y++) {
+            for (let z = Math.floor(body[2]); z <= Math.floor(body[5]); z++) {
+                for (const [x0, y0, z0, x1, y1, z1] of blockBoxes(bot.blockAt(new Vec3(x, y, z)))) {
+                    if (body[0] < x + x1 && body[3] > x + x0 && body[1] < y + y1 && body[4] > y + y0 && body[2] < z + z1 && body[5] > z + z0) return false;
+                }
+            }
         }
     }
     return true;

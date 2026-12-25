@@ -598,6 +598,21 @@ function slotUsable(bot, s, base) {
         && columns.every((pos) => isAir(bot.blockAt(pos)));
 }
 
+/** 這格為什麼不能用（給 sortcheck 回報）：哪一格是什麼方塊擋著、哪裡腳下不是實心。能用回傳 null。 */
+function slotProblem(bot, s, base) {
+    const front = map.frontOf(s, base);
+    const bases = useDouble(s) ? [base, partnerOf(s, base)] : [base];
+    const name = (pos) => { const b = bot.blockAt(pos); return b ? b.name : '沒載入'; };
+    for (const b of bases) {
+        for (let i = 0; i < s.MAX_LAYERS; i++) if (!isAir(bot.blockAt(b.offset(0, i, 0)))) return `箱子位置 ${posText(b.offset(0, i, 0))} 有 ${name(b.offset(0, i, 0))}`;
+        if (!isSolid(bot.blockAt(b.offset(0, -1, 0)))) return `箱子下面 ${posText(b.offset(0, -1, 0))} 不是實心（${name(b.offset(0, -1, 0))}）`;
+    }
+    if (isSolid(bot.blockAt(front))) return `箱子前面站的地方 ${posText(front)} 有 ${name(front)}`;
+    if (!isAir(bot.blockAt(front.offset(0, 1, 0)))) return `箱子前面頭的位置 ${posText(front.offset(0, 1, 0))} 有 ${name(front.offset(0, 1, 0))}`;
+    if (!isSolid(bot.blockAt(front.offset(0, -1, 0)))) return `箱子前面腳下 ${posText(front.offset(0, -1, 0))} 不是實心（${name(front.offset(0, -1, 0))}）`;
+    return null;
+}
+
 /** a、b 兩格合成一個大箱子了回傳 null；沒合成（單箱、不是箱子）回傳說明。 */
 function doubleProblem(bot, a, b) {
     const blocks = [a, b].map((pos) => bot.blockAt(pos));
@@ -1294,6 +1309,9 @@ async function sortCheck(bot, isActive) {
 
         const freed = unblockSlots(ctx);
         if (freed.length > 0) done.push(`重新開放之前擋住的格子：第 ${freed.join('、')} 格（新物品會先補這些）`);
+        // 還是擋住的：說是什麼擋住（清掉之後再 sortcheck 一次就會開放）
+        const stillBlocked = (ctx.map.blocked || []).map((index) => `第 ${index} 格（${slotProblem(bot, ctx.s, map.slotBase(ctx.s, index)) || '區塊沒載入'}）`);
+        if (stillBlocked.length > 0) done.push(`還擋著不能放箱子：${stillBlocked.join('、')}`);
 
         const gone = Object.entries(ctx.map.items).filter(([, e]) => {
             const block = bot.blockAt(new Vec3(...e.pos));
@@ -1730,5 +1748,5 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 }
 
 module.exports = {
-    setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
+    setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
     woodNeed, woodNames, pickStash, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };

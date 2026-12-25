@@ -551,3 +551,28 @@ test('sortcheck：找出箱子上面的立式告示牌；擋住的格子現在�
         assert.ok(!(spot.x === 101 && spot.y === 41 && spot.z === 200));
     }
 });
+
+test('blinkProblem：照方塊真正的形狀算——貼著箱子站（箱子每邊小 1/16）不算擋住', () => {
+    const chestShape = [[0.0625, 0, 0.0625, 0.9375, 0.875, 0.9375]];
+    const blocks = {};
+    for (let x = 95; x <= 120; x++) blocks[`${x},40,198`] = { name: 'chest', boundingBox: 'block', shapes: chestShape };
+    const bot = {
+        blockAt(pos) {
+            const b = blocks[`${pos.x},${pos.y},${pos.z}`];
+            if (b) return { ...b, position: pos };
+            return pos.y === 39 ? { name: 'stone', boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]], position: pos } : { name: 'air', boundingBox: 'empty', shapes: [], position: pos };
+        }
+    };
+    // 站在 z = 199.25：身體到 198.96，碰到「整格」的話會擋住，但箱子只到 198.9375
+    const from = new Vec3(100.5, 40, 199.25);
+    assert.strictEqual(blink.blinkProblem(bot, from, new Vec3(110.5, 40, 199.25)), null);
+    // 真的撞進箱子還是擋住
+    assert.match(blink.blinkProblem(bot, from, new Vec3(110.5, 40, 198.8)), /擋著/);
+});
+
+test('slotProblem：說出是哪一格什麼方塊擋住', () => {
+    const base = new Vec3(100, 40, 200);
+    assert.strictEqual(sorter.slotProblem(world(), LAYOUT, base), null);
+    assert.match(sorter.slotProblem(world({ '100,41,200': 'deepslate' }), LAYOUT, base), /箱子位置 \(100, 41, 200\) 有 deepslate/);
+    assert.match(sorter.slotProblem(world({ '100,40,199': 'stone' }), LAYOUT, base), /前面站的地方/);
+});
