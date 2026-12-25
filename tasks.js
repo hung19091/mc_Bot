@@ -667,5 +667,6 @@ module.exports = [
     { match: '界伏蚌', skip: true },
     { match: '染料', skip: true },
     { match: '紅色蘑菇方塊', skip: true },
+    { match: '火藥球', skip: true },
     { match: '岩漿立方怪', skip: true }
 ];
