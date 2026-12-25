@@ -124,6 +124,9 @@ const stackSize = (bot, name) => (bot.registry.itemsByName[name] && bot.registry
 const posText = (pos) => `(${pos.x}, ${pos.y}, ${pos.z})`;
 const isAir = (block) => Boolean(block) && /^(cave_|void_)?air$/.test(block.name);
 const isSolid = (block) => Boolean(block) && block.boundingBox === 'block';
+// 可以當地板放界伏盒的方塊：實心，而且不是箱子、界伏盒、工作台之類（不然會選到箱子上面那格）
+const isFloor = (block) => isSolid(block) && !CONTAINER_NAMES.has(block.name) && !isShulker(block.name)
+    && !/chest|table|furnace|barrel|anvil|sign|bed|door|slab|stairs/.test(block.name);
 
 /** 身上裝了 name、還裝得下的界伏盒（沒有回傳 undefined）。 */
 const heldPartial = (bot, name) => items(bot).find((it) => holdsOnly(it, name) && shulkerRoom(shulkerContents(it), name, stackSize(bot, name)) > 0);
@@ -774,7 +777,7 @@ function shulkerSpot(bot, s, base) {
     const row = map.dirVec(s.ROW_DIR);
     for (const pos of [front.plus(row), front.minus(row), front.plus(map.dirVec(s.FACING))]) {
         if (bot.entity && overlapsBot(bot, pos)) continue;
-        if (isAir(bot.blockAt(pos)) && isAir(bot.blockAt(pos.offset(0, 1, 0))) && isSolid(bot.blockAt(pos.offset(0, -1, 0)))) return pos;
+        if (isAir(bot.blockAt(pos)) && isAir(bot.blockAt(pos.offset(0, 1, 0))) && isFloor(bot.blockAt(pos.offset(0, -1, 0)))) return pos;
     }
     return null;
 }
@@ -863,6 +866,18 @@ async function placeShulker(ctx, item, spot) {
     if (placed && isShulker(placed.name)) {
         if (error) console.log(`⚠️ [分類] 放界伏盒時伺服器沒回應（${error}），但 ${posText(spot)} 其實放下了，繼續`);
         return null;
+    }
+    if (placed && !isAir(placed)) {
+        // 伺服器那邊手上其實是別的東西（例如告示牌），放成了別的方塊：敲掉撿回來
+        console.log(`⚠️ [分類] 要放界伏盒，${posText(spot)} 卻放成了 ${placed.name}（伺服器那邊手上拿錯東西），敲掉`);
+        try {
+            await withTimeout(bot.dig(placed, true), SORT_TIMING.digTimeoutMs, '敲掉逾時');
+        } catch (err) {
+            ctx.notes.push(`${posText(spot)} 誤放了 ${placed.name}，敲不掉：${errorMessage(err)}`);
+        }
+        await deps.syncInventory(bot);
+        forgetShulker(ctx, spot);
+        return `放界伏盒時手上拿錯東西（放成 ${placed.name}，已敲掉）`;
     }
     forgetShulker(ctx, spot);
     return withDenial(ctx, `放界伏盒失敗：${error || `那格是 ${placed ? placed.name : '?'}`}`);
@@ -1248,6 +1263,81 @@ async function sortQueue(bot, isActive) {
     });
 }
 
+/**
+ * sortcheck：到倉儲區巡一遍，自動修正——箱子上面多出來的立式告示牌敲掉、之前記成「擋住」現在空了的格子重新開放、
+ * 地上留下的界伏盒撿回來、箱子正面沒告示牌的補貼；箱子不見了的列出來。
+ * @returns {Promise<{ok: boolean, reason?: string, summary?: string}>}
+ */
+async function sortCheck(bot, isActive) {
+    return withTrip(bot, isActive, async (ctx) => {
+        const arrived = await arriveAtStorage(ctx);
+        if (arrived) return { ok: false, reason: arrived };
+        const done = [];
+
+        const stray = straySigns(bot, ctx.s, ctx.map);
+        let removed = 0;
+        for (const pos of stray) {
+            if (!isActive()) break;
+            try {
+                if (bot.entity.position.distanceTo(pos.offset(0.5, 0.5, 0.5)) > 4) {
+                    await withTimeout(bot.pathfinder.goto(new goals.GoalNear(pos.x, pos.y, pos.z, 2)), SORT_TIMING.walkTimeoutMs, '走路逾時');
+                }
+                await withTimeout(bot.dig(bot.blockAt(pos), true), SORT_TIMING.digTimeoutMs, '敲告示牌逾時');
+                removed += 1;
+            } catch (err) {
+                ctx.notes.push(`${posText(pos)} 箱子上的告示牌敲不掉：${errorMessage(err)}`);
+            } finally {
+                haltBot(bot);
+            }
+        }
+        if (stray.length > 0) done.push(`敲掉箱子上多出來的告示牌 ${removed} 塊`);
+
+        const freed = unblockSlots(ctx);
+        if (freed.length > 0) done.push(`重新開放之前擋住的格子：第 ${freed.join('、')} 格（新物品會先補這些）`);
+
+        const gone = Object.entries(ctx.map.items).filter(([, e]) => {
+            const block = bot.blockAt(new Vec3(...e.pos));
+            return block && block.name !== 'chest';
+        }).map(([name, e]) => `${zhName(name)} ${posText(new Vec3(...e.pos))}`);
+        if (gone.length > 0) done.push(`箱子不見了（清單還記著）：${gone.join('、')}`);
+
+        const signsBefore = missingSigns(bot, ctx.s, ctx.map).length;
+        const shulkersBefore = (ctx.map.placedShulkers || []).length;
+        const result = await finishTrip(ctx, null, { keepMixed: true }); // 收尾會撿界伏盒、補貼告示牌、補給放回門口
+        if (result.reason === 'cancelled') return result;
+        if (signsBefore > 0) done.push(`補貼告示牌：${signsBefore - missingSigns(bot, ctx.s, ctx.map).length} / ${signsBefore} 個`);
+        if (shulkersBefore > 0) done.push(`撿回地上的界伏盒：${shulkersBefore - (ctx.map.placedShulkers || []).length} / ${shulkersBefore} 個`);
+        const summary = `🔍 倉庫檢查完成：${done.length > 0 ? done.join('；') : '都正常，沒有要修的'}`;
+        console.log(`📣 [分類檢查] ${summary}`);
+        return { ok: true, summary };
+    });
+}
+
+/** 倉儲清單裡每個箱子最上層上面那格，是立式告示牌的（不是 BOT 該貼的地方）：座標列表。 */
+function straySigns(bot, s, data) {
+    const result = [];
+    for (const entry of Object.values(data.items)) {
+        const pos = layerPos(entry, entry.layers || 1);
+        const block = bot.blockAt(pos);
+        if (block && block.name.includes('sign') && !block.name.includes('wall')) result.push(pos);
+    }
+    return result;
+}
+
+/** 之前記成「擋住」的格子，現在檢查是空的就從清單拿掉（新物品照順序會先補這些）。回傳開放了哪幾格。 */
+function unblockSlots(ctx) {
+    const freed = [];
+    ctx.map.blocked = (ctx.map.blocked || []).filter((index) => {
+        if (slotUsable(ctx.bot, ctx.s, map.slotBase(ctx.s, index)) === true) {
+            freed.push(index);
+            return false;
+        }
+        return true;
+    });
+    if (freed.length > 0) save(ctx);
+    return freed;
+}
+
 /** 建 ctx、讀倉儲清單，跑 work；同時記下伺服器「沒有許可」之類的訊息（放方塊失敗時附在錯誤裡）。 */
 async function withTrip(bot, isActive, work) {
     const s = settings();
@@ -1485,7 +1575,7 @@ function openSpot(bot, exclude = []) {
                 if (dx === 0 && dz === 0) continue;
                 const pos = feet.offset(dx, dy, dz);
                 if (overlapsBot(bot, pos) || exclude.some((p) => p.equals(pos))) continue;
-                if (isAir(bot.blockAt(pos)) && isAir(bot.blockAt(pos.offset(0, 1, 0))) && isSolid(bot.blockAt(pos.offset(0, -1, 0)))) spots.push(pos);
+                if (isAir(bot.blockAt(pos)) && isAir(bot.blockAt(pos.offset(0, 1, 0))) && isFloor(bot.blockAt(pos.offset(0, -1, 0)))) spots.push(pos);
             }
         }
     }
@@ -1640,5 +1730,5 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 }
 
 module.exports = {
-    setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
+    setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
     woodNeed, woodNames, pickStash, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };

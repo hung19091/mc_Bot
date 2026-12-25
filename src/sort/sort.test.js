@@ -532,3 +532,22 @@ test('openSpot／shulkerSpot：BOT 沒站在格子中央，身體壓到的隔壁
     const near = { blockAt: w.blockAt, entity: { position: new Vec3(100.85, 40, 199.5) } };
     assert.deepStrictEqual(sorter.shulkerSpot(near, LAYOUT, base), new Vec3(99, 40, 199));
 });
+
+test('sortcheck：找出箱子上面的立式告示牌；擋住的格子現在空了就重新開放；拆盒不選箱子上面那格', () => {
+    const data = { items: { cobblestone: { pos: [100, 40, 200], layers: 1 }, dirt: { pos: [102, 40, 200], layers: 2 } } };
+    const w = world({ '100,40,200': 'chest', '100,41,200': 'cherry_sign', '102,40,200': 'chest', '102,41,200': 'chest', '102,42,200': 'cherry_wall_sign' });
+    assert.deepStrictEqual(sorter.straySigns(w, LAYOUT, data).map(String), [String(new Vec3(100, 41, 200))]);
+
+    // 第 1 格（102,40,200）之前被記成擋住；第 2 格（104,40,200）還有東西擋著
+    const ctx = { bot: world({ '104,41,200': 'dirt' }), s: LAYOUT, map: { items: {}, blocked: [1, 2] }, file: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sortmap-')), 'm.json') };
+    assert.deepStrictEqual(sorter.unblockSlots(ctx), [1]);
+    assert.deepStrictEqual(ctx.map.blocked, [2]);
+
+    // 拆盒找空地：BOT 旁邊有個箱子，箱子上面那格不選
+    const nearChest = world({ '101,40,200': 'chest' });
+    const bot = { blockAt: nearChest.blockAt, entity: { position: new Vec3(100.5, 40, 200.5) } };
+    for (let i = 0; i < 5; i++) {
+        const spot = sorter.openSpot(bot, i === 0 ? [] : [sorter.openSpot(bot)]);
+        assert.ok(!(spot.x === 101 && spot.y === 41 && spot.z === 200));
+    }
+});
