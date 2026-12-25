@@ -504,3 +504,17 @@ test('placeShulker：伺服器沒回應放置、地圖也沒更新，但背包�
         Object.assign(sorter.deps, saved);
     }
 });
+
+test('planStep：盒裝混搭散裝——空格過半放散裝、剩一半以下裝界伏盒、界伏盒過半往上疊一層', () => {
+    const layer = (empty, shulkers = 0) => ({ size: 27, empty, shulkers });
+    assert.strictEqual(sorter.planStep([layer(27)], 3, false), 'loose');          // 新箱子：散裝
+    assert.strictEqual(sorter.planStep([layer(14)], 3, false), 'loose');          // 還剩一半以上
+    assert.strictEqual(sorter.planStep([layer(13)], 3, false), 'pack');           // 剩一半以下：裝界伏盒
+    assert.strictEqual(sorter.planStep([layer(10, 14)], 3, false), 'add-layer');  // 界伏盒過半：往上疊放散裝
+    assert.strictEqual(sorter.planStep([layer(0, 27), layer(10, 14), layer(5, 20)], 3, false), 'pack'); // 疊滿 3 層了：照裝
+    assert.strictEqual(sorter.planStep([layer(0, 27), layer(20, 7)], 3, false), 'loose'); // 下層全是盒子，上層放散裝
+    // 身上有裝好的界伏盒：有空格就放；都滿了往上疊；疊滿了就是滿了
+    assert.strictEqual(sorter.planStep([layer(3, 24)], 3, true), 'deposit-box');
+    assert.strictEqual(sorter.planStep([layer(0, 27)], 3, true), 'add-layer');
+    assert.strictEqual(sorter.planStep([layer(0, 27), layer(0, 27), layer(0, 27)], 3, true), 'full');
+});

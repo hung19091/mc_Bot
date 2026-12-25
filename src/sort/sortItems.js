@@ -4,9 +4,10 @@
 //
 // 流程（每種物品）：
 //   清單裡沒有 → 門口補給箱拿儲物箱、告示牌 → 走到下一個空格子放箱子、正面貼告示牌（物品名稱）→ 記進清單
-//   走到箱子正面 → 箱子裡有只裝這種物品、還沒滿的界伏盒就拿出來接著裝，沒有就用身上的空界伏盒（門口拿）
-//   → 界伏盒放在旁邊地上、打開、把物品放進去、用鎬敲回來 → 放回箱子
-//   箱子滿了往上疊一個（門口拿儲物箱），疊到 MAX_LAYERS 層都滿了就私訊主人該清理了
+//   走到箱子正面 → 盒裝混搭散裝（看最上層的箱子，見 planStep）：
+//     空格超過一半 → 散裝直接放；剩一半以下 → 箱子裡的散裝拿出來跟身上的一起裝界伏盒（有裝一半的先接著裝，
+//     沒有用門口拿的空界伏盒；界伏盒放在旁邊地上、打開、放進去、用鎬敲回來）→ 放回箱子
+//     最上層一半以上是界伏盒 → 往上多疊一個箱子放散裝；疊到 MAX_LAYERS 層都滿了就私訊主人該清理了
 // 最後把多拿的儲物箱、告示牌、空界伏盒放回門口。
 //
 // 儲物箱、告示牌可以讓 BOT 自己做：門口放一箱櫻花原木（SUPPLY.wood）、旁邊一個工作台。要用時先看原木箱裡有沒有
@@ -68,7 +69,7 @@ const SORT_TIMING = {
     digTimeoutMs: 8000,
     pickupWaitMs: 3000,
     maxShulkersPerTrip: 4,
-    maxRoundsPerItem: 40,      // 一種物品最多來回幾次（防止卡在迴圈）
+    maxRoundsPerItem: 80,      // 一種物品最多來回幾次（防止卡在迴圈）
     pickaxeMinDurability: 20,  // 鎬子剩下耐久少於這個就先去裝備區換一把（敲一次界伏盒用 1）
     tableSearchDistance: 8,    // 原木箱旁邊的工作台：離 BOT（站在門口）多遠內算數
     queueMaxRounds: 300,
@@ -722,7 +723,13 @@ async function scanLayers(ctx, entry, name) {
         try {
             const slots = chest.slots.slice(0, chest.inventoryStart);
             const partial = slots.findIndex((it) => it && holdsOnly(it, name) && shulkerRoom(shulkerContents(it), name, stackSize(bot, name)) > 0);
-            result.push({ empty: slots.filter((it) => !it).length, partialSlot: partial >= 0 ? partial : null });
+            result.push({
+                size: slots.length,
+                empty: slots.filter((it) => !it).length,
+                loose: slots.filter((it) => it && it.name === name).length,       // 散裝幾疊
+                shulkers: slots.filter((it) => it && isShulker(it.name)).length,  // 界伏盒幾個
+                partialSlot: partial >= 0 ? partial : null
+            });
         } finally {
             chest.close();
         }
@@ -963,60 +970,145 @@ async function addLayer(ctx, entry, name) {
     return null;
 }
 
+/** 箱子格數的一半（小箱子 27 格 → 13）。 */
+const halfOf = (layer) => Math.floor(layer.size / 2);
+
 /**
- * 存一盒：拿界伏盒 → 裝 → 放回箱子。
+ * 盒裝混搭散裝：這一步要做什麼。
+ * @param {Array<{size: number, empty: number, shulkers: number}>} layers 每一層的狀況（最下層在前）
+ * @param {number} maxLayers
+ * @param {boolean} holdingBoxes 身上有裝好（或裝一半）的界伏盒
+ * @returns {'deposit-box'|'full'|'add-layer'|'loose'|'pack'}
+ */
+function planStep(layers, maxLayers, holdingBoxes) {
+    const top = layers[layers.length - 1];
+    const half = halfOf(top);
+    if (holdingBoxes) {
+        if (layers.some((l) => l.empty > 0)) return 'deposit-box';
+        return layers.length >= maxLayers ? 'full' : 'add-layer';
+    }
+    if (top.shulkers > half && layers.length < maxLayers) return 'add-layer';
+    if (top.empty > half) return 'loose';
+    return 'pack';
+}
+
+/**
+ * 存一步（呼叫端一輪一輪叫到身上沒有這種物品）。盒裝混搭散裝，看最上層那個箱子：
+ *   身上有裝好（或裝一半）的界伏盒 → 放進最下面還有空格的那層
+ *   最上層的界伏盒超過一半 → 往上多疊一層，新的那層放散裝（疊到 MAX_LAYERS 就不疊了）
+ *   最上層空格超過一半 → 散裝直接放，放到空格剩一半
+ *   空格剩一半以下 → 箱子裡的散裝拿出來，跟身上的一起裝進界伏盒（下一步再放回去）
  * @returns {Promise<{ok?: true, need?: 'shulker'|'chest', skip?: string, stop?: string}>}
  */
 async function storeOneBox(ctx, entry, name) {
     const { bot, s } = ctx;
     const base = layerPos(entry, 0);
+    // 撿界伏盒時可能走去追掉落物：每一步都先走回箱子前面（不然箱子打不開）
     if (!(await walkTo(ctx, map.frontOf(s, base)))) return { skip: `走不到 ${zhName(name)} 的箱子 ${posText(base)} 前面` };
-
-    // 身上已經有裝滿的就直接放；不然先裝
-    if (!heldFull(bot, name)) {
-        let box = heldPartial(bot, name);
-        if (!box && countOf(bot, name) > 0) {
-            const scan = await scanLayers(ctx, entry, name);
-            if (scan.skip) return { skip: scan.skip };
-            const layer = scan.layers.findIndex((l) => l.partialSlot !== null);
-            if (layer >= 0 && bot.inventory.emptySlotCount() > 0 && await withdrawPartial(ctx, entry, layer, name)) {
-                box = heldPartial(bot, name);
-                console.log(`📤 [分類] 從第 ${layer + 1} 層拿出裝到一半的界伏盒`);
-            }
-            if (!box) box = items(bot).find(isEmptyShulker);
-            if (!box) return { need: 'shulker' };
-        }
-        if (box && countOf(bot, name) > 0) {
-            const filled = await fillShulker(ctx, entry, name, box);
-            if (filled.skip || filled.stop) return filled;
-        }
-    }
-    if (!ctx.isActive()) return { stop: 'cancelled' };
-
-    // 撿界伏盒時可能走去追掉落物：先走回箱子前面（不然箱子打不開）
-    if (!(await walkTo(ctx, map.frontOf(s, base)))) return { skip: `走不回 ${zhName(name)} 的箱子 ${posText(base)} 前面` };
-    // 放進還有空格的那層；都滿了往上疊
     const scan = await scanLayers(ctx, entry, name);
     if (scan.skip) return { skip: scan.skip };
-    let layer = scan.layers.findIndex((l) => l.empty > 0);
-    if (layer < 0) {
-        if (entry.layers >= s.MAX_LAYERS) {
-            ctx.alert(`🚨 ${zhName(name)} 的箱子 ${s.MAX_LAYERS} 層都滿了（${posText(base)}），該清理物資了！剩下的先留在身上`);
-            return { skip: `${zhName(name)} 的箱子 ${s.MAX_LAYERS} 層都滿了` };
-        }
+    const topIndex = entry.layers - 1;
+    const top = scan.layers[topIndex];
+    const holdingBoxes = shulkersWith(bot, name) > 0;
+    if (!holdingBoxes && countOf(bot, name) === 0) return { ok: true };
+    const step = planStep(scan.layers, s.MAX_LAYERS, holdingBoxes);
+
+    if (step === 'full') {
+        ctx.alert(`🚨 ${zhName(name)} 的箱子 ${s.MAX_LAYERS} 層都滿了（${posText(base)}），該清理物資了！剩下的先留在身上`);
+        return { skip: `${zhName(name)} 的箱子 ${s.MAX_LAYERS} 層都滿了` };
+    }
+    if (step === 'add-layer') {
+        // 身上的界伏盒沒地方放，或最上層一半以上是界伏盒：往上多疊一層（新的那層放散裝）
         if (countKind(bot, 'chest') < chestsPerLayer(entry)) return { need: 'chest' };
         const failed = await addLayer(ctx, entry, name);
         if (failed) return { skip: failed };
-        layer = entry.layers - 1;
+        if (!holdingBoxes) console.log(`📦 [分類] ${zhName(name)} 第 ${topIndex + 1} 層一半以上是界伏盒，往上疊一層放散裝`);
+        return { ok: true };
     }
-    const box = items(bot).find((it) => holdsOnly(it, name));
-    const partial = box ? shulkerRoom(shulkerContents(box), name, stackSize(bot, name)) > 0 : false;
-    const deposited = await depositShulker(ctx, entry, layer, name);
-    if (deposited !== true) return { skip: `${zhName(name)} 的界伏盒放不進箱子（${deposited}）` };
-    entry.partial = partial;
-    save(ctx);
-    return { ok: true };
+    // 身上裝好的界伏盒：放進最下面還有空格的那層
+    if (step === 'deposit-box') {
+        const layer = scan.layers.findIndex((l) => l.empty > 0);
+        const box = items(bot).find((it) => holdsOnly(it, name));
+        const partial = box ? shulkerRoom(shulkerContents(box), name, stackSize(bot, name)) > 0 : false;
+        const deposited = await depositShulker(ctx, entry, layer, name);
+        if (deposited !== true) return { skip: `${zhName(name)} 的界伏盒放不進箱子（${deposited}）` };
+        entry.partial = partial;
+        save(ctx);
+        return { ok: true };
+    }
+
+    // 最上層空格超過一半：散裝直接放（放到空格剩一半）
+    if (step === 'loose') {
+        const moved = await depositLoose(ctx, entry, topIndex, name, halfOf(top));
+        if (moved > 0) {
+            console.log(`📥 [分類] ${zhName(name)} 散裝放進第 ${topIndex + 1} 層 ${moved} 個`);
+            return { ok: true };
+        }
+    }
+
+    // 空格剩一半以下：散裝裝進界伏盒（先拿裝到一半的，沒有用空的）
+    let box = heldPartial(bot, name);
+    const partialLayer = scan.layers.findIndex((l) => l.partialSlot !== null);
+    if (!box && partialLayer >= 0 && bot.inventory.emptySlotCount() > 0 && await withdrawPartial(ctx, entry, partialLayer, name)) {
+        box = heldPartial(bot, name);
+        console.log(`📤 [分類] 從第 ${partialLayer + 1} 層拿出裝到一半的界伏盒`);
+    }
+    if (!box) box = items(bot).find(isEmptyShulker);
+    if (!box) return { need: 'shulker' };
+    if (top.loose > 0) {
+        const taken = await withdrawLoose(ctx, entry, topIndex, name);
+        if (taken > 0) console.log(`📤 [分類] 第 ${topIndex + 1} 層的散裝 ${zhName(name)} 拿出 ${taken} 個一起裝界伏盒`);
+    }
+    const filled = await fillShulker(ctx, entry, name, box);
+    if (filled.skip || filled.stop) return filled;
+    return { ok: true }; // 下一步把裝好的界伏盒放回去
 }
+
+/** 身上的散裝 name 放進第 layer 層箱子，箱子空格剩 keepFree 格就停。回傳放了幾個。 */
+async function depositLoose(ctx, entry, layer, name, keepFree) {
+    const { bot } = ctx;
+    const before = countOf(bot, name);
+    await runChestTransaction(bot, bot.blockAt(layerPos(entry, layer)), {
+        label: '分類放散裝',
+        navigate: false,
+        isCancelled: () => !ctx.isActive(),
+        isDone: () => true,
+        work: async (chest) => {
+            for (const slot of windowInventorySlots(chest, (it) => it.name === name)) {
+                if (chestFree(chest) <= keepFree || !ctx.isActive()) break;
+                await shiftClick(bot, slot);
+            }
+            return undefined;
+        }
+    });
+    await syncInventory(bot);
+    return Math.max(0, before - countOf(bot, name));
+}
+
+/** 第 layer 層箱子裡的散裝 name 拿出來（背包留 2 格：放界伏盒、撿回來）。回傳拿了幾個。 */
+async function withdrawLoose(ctx, entry, layer, name) {
+    const { bot } = ctx;
+    const before = countOf(bot, name);
+    await runChestTransaction(bot, bot.blockAt(layerPos(entry, layer)), {
+        label: '分類拿散裝',
+        navigate: false,
+        isCancelled: () => !ctx.isActive(),
+        isDone: () => true,
+        work: async (chest) => {
+            const slots = chest.slots.slice(0, chest.inventoryStart).map((it, slot) => (it && it.name === name ? slot : -1)).filter((slot) => slot >= 0);
+            for (const slot of slots) {
+                if (windowFree(chest) <= 2 || !ctx.isActive()) break;
+                await shiftClick(bot, slot);
+            }
+            return undefined;
+        }
+    });
+    await syncInventory(bot);
+    return Math.max(0, countOf(bot, name) - before);
+}
+
+/** 箱子（視窗上半部）還有幾格空的。 */
+const chestFree = (window) => window.slots.slice(0, window.inventoryStart).filter((it) => !it).length;
 
 /** 一種物品全部存完（或存不下）。 */
 async function sortOne(ctx, name) {
@@ -1536,4 +1628,4 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 
 module.exports = {
     setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
-    woodNeed, woodNames, pickStash, missingSigns, placeShulker, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
+    woodNeed, woodNames, pickStash, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
