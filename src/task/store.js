@@ -11,8 +11,9 @@ const sorter = require('../sort/sortItems'); // 用 sorter.xxx 呼叫，測試�
  * @returns {Promise<boolean>} 有存完回傳 true
  */
 async function storeAtBase(bot, isActive) {
-    // 有設定分類倉儲（config.js 的 SORT.ORIGIN）就先去地下倉儲區分類；沒分完才回基地塞倉儲區箱子
-    if (sorter.sortEnabled()) {
+    // 有設定分類倉儲（sortsetup 或 config 的 SORT.ORIGIN）就先去地下倉儲區分類；沒分完才回基地塞倉儲區箱子。
+    // 這台電腦還沒有設定（換電腦）就先自動 sortsetup 一次
+    if (sorter.sortEnabled() || await sorter.autoSetup(bot, isActive)) {
         const sorted = await sorter.sortInventory(bot, isActive);
         if (!isActive()) return false;
         if (sorted.ok) {

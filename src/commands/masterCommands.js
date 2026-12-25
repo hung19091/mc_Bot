@@ -14,7 +14,7 @@ const { getTaskRules } = require('../task/taskRules');
 const { positionText } = require('../task/shared');
 const store = require('../task/store'); // 用 store.storeAtBase 呼叫，測試才換得掉
 const { testBlink } = require('../core/blink');
-const { setupFromCorner, sortQueue, sortCheck, sortEnabled } = require('../sort/sortItems');
+const { setupFromCorner, sortQueue, sortCheck, autoSetup } = require('../sort/sortItems');
 const { fetchItem } = require('../sort/fetch');
 const { readTask } = require('../task/shared');
 const buildMode = require('../build/buildMode');
@@ -165,7 +165,8 @@ async function storeNow(bot) {
  * @param {import('mineflayer').Bot} bot
  */
 async function sortQueueNow(bot) {
-  if (!sortEnabled()) {
+  // 這台電腦還沒有倉庫設定：先自動 sortsetup 一次（換電腦時）
+  if (!(await autoSetup(bot, () => Boolean(bot.entity)))) {
     replyMaster(bot, '還沒設定分類倉儲（先在倉庫角落排 L 再私訊 sortsetup）。');
     return;
   }
@@ -192,7 +193,8 @@ async function sortQueueNow(bot) {
  * @param {(bot: any, isActive: () => boolean) => Promise<{ok: boolean, reason?: string, summary?: string}>} job
  */
 async function sortJobNow(bot, label, job) {
-  if (!sortEnabled()) {
+  // 這台電腦還沒有倉庫設定：先自動 sortsetup 一次（換電腦時）
+  if (!(await autoSetup(bot, () => Boolean(bot.entity)))) {
     replyMaster(bot, '還沒設定分類倉儲（先在倉庫角落排 L 再私訊 sortsetup）。');
     return;
   }
@@ -218,7 +220,8 @@ async function sortJobNow(bot, label, job) {
  * @param {string} query 物品中文名或英文 ID
  */
 async function fetchNow(bot, query) {
-  if (!sortEnabled()) {
+  // 這台電腦還沒有倉庫設定：先自動 sortsetup 一次（換電腦時）
+  if (!(await autoSetup(bot, () => Boolean(bot.entity)))) {
     replyMaster(bot, '還沒設定分類倉儲，沒有倉儲清單可以找。');
     return;
   }

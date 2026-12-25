@@ -40,6 +40,7 @@ const SORT_DEFAULTS = {
     COMMAND: '/homes storage',
     WAIT: 7,
     SHARD: null,             // 倉庫在第幾分流（例如 37）：出發前讀側邊欄，不在就 /ts 37 切過去；null 不管
+    AUTO_SETUP: true,        // 這台電腦還沒有倉庫設定時，存倉前自動 sortsetup 一次（每次開機最多一次）
     ORIGIN: null,
     FACING: 'north',
     ROW_DIR: 'east',
@@ -1429,6 +1430,18 @@ async function arriveAtStorage(ctx) {
     const at = (pos) => (pos ? posText(pos) : '沒有');
     console.log(`🧭 [分類] 門口：空界伏盒 ${at(ctx.places.shulker)}、原木 ${at(ctx.places.wood)}、工作台 ${at(ctx.places.table)}、`
         + `暫存區 ${at(ctx.places.stash)}、垃圾桶 ${at(ctx.places.trash)}`);
+    // 清單對齊遊戲裡的告示牌（另一台電腦加的箱子、疊的層數）
+    const sync = syncWithSigns(bot, s, ctx.map);
+    if (sync.added.length + sync.updated.length + sync.duplicates.length + sync.unknown.length > 0) {
+        save(ctx);
+        const parts = [
+            sync.added.length ? `加進清單：${sync.added.join('、')}` : '',
+            sync.updated.length ? `更新：${sync.updated.join('、')}` : '',
+            sync.unknown.length ? `看不懂告示牌的箱子：${sync.unknown.join('、')}` : ''
+        ].filter(Boolean);
+        if (parts.length) console.log(`🔄 [分類] 倉儲清單對齊告示牌：${parts.join('；')}`);
+        ctx.notes.push(...sync.duplicates);
+    }
     await recoverPlacedShulkers(ctx);
     // 之前記成「擋住」的格子，現在空了就重新開放（新物品照順序會先補）
     const freed = unblockSlots(ctx);
@@ -1732,35 +1745,78 @@ async function sortNames(ctx, names) {
 }
 
 /**
- * 照倉庫裡每個箱子正面的告示牌重建倉儲清單（換一台電腦不用同步 storage-map.json）：
- * 告示牌第二行是英文 ID（BOT 貼的「中文名 / 英文 ID / 自動分類」），數往上疊了幾層、是不是大箱子。
- * 有箱子但看不懂告示牌的格子記成擋住（不會被拿去放別的東西）。直接改 data。
- * @returns {{count: number, unknown: string[]}}
+ * 照倉庫裡每個箱子正面的告示牌，把倉儲清單對齊遊戲裡的樣子（遊戲裡的告示牌為準，清單只是快取）：
+ * 告示牌第二行是英文 ID（BOT 貼的「中文名 / 英文 ID / 自動分類」）。兩台電腦輪流掛機、各自加了新箱子也會對齊：
+ *   清單沒有的箱子 → 加進清單；疊的層數變多 → 更新；同一格告示牌寫的是別的物品 → 照告示牌改；
+ *   同一種物品有兩個箱子 → 留清單原本那個，另一格記成擋住（回報）；有箱子但看不懂告示牌、清單也沒有 → 記成擋住。
+ * 只讀方塊、不走動（區塊沒載入的格子跳過）。直接改 data。
+ * @returns {{count: number, added: string[], updated: string[], duplicates: string[], unknown: string[]}}
  */
-function rebuildFromSigns(bot, s, data) {
-    const unknown = [];
-    let count = 0;
+function syncWithSigns(bot, s, data) {
+    const result = { count: 0, added: [], updated: [], duplicates: [], unknown: [] };
+    const owners = new Map(Object.entries(data.items).map(([name, entry]) => [entry.slot, name]));
+    const block = (index) => { if (!data.blocked.includes(index)) data.blocked.push(index); };
     for (let index = 0; index < map.totalSlots(s); index++) {
         const base = map.slotBase(s, index);
-        const block = bot.blockAt(base);
-        if (!block || block.name !== 'chest') continue;
+        const chest = bot.blockAt(base);
+        if (!chest || chest.name !== 'chest') continue;
         const words = getSignText(bot.blockAt(map.frontOf(s, base))).split(/\s+/).map((word) => word.trim()).filter(Boolean);
         const name = words.map((word) => word.toLowerCase()).find((word) => /^[a-z0-9_]+$/.test(word) && bot.registry.itemsByName[word]);
         // 中文名用告示牌第一行（沒裝遊戲、沒有中文名稱表的電腦也有）
         const zhOnSign = words.find((word) => word.toLowerCase() !== name && word !== '自動分類');
-        if (!name || data.items[name]) {
-            unknown.push(`第 ${index} 格 ${posText(base)}`);
-            if (!data.blocked.includes(index)) data.blocked.push(index);
+        const owner = owners.get(index);
+        if (!name) {
+            if (!owner) { // 清單有的話是告示牌掉了（收尾會補貼），不動
+                result.unknown.push(`第 ${index} 格 ${posText(base)}`);
+                block(index);
+            }
             continue;
         }
         let layers = 1;
         while (layers < s.MAX_LAYERS && bot.blockAt(base.offset(0, layers, 0)) && bot.blockAt(base.offset(0, layers, 0)).name === 'chest') layers++;
+        if (owner === name) {
+            if (layers > (data.items[name].layers || 1)) {
+                data.items[name].layers = layers;
+                result.updated.push(`${data.items[name].zh || zhName(name)} 疊到 ${layers} 層`);
+            }
+            continue;
+        }
+        if (owner) { // 這格告示牌寫的是別的物品：照告示牌
+            result.updated.push(`第 ${index} 格 ${data.items[owner].zh || zhName(owner)} → ${zhOnSign || zhName(name)}`);
+            delete data.items[owner];
+        }
+        if (data.items[name] && data.items[name].slot !== index) {
+            result.duplicates.push(`${data.items[name].zh || zhName(name)} 有兩個箱子：第 ${data.items[name].slot} 格和第 ${index} 格 ${posText(base)}（用前一個，後一個先不放東西）`);
+            block(index);
+            continue;
+        }
         const partner = bot.blockAt(partnerOf(s, base));
         const double = Boolean(partner && partner.name === 'chest' && !doubleProblem(bot, base, partnerOf(s, base)));
         data.items[name] = { slot: index, pos: [base.x, base.y, base.z], layers, partial: false, double, zh: zhName(name) !== name ? zhName(name) : (zhOnSign || name) };
-        count++;
+        data.blocked = data.blocked.filter((i) => i !== index);
+        result.added.push(data.items[name].zh);
+        result.count++;
     }
-    return { count, unknown };
+    return result;
+}
+
+/** 換一台電腦（清單是空的）時照告示牌重建：就是 syncWithSigns。 */
+const rebuildFromSigns = syncWithSigns;
+
+let autoSetupTried = false;
+
+/**
+ * 這台電腦還沒有倉庫設定（例如換一台電腦、沒有 storage-map.json）：自動跑一次 sortsetup，每次開機最多試一次。
+ * config 的 SORT.AUTO_SETUP 寫 false 就不試。回傳現在能不能用分類倉儲。
+ */
+async function autoSetup(bot, isActive) {
+    if (sortEnabled()) return true;
+    if (autoSetupTried || configSettings().AUTO_SETUP === false) return false;
+    autoSetupTried = true;
+    console.log('🔍 [分類設定] 這台電腦還沒有倉庫設定，自動 sortsetup 一次');
+    const text = await setupFromCorner(bot, isActive);
+    console.log(`📐 [分類設定] ${text}`);
+    return sortEnabled();
 }
 
 // ── 懶人設定：L 型 ───────────────────────────────────────────────
@@ -1820,11 +1876,11 @@ async function setupFromCorner(bot, isActive, limit = {}) {
     }
     console.log(`📐 [分類設定] ${result.info}`);
     const rebuiltText = rebuilt && rebuilt.count > 0
-        ? `；照告示牌找回 ${rebuilt.count} 種物品的箱子${rebuilt.unknown.length ? `（${rebuilt.unknown.length} 個箱子看不懂告示牌，先跳過那幾格）` : ''}`
+        ? `；照告示牌找回 ${rebuilt.count} 種物品的箱子${rebuilt.unknown.length ? `（${rebuilt.unknown.length} 個箱子看不懂告示牌，先跳過那幾格）` : ''}${rebuilt.duplicates.length ? `；${rebuilt.duplicates.join('；')}` : ''}`
         : '';
     return `✅ 分類倉儲設定好了：${result.info}${shardNow ? `，倉庫在 ${shardNow} 分流` : ''}${rebuiltText}。之後存倉就會自動分類${stored > 0 ? `（清單原有的 ${stored} 種照舊）` : ''}`;
 }
 
 module.exports = {
-    setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, rebuildFromSigns, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
+    setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, rebuildFromSigns, syncWithSigns, autoSetup, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
     woodNeed, woodNames, pickStash, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };

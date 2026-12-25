@@ -775,3 +775,30 @@ test('downloadLangFile：照啟動器的方式找到 zh_tw.json 下載到 cache�
     await downloadLangFile('1.20.4', { file, fetchJson });
     assert.strictEqual(calls.length, count); // 已經有了，不再下載
 });
+
+test('syncWithSigns：兩台電腦各自加了箱子——照告示牌對齊清單（新增、層數、告示牌改了、同物品兩個箱子）', () => {
+    // 清單（這台電腦）：鵝卵石在第 0 格 1 層、泥土在第 1 格
+    // 遊戲裡：第 0 格鵝卵石疊到 2 層；第 1 格告示牌改成沙子；第 2 格是另一台加的石頭；第 3 格又一個鵝卵石箱子
+    const blocks = { '100,40,200': 'chest', '100,41,200': 'chest', '102,40,200': 'chest', '104,40,200': 'chest', '100,40,203': 'chest' };
+    const signs = { '100,40,199': '鵝卵石 cobblestone 自動分類', '102,40,199': '沙 sand 自動分類', '104,40,199': '石頭 stone 自動分類', '100,40,202': '鵝卵石 cobblestone 自動分類' };
+    const w = world(blocks);
+    const bot = {
+        registry: { itemsByName: { cobblestone: {}, sand: {}, stone: {}, dirt: {} } },
+        blockAt(pos) {
+            const key = `${pos.x},${pos.y},${pos.z}`;
+            if (key in signs) return { name: 'oak_wall_sign', boundingBox: 'empty', signText: signs[key], position: pos };
+            return w.blockAt(pos);
+        }
+    };
+    const s = { ...LAYOUT, MAX_LAYERS: 3 }; // PER_ROW 3：第 3 格在下一排 (100, 40, 203)
+    const data = { items: { cobblestone: { slot: 0, pos: [100, 40, 200], layers: 1, zh: '鵝卵石' }, dirt: { slot: 1, pos: [102, 40, 200], layers: 1, zh: '泥土' } }, blocked: [] };
+    const result = sorter.syncWithSigns(bot, s, data);
+    assert.strictEqual(data.items.cobblestone.layers, 2);
+    assert.strictEqual(data.items.cobblestone.slot, 0);
+    assert.strictEqual(data.items.dirt, undefined);
+    assert.strictEqual(data.items.sand.slot, 1);
+    assert.strictEqual(data.items.stone.slot, 2);
+    assert.deepStrictEqual(data.blocked, [3]);
+    assert.strictEqual(result.duplicates.length, 1);
+    assert.match(result.duplicates[0], /鵝卵石 有兩個箱子：第 0 格和第 3 格/);
+});
