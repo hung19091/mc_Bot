@@ -463,3 +463,13 @@ test('missingSigns：清單裡的箱子正面沒告示牌的才算；區塊沒�
     const bot = { blockAt: (pos) => (pos.x >= 500 ? null : w.blockAt(pos)) };
     assert.deepStrictEqual(sorter.missingSigns(bot, LAYOUT, data).map((m) => m.name), ['cobblestone']);
 });
+
+test('倉儲清單：放在地上還沒敲回來的界伏盒（placedShulkers）存了再讀還在，沒有就不寫', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sortmap-'));
+    const file = path.join(dir, 'storage-map.json');
+    const data = sortMap.loadMap(file);
+    assert.strictEqual(data.placedShulkers, undefined);
+    data.placedShulkers = [[-1996, 26, 4586]];
+    sortMap.saveMap(file, data);
+    assert.deepStrictEqual(sortMap.loadMap(file).placedShulkers, [[-1996, 26, 4586]]);
+});

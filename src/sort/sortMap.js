@@ -86,6 +86,7 @@ function loadMap(file) {
     }
     const result = { items: data.items || {}, blocked: Array.isArray(data.blocked) ? data.blocked : [] };
     if (data.layout && typeof data.layout === 'object') result.layout = data.layout; // sortsetup 從 L 型算出來的格子設定
+    if (Array.isArray(data.placedShulkers) && data.placedShulkers.length > 0) result.placedShulkers = data.placedShulkers; // 放在地上還沒敲回來的界伏盒
     return result;
 }
 
