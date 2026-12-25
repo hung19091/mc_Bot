@@ -762,6 +762,7 @@ function shulkerSpot(bot, s, base) {
     const front = map.frontOf(s, base);
     const row = map.dirVec(s.ROW_DIR);
     for (const pos of [front.plus(row), front.minus(row), front.plus(map.dirVec(s.FACING))]) {
+        if (bot.entity && overlapsBot(bot, pos)) continue;
         if (isAir(bot.blockAt(pos)) && isAir(bot.blockAt(pos.offset(0, 1, 0))) && isSolid(bot.blockAt(pos.offset(0, -1, 0)))) return pos;
     }
     return null;
@@ -1449,8 +1450,18 @@ async function takeFromQueue(ctx, queues) {
 /** 佇列區沒搬的（BOT 自己要用的工具、牛排、釣竿）：回傳說明文字，沒有回傳 ''。 */
 const queueLeftover = (ctx) => [...(ctx.queueKept || [])].map(zhName).join('、');
 
-/** 界伏盒放地上打開用的空位：BOT 旁邊 1～3 格、這格和上面是空氣、下面實心，不是 BOT 站的那格。 */
-function openSpot(bot) {
+/**
+ * 這格跟 BOT 的身體有沒有重疊（玩家寬 0.6 格，再多留 0.1）。沒站在格子正中央時身體會壓到隔壁那格，
+ * 伺服器不准把方塊放在有人的地方（「Server refused to place … the block is still air」）。
+ */
+function overlapsBot(bot, pos) {
+    const { x, z } = bot.entity.position;
+    const r = 0.4;
+    return x + r > pos.x && x - r < pos.x + 1 && z + r > pos.z && z - r < pos.z + 1;
+}
+
+/** 界伏盒放地上打開用的空位：BOT 旁邊 1～3 格、這格和上面是空氣、下面實心，不跟 BOT 身體重疊。exclude：試過放不上去的。 */
+function openSpot(bot, exclude = []) {
     const feet = bot.entity.position.floored();
     const spots = [];
     for (let dy = -1; dy <= 1; dy++) {
@@ -1458,6 +1469,7 @@ function openSpot(bot) {
             for (let dz = -3; dz <= 3; dz++) {
                 if (dx === 0 && dz === 0) continue;
                 const pos = feet.offset(dx, dy, dz);
+                if (overlapsBot(bot, pos) || exclude.some((p) => p.equals(pos))) continue;
                 if (isAir(bot.blockAt(pos)) && isAir(bot.blockAt(pos.offset(0, 1, 0))) && isSolid(bot.blockAt(pos.offset(0, -1, 0)))) spots.push(pos);
             }
         }
@@ -1476,11 +1488,23 @@ async function unpackMixed(ctx) {
         if (!ctx.isActive()) return 'cancelled';
         const box = items(bot).find(isMixedShulker);
         if (!box || bot.inventory.emptySlotCount() <= SORT_TIMING.workSlots) return null;
-        const spot = openSpot(bot);
-        if (!spot) return `BOT 旁邊 3 格內沒有空地可以放界伏盒拆開（${posText(bot.entity.position.floored())}）`;
         const total = shulkerTotal(bot);
-        const placeError = await placeShulker(ctx, box, spot);
-        if (placeError) return placeError;
+        // 放不上去（例如剛好有東西擋著）就換一塊空地，最多試 3 塊
+        const tried = [];
+        let spot = null;
+        let placeError = null;
+        for (let attempt = 0; attempt < 3 && ctx.isActive(); attempt++) {
+            const candidate = openSpot(bot, tried);
+            if (!candidate) break;
+            placeError = await placeShulker(ctx, box, candidate);
+            if (!placeError) {
+                spot = candidate;
+                break;
+            }
+            tried.push(candidate);
+            console.log(`⚠️ [分類佇列] ${placeError}，換一塊空地`);
+        }
+        if (!spot) return placeError || `BOT 旁邊 3 格內沒有空地可以放界伏盒拆開（${posText(bot.entity.position.floored())}）`;
         const placed = bot.blockAt(spot);
 
         let moved = 0;

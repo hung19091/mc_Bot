@@ -518,3 +518,17 @@ test('planStep：盒裝混搭散裝——空格過半放散裝、剩一半以下
     assert.strictEqual(sorter.planStep([layer(0, 27)], 3, true), 'add-layer');
     assert.strictEqual(sorter.planStep([layer(0, 27), layer(0, 27), layer(0, 27)], 3, true), 'full');
 });
+
+test('openSpot／shulkerSpot：BOT 沒站在格子中央，身體壓到的隔壁格不選（伺服器不准放在有人的地方）', () => {
+    const w = world();
+    // 站在 (100, 40, 200) 那格靠西邊（x = 100.15）：身體壓到 x = 99 那排
+    const bot = { blockAt: w.blockAt, entity: { position: new Vec3(100.15, 40, 200.5) } };
+    const spot = sorter.openSpot(bot);
+    assert.ok(spot && spot.x !== 99 && !(spot.x === 100 && spot.z === 200));
+    // 試過的不再選
+    assert.ok(!sorter.openSpot(bot, [spot]).equals(spot));
+    // 裝東西的界伏盒位置：正面那格東邊被 BOT 壓到就換西邊
+    const base = new Vec3(100, 40, 200);
+    const near = { blockAt: w.blockAt, entity: { position: new Vec3(100.85, 40, 199.5) } };
+    assert.deepStrictEqual(sorter.shulkerSpot(near, LAYOUT, base), new Vec3(99, 40, 199));
+});
