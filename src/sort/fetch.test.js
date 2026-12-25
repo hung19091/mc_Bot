@@ -34,3 +34,22 @@ test('guideTarget：拉「另一個」帳號——HIRO_NAGA 帶路拉主人，�
     assert.strictEqual(guideTarget('hiro_qqx', cfg), 'HIRO_NAGA');
     assert.strictEqual(guideTarget('HIRO_QQX', { MY_MASTER_ID: 'HIRO_QQX', BOTS: [{ username: 'HIRO_QQX' }] }), null);
 });
+
+test('取物等主人：主人一出現在旁邊（entitySpawn）就算到了，不用等輪詢', async () => {
+    const { EventEmitter } = require('events');
+    const { Vec3 } = require('vec3');
+    const fetchModule = require('./fetch');
+    const bot = new EventEmitter();
+    bot.entity = { position: new Vec3(0, 40, 0) };
+    bot.players = {};
+    const started = Date.now();
+    setTimeout(() => {
+        const entity = { username: 'HIRO_QQX', position: new Vec3(0.5, 40, 0.5) };
+        bot.players.HIRO_QQX = { entity };
+        bot.emit('entitySpawn', entity);
+    }, 30);
+    const result = await fetchModule.waitForMaster(bot, 'HIRO_QQX', () => true);
+    assert.deepStrictEqual(result, { ok: true });
+    assert.ok(Date.now() - started < 1000);
+    assert.strictEqual(bot.listenerCount('entityMoved'), 0); // 用完拿掉監聽
+});

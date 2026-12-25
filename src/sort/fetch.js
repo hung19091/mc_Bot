@@ -88,18 +88,28 @@ async function waitForMaster(bot, master, isActive) {
         const text = String(message).trim();
         if (position === 'system' && !text.includes(' -> ') && FETCH_CONFIG.deniedPattern.test(text)) denied = text;
     };
+    // 主人一出現或一動就檢查（不等下一次輪詢），到了 BOT 馬上走，少擋一點視線
+    let arrived = false;
+    const near = () => {
+        const entity = bot.players[master] && bot.players[master].entity;
+        return Boolean(entity) && entity.position.distanceTo(bot.entity.position) <= FETCH_CONFIG.arriveDistance;
+    };
+    const onEntity = (entity) => { if (entity && entity.username === master && near()) arrived = true; };
     bot.on('messagestr', onMessage);
+    bot.on('entitySpawn', onEntity);
+    bot.on('entityMoved', onEntity);
     try {
         const since = Date.now();
         while (isActive() && Date.now() - since < FETCH_CONFIG.acceptWaitMs) {
-            const entity = bot.players[master] && bot.players[master].entity;
-            if (entity && entity.position.distanceTo(bot.entity.position) <= FETCH_CONFIG.arriveDistance) return { ok: true };
+            if (arrived || near()) return { ok: true };
             if (denied) return { ok: false, reason: `伺服器說：「${denied.slice(0, 40)}」` };
-            await sleep(500);
+            await sleep(100);
         }
         return { ok: false, reason: isActive() ? `等了 ${FETCH_CONFIG.acceptWaitMs / 1000} 秒主人沒傳送過來（沒按 /tpaccept？）` : 'cancelled' };
     } finally {
         bot.removeListener('messagestr', onMessage);
+        bot.removeListener('entitySpawn', onEntity);
+        bot.removeListener('entityMoved', onEntity);
     }
 }
 
@@ -152,6 +162,10 @@ async function fetchItem(bot, query, isActive, reply) {
         bot.chat(prefix + conciseChatText(where, prefix).text);
         console.log(`↩️ [取物] 私訊 ${master}：${where}`);
     }
+    // 轉頭看著箱子：有些伺服器傳送會沿用 BOT 的面向，主人落地就是看著箱子
+    try {
+        await bot.lookAt(base.offset(0.5, 0.5, 0.5), true);
+    } catch (err) { /* 轉不了頭不影響 */ }
     bot.chat(`/tpahere ${master}`);
     const came = await waitForMaster(bot, master, isActive);
     if (!isActive()) return { ok: false, reason: 'cancelled' };
@@ -164,4 +178,4 @@ async function fetchItem(bot, query, isActive, reply) {
     return came.ok ? { ok: true, label, target: master } : { ok: false, reason: came.reason };
 }
 
-module.exports = { fetchItem, findStored, storedList, guideTarget, FETCH_CONFIG };
+module.exports = { fetchItem, findStored, storedList, guideTarget, waitForMaster, FETCH_CONFIG };
