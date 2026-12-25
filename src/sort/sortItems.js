@@ -71,7 +71,8 @@ const SORT_TIMING = {
     maxRoundsPerItem: 40,      // 一種物品最多來回幾次（防止卡在迴圈）
     pickaxeMinDurability: 20,  // 鎬子剩下耐久少於這個就先去裝備區換一把（敲一次界伏盒用 1）
     tableSearchDistance: 8,    // 原木箱旁邊的工作台：離 BOT（站在門口）多遠內算數
-    queueMaxRounds: 300,       // sortqueue 最多來回幾輪（防止卡在迴圈）
+    queueMaxRounds: 300,
+    maxSignFixes: 10,          // 每趟收尾最多補貼幾個沒貼到的告示牌       // sortqueue 最多來回幾輪（防止卡在迴圈）
     denialWindowMs: 5000,      // 放方塊失敗前幾秒內伺服器說「沒有許可」就附在錯誤裡
     workSlots: 4               // 分類要空的背包格數（做箱子、告示牌的原木木板木棍，放儲物箱、告示牌、界伏盒）
 };
@@ -1171,6 +1172,8 @@ async function finishTrip(ctx, stop) {
         console.log('🛑 [分類] 停下來了');
         return { ok: false, reason: 'cancelled' };
     }
+    await fixMissingSigns(ctx);
+    if (!isActive()) return { ok: false, reason: 'cancelled' };
     await returnSupplies(ctx);
 
     console.log(`✅ [分類] 存好：${ctx.stored.join('、') || '（沒有）'}`);
@@ -1179,6 +1182,41 @@ async function finishTrip(ctx, stop) {
     const left = items(bot).filter((it) => isSortable(it) || packedName(it) || isMixedShulker(it)).length;
     if (stop || left > 0) return { ok: false, reason: stop || `還有 ${left} 疊沒分類（${ctx.skipped.join('；')}）` };
     return { ok: true };
+}
+
+/** 倉儲清單裡的箱子（區塊有載入、箱子還在）正面沒有告示牌的：[{ name, base }]。 */
+function missingSigns(bot, s, data) {
+    const result = [];
+    for (const [name, entry] of Object.entries(data.items)) {
+        const base = new Vec3(...entry.pos);
+        const chest = bot.blockAt(base);
+        const front = bot.blockAt(map.frontOf(s, base));
+        if (!chest || !front || chest.name !== 'chest') continue;
+        if (!front.name.includes('sign')) result.push({ name, base });
+    }
+    return result;
+}
+
+/**
+ * 每趟收尾檢查一次：有箱子沒貼到告示牌（之前貼失敗，或被敲掉）就補貼。每趟最多補 maxSignFixes 個。
+ */
+async function fixMissingSigns(ctx) {
+    const missing = missingSigns(ctx.bot, ctx.s, ctx.map).slice(0, SORT_TIMING.maxSignFixes);
+    if (missing.length === 0) return;
+    console.log(`🪧 [分類] 有 ${missing.length} 個箱子沒貼告示牌，補貼：${missing.map((m) => zhName(m.name)).join('、')}`);
+    for (const { name, base } of missing) {
+        if (!ctx.isActive()) return;
+        const lack = await ensureSupply(ctx, { sign: 1 });
+        if (lack) {
+            if (lack.stop !== 'cancelled') ctx.notes.push(`補貼告示牌時拿不到告示牌：${lack.stop}`);
+            return;
+        }
+        if (!(await walkTo(ctx, map.frontOf(ctx.s, base)))) {
+            ctx.notes.push(`走不到 ${zhName(name)} 的箱子 ${posText(base)} 前面補貼告示牌`);
+            continue;
+        }
+        await placeSign(ctx, base, name);
+    }
 }
 
 // ── 佇列區、界伏盒拆盒 ─────────────────────────────────────────────
@@ -1405,4 +1443,4 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 
 module.exports = {
     setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
-    woodNeed, woodNames, pickStash, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
+    woodNeed, woodNames, pickStash, missingSigns, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };

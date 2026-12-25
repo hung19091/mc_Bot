@@ -148,11 +148,13 @@ async function walkToChest(bot, chestBlock, isCancelled) {
             movements.scafoldingBlocks = [];
         }
         haltBot(bot);
-        await withTimeout(
-            bot.pathfinder.goto(new goals.GoalLookAtBlock(chestBlock.position, bot.world)),
-            SIGN_CHEST_CONFIG.navigationTimeoutMs,
-            'NavigationTimeout'
-        );
+        const goal = new goals.GoalLookAtBlock(chestBlock.position, bot.world);
+        // 開了瞬移（config 的 BLINK）：平的直線段先瞬移，剩下的照常走
+        const { blinkTravel } = require('../core/blink'); // 用到才載入，避免載入順序繞圈
+        const blink = await blinkTravel(bot, goal, { movements, isActive: () => !isCancelled(), label: '開箱瞬移' });
+        if (!blink.arrived && !isCancelled()) {
+            await withTimeout(bot.pathfinder.goto(goal), SIGN_CHEST_CONFIG.navigationTimeoutMs, 'NavigationTimeout');
+        }
     } catch (err) {
         if (isCancelled()) {
             return null;

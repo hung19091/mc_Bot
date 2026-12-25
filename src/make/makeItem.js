@@ -269,8 +269,13 @@ async function openStationTable(bot, block) {
     if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
     try {
         if (bot.entity.position.distanceTo(block.position.offset(0.5, 0.5, 0.5)) > MAKE_TIMING.tableReach) {
-            await withTimeout(bot.pathfinder.goto(new goals.GoalLookAtBlock(block.position, bot.world)), 15000, '走到工作台逾時')
-                .catch((err) => console.log(`⚠️ [合成] 走到工作台失敗，直接試著點：${errorMessage(err)}`));
+            const goal = new goals.GoalLookAtBlock(block.position, bot.world);
+            const { blinkTravel } = require('../core/blink');
+            const blink = await blinkTravel(bot, goal, { label: '工作台瞬移' });
+            if (!blink.arrived) {
+                await withTimeout(bot.pathfinder.goto(goal), 15000, '走到工作台逾時')
+                    .catch((err) => console.log(`⚠️ [合成] 走到工作台失敗，直接試著點：${errorMessage(err)}`));
+            }
             haltBot(bot);
         }
         await withTimeout(bot.openBlock(block), MAKE_TIMING.tableOpenTimeoutMs, '工作台沒打開');

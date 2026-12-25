@@ -451,3 +451,15 @@ test('withDenial：放方塊前幾秒伺服器說沒有許可，錯誤就附上�
     assert.match(sorter.withDenial(ctx, '放箱子失敗'), /放箱子失敗。伺服器說：「\[領地\].*」→ 請在領地給 HIRO_NAGA 建造權限/);
     assert.strictEqual(sorter.withDenial({ bot: {}, denial: () => null }, '放箱子失敗'), '放箱子失敗');
 });
+
+test('missingSigns：清單裡的箱子正面沒告示牌的才算；區塊沒載入、箱子不見了不算', () => {
+    const data = { items: {
+        cobblestone: { pos: [100, 40, 200] },  // 正面 (100,40,199) 是空氣 → 缺
+        dirt: { pos: [102, 40, 200] },         // 正面有告示牌
+        sand: { pos: [104, 40, 200] },         // 箱子不見了
+        gravel: { pos: [500, 40, 200] }        // 區塊沒載入
+    } };
+    const w = world({ '100,40,200': 'chest', '102,40,200': 'chest', '102,40,199': 'oak_wall_sign' });
+    const bot = { blockAt: (pos) => (pos.x >= 500 ? null : w.blockAt(pos)) };
+    assert.deepStrictEqual(sorter.missingSigns(bot, LAYOUT, data).map((m) => m.name), ['cobblestone']);
+});
