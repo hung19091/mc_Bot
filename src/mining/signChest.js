@@ -68,6 +68,24 @@ function findAdjacentChest(bot, pos) {
 // 每個關鍵字上次找到的告示牌座標：找不到時拿來對照，看是不是 BOT 沒站在平常的位置
 const lastFoundSigns = new Map();
 
+/**
+ * 附近所有寫著（擁有者＋）keyword 的告示牌旁邊的箱子，近的在前（倉儲區可以有好幾個箱子）。
+ * @returns {any[]} 箱子方塊
+ */
+function findSignChests(bot, keyword, { requireOwner = true } = {}) {
+    const signIds = bot.registry.blocksArray.filter((block) => block.name.includes('sign')).map((block) => block.id);
+    const signPositions = bot.findBlocks({ matching: signIds, maxDistance: SIGN_CHEST_CONFIG.signSearchDistance, count: SIGN_CHEST_CONFIG.signSearchCount });
+    const chests = new Map();
+    for (const pos of signPositions) {
+        const text = getSignText(bot.blockAt(pos));
+        if ((requireOwner && !text.includes(SIGN_OWNER)) || !text.includes(keyword)) continue;
+        const chest = findAdjacentChest(bot, pos);
+        if (chest) chests.set(chest.position.toString(), chest);
+    }
+    const here = bot.entity.position;
+    return [...chests.values()].sort((a, b) => a.position.distanceTo(here) - b.position.distanceTo(here));
+}
+
 function findSignChest(bot, keyword, { requireOwner = true } = {}) {
     const signIds = bot.registry.blocksArray
         .filter((block) => block.name.includes('sign'))
@@ -292,4 +310,4 @@ async function runChestTransaction(bot, chestBlock, options) {
     return { ok: false, reason };
 }
 
-module.exports = { SIGN_CHEST_CONFIG, CHEST_RETRY_CONFIG, getSignText, findSignChest, findAgreeButton, openChestNearby, runChestTransaction };
+module.exports = { SIGN_CHEST_CONFIG, CHEST_RETRY_CONFIG, getSignText, findSignChest, findSignChests, findAgreeButton, openChestNearby, runChestTransaction };

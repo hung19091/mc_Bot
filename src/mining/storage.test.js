@@ -153,3 +153,23 @@ test('makeRoomByTossing keepNames：合成要用的材料不丟', async () => {
         Object.assign(TOSS_CONFIG, saved);
     }
 });
+
+test('findSignChests：倉儲區有好幾個箱子，全部找出來、近的在前', () => {
+    const { findSignChests } = require('./signChest');
+    const config = require('../../config');
+    const { Vec3 } = require('vec3');
+    const signs = { '0,64,0': `${config.SIGN_OWNER} 倉儲區`, '10,64,0': `${config.SIGN_OWNER} 倉儲區`, '5,64,0': `${config.SIGN_OWNER} 裝備區` };
+    const chests = new Set(['1,64,0', '11,64,0', '6,64,0']);
+    const bot = {
+        entity: { position: new Vec3(12, 64, 0) },
+        registry: { blocksArray: [{ name: 'oak_wall_sign', id: 1 }] },
+        findBlocks: () => Object.keys(signs).map((k) => new Vec3(...k.split(',').map(Number))),
+        blockAt(pos) {
+            const key = `${pos.x},${pos.y},${pos.z}`;
+            if (signs[key]) return { name: 'oak_wall_sign', signText: signs[key], position: pos };
+            if (chests.has(key)) return { name: 'chest', position: pos };
+            return { name: 'air', position: pos };
+        }
+    };
+    assert.deepStrictEqual(findSignChests(bot, '倉儲區').map((c) => c.position.x), [11, 1]);
+});

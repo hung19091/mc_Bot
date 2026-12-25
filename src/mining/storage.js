@@ -1,6 +1,6 @@
 // 存倉模組：把背包中非核心物資存進「倉儲區」告示牌旁的箱子。
 const { STORAGE_SIGN_KEYWORD, WARP_BASE_COMMAND, TELEPORT_WAIT_MS, TOSS_WARP_COMMAND } = require('../../config');
-const { findSignChest, runChestTransaction } = require('./signChest');
+const { findSignChest, findSignChests, runChestTransaction } = require('./signChest');
 const { isProtectedItem, isInventoryFull, isKeepItem, TOSS_CONFIG } = require('../core/items');
 const { sleep, errorMessage, notifyMaster } = require('../core/utils');
 
@@ -257,7 +257,7 @@ async function storeAllItemsToSignChest(bot, keyword = STORAGE_SIGN_KEYWORD, isC
 
         console.log('🚶 [儲存] 正在走向指定的箱子...');
         let chestRoom = null; // 最後一次存完時，箱子還有沒有空格
-        const result = await runChestTransaction(bot, chestBlock, {
+        const storeInto = (block) => runChestTransaction(bot, block, {
             label: '儲存',
             isCancelled,
             isDone: () => getStorableItems(bot).length === 0,
@@ -267,6 +267,15 @@ async function storeAllItemsToSignChest(bot, keyword = STORAGE_SIGN_KEYWORD, isC
                 return reason;
             }
         });
+        let result = await storeInto(chestBlock);
+        // 倉儲區有好幾個箱子：這個滿了就換下一個，全部都滿了才算存不下
+        const others = findSignChests(bot, keyword).filter((other) => !other.position.equals(chestBlock.position));
+        for (const other of others) {
+            if (result.ok || result.reason === 'cancelled' || chestRoom !== false || getStorableItems(bot).length === 0) break;
+            console.log(`📦 [儲存] 這個倉儲箱滿了，換下一個 ${other.position}`);
+            chestRoom = null;
+            result = await storeInto(other);
+        }
 
         if (result.reason === 'cancelled') {
             return false;
