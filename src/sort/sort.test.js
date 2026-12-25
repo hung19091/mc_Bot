@@ -693,3 +693,9 @@ test('airRoute／airBlink：地面過不去就從上面越過去——找三段�
         clearInterval(ticker);
     }
 });
+
+test('cellCenter：pathfinder 整理過的路線點已經是 x.5，不能再加 0.5；整數格子也換成正中央', () => {
+    assert.deepStrictEqual(blink.cellCenter({ x: -1988.5, y: 26, z: 4587.5 }), new Vec3(-1988.5, 26, 4587.5));
+    assert.deepStrictEqual(blink.cellCenter({ x: -1989, y: 26, z: 4587 }), new Vec3(-1988.5, 26, 4587.5));
+    assert.deepStrictEqual(blink.cellCenter({ x: 100.5, y: 40, z: 199.5 }), new Vec3(100.5, 40, 199.5));
+});

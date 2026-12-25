@@ -77,6 +77,11 @@ function markRejected(where, reason, notify) {
 
 
 const isSolid = (block) => Boolean(block) && block.boundingBox === 'block';
+/**
+ * 路線點那格的正中央（腳的位置）。pathfinder 整理過的路線點本來就是 x.5（Math.floor + 0.5），
+ * 不能再加 0.5（以前加了，點全跑到格子邊角，貼著走道旁的箱子，幾乎都判定擋住）。
+ */
+const cellCenter = (node) => new Vec3(Math.floor(node.x) + 0.5, node.y, Math.floor(node.z) + 0.5);
 const fmt = (pos) => `(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}, ${pos.z.toFixed(1)})`;
 
 /**
@@ -174,7 +179,7 @@ async function blinkAlongPoints(bot, points) {
         // 記下為什麼沒瞬移（給 blinkTravel 印出來）：離起點夠遠的第一個路線點被什麼擋住
         const far = points.find((p) => from.distanceTo(p) >= BLINK_CONFIG.minDistance);
         const reason = !far ? '剩下的路不到 3 格' : blinkProblem(bot, from, far) || '直線能到的點都不到 3 格';
-        const route = points.slice(0, 6).map((p) => `${p.x - 0.5},${p.z - 0.5}`).join(' → ');
+        const route = points.slice(0, 6).map((p) => `${Math.floor(p.x)},${Math.floor(p.z)}`).join(' → ');
         return { index: 0, count: 0, reason: `從 ${fmt(from)}：${reason}；路線前幾格 ${route}` };
     }
     let count = 0;
@@ -328,7 +333,7 @@ async function blinkTravel(bot, goal, { movements, isActive = () => true, label 
         haltBot(bot);
         const plan = bot.pathfinder.getPathTo(moves, goal, BLINK_CONFIG.planTimeoutMs);
         if (!plan || plan.status === 'noPath' || !plan.path || plan.path.length === 0) { why = why || `算不出路線（${plan ? plan.status : '沒有結果'}）`; break; }
-        const points = plan.path.map((node) => new Vec3(node.x + 0.5, node.y, node.z + 0.5));
+        const points = plan.path.map(cellCenter);
         const jump = await blinkAlongPoints(bot, points);
         if (jump.reason) why = why || jump.reason;
         result.blinks += jump.count;
@@ -354,7 +359,7 @@ async function blinkTravel(bot, goal, { movements, isActive = () => true, label 
         const plan = bot.pathfinder.getPathTo(moves, goal, BLINK_CONFIG.planTimeoutMs);
         const end = plan && plan.path && plan.path.length > 0 ? plan.path[plan.path.length - 1] : null;
         if (end && goal.isEnd(new Vec3(end.x, end.y, end.z).floored())) {
-            const target = new Vec3(end.x + 0.5, end.y, end.z + 0.5);
+            const target = cellCenter(end);
             const air = bot.entity.position.distanceTo(target) < BLINK_CONFIG.minDistance ? { ok: false } : await airBlink(bot, target);
             if (air.rejected) {
                 markRejected(label, air.reason, (text) => notifyMaster(bot, text));
@@ -408,4 +413,4 @@ async function testBlink(bot) {
 }
 
 module.exports = {
-    planChain, lCorner, airRoute, airBlink, blinkTo, tryBlink, blinkTravel, blinkAlongPoints, testBlink, blinkProblem, blinkEnabled, blinkAllowed, markRejected, BLINK_CONFIG, blinkState: state };
+    cellCenter, planChain, lCorner, airRoute, airBlink, blinkTo, tryBlink, blinkTravel, blinkAlongPoints, testBlink, blinkProblem, blinkEnabled, blinkAllowed, markRejected, BLINK_CONFIG, blinkState: state };
