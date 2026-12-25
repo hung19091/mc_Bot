@@ -1,5 +1,6 @@
 // 四座建築的設計。改大小、換材料改這裡，再跑 node tools/blueprints/generate.js 輸出資料夾
 const { Canvas, OPPOSITE } = require('./canvas');
+const { broomGirl } = require('./broomGirl');
 
 /** 固定的亂數（同一格每次結果一樣），用來混搭破損的磚。 */
 function noise(x, y, z) {
@@ -324,5 +325,7 @@ module.exports = [
     { file: '01_茶屋庭院', description: '日式茶屋、緣側、枯山水、櫻花樹', build: teaHouse },
     { file: '02_紅色神社', description: '鳥居、參道、本殿', build: shrine },
     { file: '03_三重塔', description: '三層佛塔，中間有梯子可以爬上去', build: pagoda },
-    { file: '04_地底水晶廢墟', description: '全部完整方塊，BOT 可以整座蓋', build: ruins }
+    { file: '04_地底水晶廢墟', description: '全部完整方塊，BOT 可以整座蓋', build: ruins },
+    { file: '05_掃把女孩雕像', description: '大型立體人物，中空，全部完整方塊', build: () => broomGirl() },
+    { file: '05_掃把女孩雕像_v2流淚', description: '第二版：閉著眼睛流眼淚', build: () => broomGirl({ crying: true }) }
 ];
