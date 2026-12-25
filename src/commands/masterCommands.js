@@ -13,7 +13,7 @@ const testRun = require('../task/testRun');
 const { getTaskRules } = require('../task/taskRules');
 const { positionText } = require('../task/shared');
 const store = require('../task/store'); // 用 store.storeAtBase 呼叫，測試才換得掉
-const { testBlink } = require('../sort/blink');
+const { testBlink } = require('../core/blink');
 const { readTask } = require('../task/shared');
 const buildMode = require('../build/buildMode');
 const { handleBuildCommand } = require('../build/buildCommands');
@@ -21,7 +21,7 @@ const makeItem = require('../make/makeItem');
 const spectator = require('../build/spectator');
 
 const HELP_SHORT = '可用指令：go、stop、storage、throw、board、task、here、reload、sethome、test、wp、payme、notify、bp、make、tptest（各指令說明見小黑窗）';
-const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）、payme 數字（執行 /pay 主人 數字，轉帳給主人）、notify [on|off]（開關 BOT 主動私訊你，預設關閉）、bp（建築模式，單打 bp 看用法）、make 物品 [數量]（到合成區拿材料自動合成，放進成品箱；物品打中文全名或英文 ID，例如 make 中繼器 256、make 儲物箱 64；不寫數量做到材料用完；材料不對會回覆缺什麼）、tptest（瞬移測試：往旁邊 5 格瞬移再回來，看伺服器准不准，成功才把 config 的 SORT.BLINK 打開）';
+const HELP_TEXT = '可用指令：go（開始挖土）、stop（停止）、storage（回倉存物；挖土中存完繼續挖，任務中存完繼續任務，其他時候存完待命）、throw（停止並丟出身上所有物品）、board（在小黑窗印出側邊欄）、task（開關任務模式）、here（印出你目前位置的 goto 設定）、reload（重新讀取 tasks.js）、sethome [名稱]（在 BOT 目前位置設定 home，回傳名稱當任務傳送點）、test 關鍵字 [秒數]（照 tasks.js 試跑一次，預設 60 秒後回家）、wp 名稱（停下工作並執行 /warp 名稱）、payme 數字（執行 /pay 主人 數字，轉帳給主人）、notify [on|off]（開關 BOT 主動私訊你，預設關閉）、bp（建築模式，單打 bp 看用法）、make 物品 [數量]（到合成區拿材料自動合成，放進成品箱；物品打中文全名或英文 ID，例如 make 中繼器 256、make 儲物箱 64；不寫數量做到材料用完；材料不對會回覆缺什麼）、tptest（瞬移測試：往旁邊 5 格瞬移再回來，看伺服器准不准，成功才在 config.local.js 寫 BLINK: true，分類倉儲和建築移動都會瞬移）';
 
 function replyMaster(bot, text) {
   console.log(`↩️ [回覆主人] ${text}`); // 控制台和小黑窗也看得到回覆

@@ -19,7 +19,7 @@ const { isProtectedItem } = require('../core/items');
 const { zhName } = require('../core/itemNames');
 const { equipToHand } = require('../task/equipItem');
 const { syncInventory } = require('../task/inventoryCraft');
-const { tryBlink } = require('./blink');
+const { blinkTravel } = require('../core/blink');
 const { sleep, withTimeout, haltBot, errorMessage, notifyMaster, waitForCondition } = require('../core/utils');
 const map = require('./sortMap');
 const { SHULKER_SLOTS, isShulker, shulkerContents, isEmptyShulker, shulkerRoom, holdsOnly } = require('./shulker');
@@ -31,15 +31,14 @@ const SORT_DEFAULTS = {
     FACING: 'north',
     ROW_DIR: 'east',
     NEXT_ROW_DIR: 'south',
-    SPACING: 2,
+    SPACING: 3,              // 大箱子佔 2 格寬，再空 1 格
     ROW_SPACING: 3,
     PER_ROW: 10,
     ROWS: 10,
     MAX_LAYERS: 3,
     SUPPLY: { chest: '空箱子', sign: '空告示牌', shulker: '空界伏盒' },
     TRASH_SIGN: '垃圾桶',
-    MAP_FILE: 'storage-map.json',
-    BLINK: false             // 倉儲區內瞬移（先私訊 tptest 確認伺服器准不准）
+    MAP_FILE: 'storage-map.json'
 };
 
 const SORT_TIMING = {
@@ -130,14 +129,17 @@ async function walkTo(ctx, pos) {
     const { bot } = ctx;
     const center = pos.offset(0.5, 0, 0.5);
     if (bot.entity.position.distanceTo(center) <= 1) return true;
-    // 直線沒擋又開了瞬移就瞬移過去，不然衝刺走路
-    if (await tryBlink(bot, pos, ctx.s.BLINK)) return true;
     const movements = bot.pathfinder.movements;
     const saved = movements && { canDig: movements.canDig, allow1by1towers: movements.allow1by1towers, scafoldingBlocks: movements.scafoldingBlocks, allowSprinting: movements.allowSprinting };
+    const goal = new goals.GoalBlock(pos.x, pos.y, pos.z);
     try {
         if (movements) Object.assign(movements, { canDig: false, allow1by1towers: false, scafoldingBlocks: [], allowSprinting: true });
         haltBot(bot);
-        await withTimeout(bot.pathfinder.goto(new goals.GoalBlock(pos.x, pos.y, pos.z)), SORT_TIMING.walkTimeoutMs, '走路逾時');
+        // 開了瞬移：照路線平的那幾段瞬移，上下樓梯走路；沒開（或被伺服器拉回過）就整段衝刺走路
+        const blink = await blinkTravel(bot, goal, { movements, isActive: ctx.isActive, label: '倉儲瞬移' });
+        if (!blink.arrived && ctx.isActive()) {
+            await withTimeout(bot.pathfinder.goto(goal), SORT_TIMING.walkTimeoutMs, '走路逾時');
+        }
     } catch (err) {
         if (ctx.isActive()) console.log(`⚠️ [分類] 走到 ${posText(pos)} 失敗：${errorMessage(err)}`);
     } finally {
@@ -249,30 +251,57 @@ async function returnSupplies(ctx) {
 
 // ── 物品的格子 ─────────────────────────────────────────────────────
 
-/** 這格能不能用：箱子那疊（MAX_LAYERS 格高）是空氣、下面是實心；正面站的那格能站。null 代表區塊沒載入。 */
+/** 大箱子的另一半：base 往 ROW_DIR 一格。 */
+const partnerOf = (s, base) => base.plus(map.dirVec(s.ROW_DIR));
+
+/**
+ * 這格能不能用：大箱子兩半那兩疊（各 MAX_LAYERS 格高）是空氣、下面是實心；正面站的那格能站。null 代表區塊沒載入。
+ * 旁邊本來有箱子沒關係：左半邊蹲著放（不會跟旁邊的合併），右半邊蹲著點左半邊的側面放（只會跟左半邊合併）。
+ */
 function slotUsable(bot, s, base) {
     const front = map.frontOf(s, base);
-    const blocks = [base.offset(0, -1, 0), front.offset(0, -1, 0), front, front.offset(0, 1, 0)];
-    for (let i = 0; i < s.MAX_LAYERS; i++) blocks.push(base.offset(0, i, 0));
-    if (blocks.some((pos) => !bot.blockAt(pos))) return null;
-    const column = Array.from({ length: s.MAX_LAYERS }, (_, i) => bot.blockAt(base.offset(0, i, 0)));
-    // 左右（同一排的方向）本來就有箱子：放下去可能跟它變成大箱子，不用這格
-    const row = map.dirVec(s.ROW_DIR);
-    const besideChest = Array.from({ length: s.MAX_LAYERS }, (_, i) => [base.offset(0, i, 0).plus(row), base.offset(0, i, 0).minus(row)]).flat()
-        .some((pos) => { const block = bot.blockAt(pos); return Boolean(block) && /^(trapped_)?chest$/.test(block.name); });
-    if (besideChest) return false;
-    return isSolid(bot.blockAt(base.offset(0, -1, 0)))
-        && isSolid(bot.blockAt(front.offset(0, -1, 0)))
+    const partner = partnerOf(s, base);
+    const columns = [];
+    for (let i = 0; i < s.MAX_LAYERS; i++) columns.push(base.offset(0, i, 0), partner.offset(0, i, 0));
+    const floors = [base.offset(0, -1, 0), partner.offset(0, -1, 0), front.offset(0, -1, 0)];
+    if ([...columns, ...floors, front, front.offset(0, 1, 0)].some((pos) => !bot.blockAt(pos))) return null;
+    return floors.every((pos) => isSolid(bot.blockAt(pos)))
         && !isSolid(bot.blockAt(front)) && isAir(bot.blockAt(front.offset(0, 1, 0)))
-        && column.every(isAir);
+        && columns.every((pos) => isAir(bot.blockAt(pos)));
 }
 
-/** 放好的箱子變成大箱子（跟旁邊的合在一起）回傳說明，單箱回傳 null。 */
-function notSingle(bot, pos) {
-    const block = bot.blockAt(pos);
-    const props = block && typeof block.getProperties === 'function' ? block.getProperties() : {};
-    if (!props.type || props.type === 'single') return null;
-    return `${posText(pos)} 放下的箱子跟旁邊的合成大箱子了（${props.type}），請去拆掉旁邊那個再試`;
+/** a、b 兩格合成一個大箱子了回傳 null；沒合成（單箱、不是箱子）回傳說明。 */
+function doubleProblem(bot, a, b) {
+    const blocks = [a, b].map((pos) => bot.blockAt(pos));
+    for (const [i, block] of blocks.entries()) {
+        if (!block || block.name !== 'chest') return `${posText([a, b][i])} 不是箱子（是 ${block ? block.name : '?'}）`;
+    }
+    const single = blocks.some((block) => typeof block.getProperties === 'function' && block.getProperties().type === 'single');
+    return single ? `${posText(a)}、${posText(b)} 兩個箱子沒合成大箱子` : null;
+}
+
+/**
+ * 在 a、a+ROW_DIR 放一個大箱子：a 蹲著點 ref 的 face 放（單箱，不會跟旁邊別的箱子合併），
+ * 另一半蹲著點 a 的側面放（原版規則：蹲著點單箱側面放的箱子會跟它合成大箱子，朝向也跟它一樣）。
+ * 回傳 null 代表成功，不然回傳原因。
+ */
+async function placeDoubleChest(ctx, a, ref, face) {
+    const { bot, s } = ctx;
+    const b = partnerOf(s, a);
+    const take = () => items(bot).find((it) => it.name === 'chest');
+    try {
+        await placeItem(bot, take(), ref, face);
+    } catch (err) {
+        return `在 ${posText(a)} 放箱子失敗：${errorMessage(err)}`;
+    }
+    if (!bot.blockAt(a) || bot.blockAt(a).name !== 'chest') return `在 ${posText(a)} 放箱子失敗（放完那格是 ${bot.blockAt(a) ? bot.blockAt(a).name : '?'}）`;
+    if (!take()) return `放完 ${posText(a)} 身上沒有第二個箱子了，請把它敲掉再試`;
+    try {
+        await placeItem(bot, take(), bot.blockAt(a), map.dirVec(s.ROW_DIR));
+    } catch (err) {
+        return `大箱子另一半 ${posText(b)} 放不上去：${errorMessage(err)}（${posText(a)} 那個單箱請敲掉再試）`;
+    }
+    return doubleProblem(bot, a, b);
 }
 
 /** 第一次存這種物品：找下一個空格子，放箱子、貼告示牌，記進清單。 */
@@ -295,19 +324,15 @@ async function createSlot(ctx, name) {
         }
         if (bot.entity.position.distanceTo(front.offset(0.5, 0, 0.5)) > 1.5) return { stop: `走不到第 ${index} 格箱子前面 ${posText(front)}` };
 
-        const chestItem = items(bot).find((it) => it.name === 'chest');
-        try {
-            await placeItem(bot, chestItem, bot.blockAt(base.offset(0, -1, 0)), UP);
-        } catch (err) {
-            return { stop: `在 ${posText(base)} 放箱子失敗：${errorMessage(err)}` };
+        const failed = await placeDoubleChest(ctx, base, bot.blockAt(base.offset(0, -1, 0)), UP);
+        if (failed) {
+            ctx.alert(`🚨 分類倉儲：${failed}`);
+            return { stop: failed };
         }
-        if (!bot.blockAt(base) || bot.blockAt(base).name !== 'chest') return { stop: `在 ${posText(base)} 放箱子失敗（放完那格是 ${bot.blockAt(base) ? bot.blockAt(base).name : '?'}）` };
-        const merged = notSingle(bot, base);
-        if (merged) return { stop: merged };
-        console.log(`📦 [分類] 新物品 ${zhName(name)}：第 ${index} 格 ${posText(base)} 放了箱子`);
+        console.log(`📦 [分類] 新物品 ${zhName(name)}：第 ${index} 格 ${posText(base)} 放了大箱子`);
         await placeSign(ctx, base, name);
 
-        const entry = { slot: index, pos: [base.x, base.y, base.z], layers: 1, partial: false, zh: zhName(name) };
+        const entry = { slot: index, pos: [base.x, base.y, base.z], layers: 1, partial: false, double: true, zh: zhName(name) };
         ctx.map.items[name] = entry;
         save(ctx);
         return { entry };
@@ -343,6 +368,7 @@ function save(ctx) {
     }
 }
 
+const chestsPerLayer = (entry) => (entry.double ? 2 : 1);
 const layerPos = (entry, layer) => new Vec3(entry.pos[0], entry.pos[1] + layer, entry.pos[2]);
 
 /**
@@ -355,6 +381,10 @@ async function scanLayers(ctx, entry, name) {
     for (let layer = 0; layer < entry.layers; layer++) {
         const block = bot.blockAt(layerPos(entry, layer));
         if (!block || block.name !== 'chest') return { skip: `${zhName(name)} 第 ${layer + 1} 層箱子 ${posText(layerPos(entry, layer))} 不見了（現在是 ${block ? block.name : '?'}）` };
+        if (entry.double) {
+            const broken = doubleProblem(bot, layerPos(entry, layer), partnerOf(ctx.s, layerPos(entry, layer)));
+            if (broken) return { skip: `${zhName(name)} 第 ${layer + 1} 層大箱子壞了：${broken}` };
+        }
         const chest = await openChestNearby(bot, block, () => !ctx.isActive(), { navigate: false });
         if (!chest) return { skip: `${zhName(name)} 的箱子 ${posText(block.position)} 打不開` };
         try {
@@ -491,17 +521,21 @@ async function depositShulker(ctx, entry, layer, name) {
 async function addLayer(ctx, entry, name) {
     const { bot, s } = ctx;
     const pos = layerPos(entry, entry.layers);
-    const chestItem = items(bot).find((it) => it.name === 'chest');
-    try {
-        await placeItem(bot, chestItem, bot.blockAt(layerPos(entry, entry.layers - 1)), UP);
-    } catch (err) {
-        return `疊箱子失敗：${errorMessage(err)}`;
-    }
-    if (!bot.blockAt(pos) || bot.blockAt(pos).name !== 'chest') return `疊箱子失敗（${posText(pos)} 是 ${bot.blockAt(pos) ? bot.blockAt(pos).name : '?'}）`;
-    const merged = notSingle(bot, pos);
-    if (merged) {
-        ctx.alert(`🚨 ${merged}`);
-        return merged;
+    const below = bot.blockAt(layerPos(entry, entry.layers - 1));
+    if (entry.double) {
+        const failed = await placeDoubleChest(ctx, pos, below, UP);
+        if (failed) {
+            ctx.alert(`🚨 分類倉儲疊箱子：${failed}`);
+            return failed;
+        }
+    } else {
+        // 舊清單的單箱格子：照舊疊單箱
+        try {
+            await placeItem(bot, items(bot).find((it) => it.name === 'chest'), below, UP);
+        } catch (err) {
+            return `疊箱子失敗：${errorMessage(err)}`;
+        }
+        if (!bot.blockAt(pos) || bot.blockAt(pos).name !== 'chest') return `疊箱子失敗（${posText(pos)} 是 ${bot.blockAt(pos) ? bot.blockAt(pos).name : '?'}）`;
     }
     entry.layers += 1;
     save(ctx);
@@ -549,7 +583,7 @@ async function storeOneBox(ctx, entry, name) {
             ctx.alert(`🚨 ${zhName(name)} 的箱子 ${s.MAX_LAYERS} 層都滿了（${posText(base)}），該清理物資了！剩下的先留在身上`);
             return { skip: `${zhName(name)} 的箱子 ${s.MAX_LAYERS} 層都滿了` };
         }
-        if (!items(bot).some((it) => it.name === 'chest')) return { need: 'chest' };
+        if (countKind(bot, 'chest') < chestsPerLayer(entry)) return { need: 'chest' };
         const failed = await addLayer(ctx, entry, name);
         if (failed) return { skip: failed };
         layer = entry.layers - 1;
@@ -580,7 +614,7 @@ async function sortOneRounds(ctx, name) {
         if (countOf(bot, name) === 0 && shulkersWith(bot, name) === 0) break;
         let entry = ctx.map.items[name];
         if (!entry) {
-            const lack = await ensureSupply(ctx, { chest: 1, sign: 1 });
+            const lack = await ensureSupply(ctx, { chest: 2, sign: 1 });
             if (lack) return lack;
             const created = await createSlot(ctx, name);
             if (created.stop) return created;
@@ -595,7 +629,7 @@ async function sortOneRounds(ctx, name) {
             continue;
         }
         if (step.need === 'chest') {
-            const lack = await ensureSupply(ctx, { chest: 1 });
+            const lack = await ensureSupply(ctx, { chest: chestsPerLayer(entry) });
             if (lack) return lack;
             continue;
         }
@@ -726,4 +760,5 @@ async function sortInventory(bot, isActive) {
     return { ok: true };
 }
 
-module.exports = { sortInventory, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot, SORT_DEFAULTS, SORT_TIMING };
+module.exports = {
+    partnerOf, doubleProblem, sortInventory, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot, SORT_DEFAULTS, SORT_TIMING };

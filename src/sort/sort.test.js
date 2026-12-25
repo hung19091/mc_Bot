@@ -115,18 +115,34 @@ test('shulkerSpot：先放正面那格的東邊，擋住換西邊，再擋換正
     assert.strictEqual(sorter.shulkerSpot(world({ '101,40,199': 'x', '99,40,199': 'x', '100,40,198': 'x' }), LAYOUT, base), null);
 });
 
-test('slotUsable：左右（同一排方向）本來就有箱子不用，免得變成大箱子', () => {
+test('slotUsable：大箱子另一半（往東一格）那疊也要空、腳下實心；旁邊本來有箱子沒關係', () => {
     const base = new Vec3(100, 40, 200);
-    assert.strictEqual(sorter.slotUsable(world({ '101,40,200': 'chest' }), LAYOUT, base), false);
-    assert.strictEqual(sorter.slotUsable(world({ '99,41,200': 'trapped_chest' }), LAYOUT, base), false);
-    assert.strictEqual(sorter.slotUsable(world({ '100,40,201': 'chest' }), LAYOUT, base), true); // 後面的不會合併
+    assert.deepStrictEqual(sorter.partnerOf(LAYOUT, base), new Vec3(101, 40, 200));
+    assert.strictEqual(sorter.slotUsable(world({ '101,41,200': 'dirt' }), LAYOUT, base), false); // 右半邊第二層擋住
+    const hole = world();
+    const holeAt = hole.blockAt;
+    hole.blockAt = (pos) => (pos.equals(new Vec3(101, 39, 200)) ? { name: 'air', boundingBox: 'empty', position: pos } : holeAt(pos));
+    assert.strictEqual(sorter.slotUsable(hole, LAYOUT, base), false); // 右半邊腳下懸空
+    assert.strictEqual(sorter.slotUsable(world({ '99,40,200': 'chest', '102,40,200': 'chest' }), LAYOUT, base), true);
+});
+
+test('doubleProblem：兩半都是箱子而且合成了才算；單箱、不見了都要說', () => {
+    const a = new Vec3(100, 40, 200);
+    const b = new Vec3(101, 40, 200);
+    const chests = (typeA, typeB, nameB = 'chest') => ({
+        blockAt: (pos) => (pos.equals(a) ? { name: 'chest', getProperties: () => ({ type: typeA }) }
+            : pos.equals(b) ? { name: nameB, getProperties: () => ({ type: typeB }) } : null)
+    });
+    assert.strictEqual(sorter.doubleProblem(chests('left', 'right'), a, b), null);
+    assert.match(sorter.doubleProblem(chests('single', 'single'), a, b), /沒合成/);
+    assert.match(sorter.doubleProblem(chests('single', null, 'air'), a, b), /不是箱子/);
 });
 
 test('layoutProblem：排距小於 2 不行', () => {
     assert.match(sortMap.layoutProblem({ ...LAYOUT, ROW_SPACING: 1 }), /ROW_SPACING/);
 });
 
-const blink = require('./blink');
+const blink = require('../core/blink');
 const { EventEmitter } = require('events');
 
 /** 假 BOT：每次 position 被設定後，下一個 physicsTick 才觸發；rejectAt 給了就在那一步送 forcedMove 拉回原位。 */
@@ -185,4 +201,18 @@ test('blinkTo：一 tick 最多 8 格分段到；伺服器拉回就失敗、記�
     assert.strictEqual(await blink.tryBlink(bad, new Vec3(110, 40, 199), true), false); // 被拉回過就不再試
     bad.stop();
     blink.blinkState.rejected = false;
+});
+
+test('blinkAlongPoints：沿路線跳到最遠能直接到的點；遇到牆角轉彎分兩段跳', async () => {
+    blink.blinkState.rejected = false;
+    // 從 (100.5, 40, 199.5) 往東 6 格再往南 6 格；(106,*,199) 東邊是牆，轉角那格 (106,40,199) 本身是空的
+    const bot = blinkBot({ '102,40,200': 'stone', '102,41,200': 'stone' }); // 擋住斜線捷徑
+    const points = [];
+    for (let x = 101; x <= 106; x++) points.push(new Vec3(x + 0.5, 40, 199.5));
+    for (let z = 200; z <= 205; z++) points.push(new Vec3(106.5, 40, z + 0.5));
+    const result = await blink.blinkAlongPoints(bot, points);
+    bot.stop();
+    assert.strictEqual(result.index, points.length);
+    assert.ok(result.count >= 2);
+    assert.deepStrictEqual(bot.entity.position, new Vec3(106.5, 40, 205.5));
 });

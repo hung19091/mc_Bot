@@ -1,12 +1,12 @@
 // 分類倉儲的格子座標與倉儲清單（storage-map.json）。
 //
-// 格子：config.js 的 SORT.ORIGIN 是第 0 格箱子（最下層）的座標，同一排往 ROW_DIR 每隔 SPACING 格一個，
-// 一排 PER_ROW 個，排滿往 NEXT_ROW_DIR 隔 ROW_SPACING 格開下一排。箱子正面朝 FACING，
-// BOT 站在正面那一格操作，告示牌也貼在正面。一格滿了往上疊，最多 MAX_LAYERS 層。
+// 格子：config.js 的 SORT.ORIGIN 是第 0 格大箱子左半邊（最下層）的座標，右半邊在它往 ROW_DIR 一格。
+// 同一排往 ROW_DIR 每隔 SPACING 格一個，一排 PER_ROW 個，排滿往 NEXT_ROW_DIR 隔 ROW_SPACING 格開下一排。
+// 箱子正面朝 FACING，BOT 站在左半邊正面那一格操作，告示牌也貼在那裡。一格滿了往上疊，最多 MAX_LAYERS 層。
 //
 // 倉儲清單是 BOT 自己寫的 JSON（不進 git），記每種物品在第幾格、疊了幾層、有沒有裝到一半的界伏盒：
 // {
-//   "items": { "cobblestone": { "slot": 0, "pos": [x, y, z], "layers": 1, "partial": true, "zh": "鵝卵石" } },
+//   "items": { "cobblestone": { "slot": 0, "pos": [x, y, z], "layers": 1, "partial": true, "double": true, "zh": "鵝卵石" } },
 //   "blocked": [3]   // 這幾格原本就有東西擋著，不用
 // }
 const fs = require('fs');
@@ -44,13 +44,13 @@ function layoutProblem(s) {
         if (!Number.isInteger(s[key]) || s[key] <= 0) return `config.js 的 SORT.${key} 要是正整數：${s[key]}`;
     }
     if (s.ROW_SPACING < 2) return 'SORT.ROW_SPACING 至少要 2，不然下一排的 BOT 會站到這一排箱子的位置';
-    if (s.SPACING < 2) return 'SORT.SPACING 至少要 2（中間空一格），兩個箱子貼在一起會變成大箱子';
+    if (s.SPACING < 2) return 'SORT.SPACING 至少要 2：每格是大箱子，佔 2 格寬（建議 3，中間空 1 格）';
     return null;
 }
 
 const totalSlots = (s) => s.PER_ROW * s.ROWS;
 
-/** 第 index 格最下層箱子的座標。 */
+/** 第 index 格最下層大箱子左半邊的座標。 */
 function slotBase(s, index) {
     const col = index % s.PER_ROW;
     const row = Math.floor(index / s.PER_ROW);

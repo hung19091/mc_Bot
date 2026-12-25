@@ -10,6 +10,7 @@ const { stepToward } = require('./flyStep');
 const spectator = require('./spectator');
 const { planAndWalk } = require('../task/movement');
 const { waitForCondition } = require('../core/utils');
+const blink = require('../core/blink');
 
 const HOVER_CONFIG = {
     reach: 4.3,            // 眼睛到方塊中心最遠這麼遠才放（原版生存約 4.5，留一點餘裕）
@@ -212,7 +213,9 @@ async function getWithinReach(bot, cell, isActive, nav = {}) {
         if (!isActive()) return { ok: false, flying: false, reason: '已停止' };
         spectateReason = `，${spectator.command()} 也不行（${ghost.reason}）`;
     }
-    const walk = await planAndWalk(bot, new GoalReachCell(cell), isActive);
+    const goal = new GoalReachCell(cell);
+    if ((await blink.blinkTravel(bot, goal, { isActive, label: '建築瞬移' })).arrived && canReachFrom(bot.entity.position, cell)) return { ok: true, flying: false, walked: true };
+    const walk = await planAndWalk(bot, goal, isActive);
     if (walk.ok && canReachFrom(bot.entity.position, cell)) return { ok: true, flying: false, walked: true };
     return { ok: false, flying: false, reason: `飛不過去（${flyReason}）${spectateReason}，走也走不到（${walk.reason || '走完還是搆不到'}）` };
 }
@@ -309,10 +312,35 @@ function hoverSpots(bot, cell) {
     return spots;
 }
 
-/** 沿航道飛（懸停狀態下），到了不落地。 */
+/**
+ * 從 from 往 point 瞬移一步能到哪：最多 BLINK_CONFIG.stepBlocks 格，整段每 sampleStep 格檢查身體塞得下。
+ * 中間有東西擋就回傳 null（這一段改照原版速度飛）。
+ */
+function blinkStep(bot, from, point) {
+    const distance = from.distanceTo(point);
+    const length = Math.min(distance, blink.BLINK_CONFIG.stepBlocks);
+    if (length < 1e-6) return point.clone();
+    const direction = point.minus(from).scaled(1 / distance);
+    for (let d = blink.BLINK_CONFIG.sampleStep; d < length; d += blink.BLINK_CONFIG.sampleStep) {
+        if (!isSpaceClear(bot, from.plus(direction.scaled(d)))) return null;
+    }
+    const next = length >= distance ? point.clone() : from.plus(direction.scaled(length));
+    return isSpaceClear(bot, next) ? next : null;
+}
+
+/** 沿航道飛（懸停狀態下），到了不落地。config 開了瞬移就一 tick 跳好幾格（被拉回就改回原版速度）。 */
 async function flyRoute(bot, route, isActive) {
     let interrupted = null;
-    const onForcedMove = () => { interrupted = '伺服器把 BOT 拉回原位（這裡不准飛，或飛太快）'; };
+    let blinking = blink.blinkAllowed();
+    const start = bot.entity.position.clone();
+    let blinkTicks = 0;
+    const onForcedMove = () => {
+        if (blinking) {
+            blink.markRejected('建築飛行瞬移', '伺服器把 BOT 拉回原位');
+            blinking = false;
+        }
+        interrupted = '伺服器把 BOT 拉回原位（這裡不准飛，或飛太快）';
+    };
     bot.on('forcedMove', onForcedMove);
     let velocity = new Vec3(0, 0, 0);
     let ticks = 0;
@@ -324,6 +352,16 @@ async function flyRoute(bot, route, isActive) {
                 if (interrupted) return { ok: false, retry: true, reason: interrupted };
                 if (!canFly(bot)) return { ok: false, reason: '伺服器收回飛行權限' };
                 if (++ticks > HOVER_CONFIG.maxTicks) return { ok: false, reason: '飛太久還沒到' };
+                const jump = blinking ? blinkStep(bot, bot.entity.position, point) : null;
+                if (jump) {
+                    blinkTicks++;
+                    arrived = jump.distanceTo(point) < 1e-6;
+                    velocity = new Vec3(0, 0, 0);
+                    bot.entity.velocity.set(0, 0, 0);
+                    bot.entity.position = jump;
+                    await new Promise((resolve) => bot.once('physicsTick', resolve));
+                    continue;
+                }
                 const step = stepToward(bot.entity.position, velocity, point);
                 if (!isSpaceClear(bot, step.next)) {
                     const block = findBlocking(bot, step.next);
@@ -334,6 +372,14 @@ async function flyRoute(bot, route, isActive) {
                 bot.entity.velocity.set(0, 0, 0);
                 bot.entity.position = step.next;
                 await new Promise((resolve) => bot.once('physicsTick', resolve));
+            }
+        }
+        if (blinkTicks > 0) {
+            // 瞬移完等幾 tick，看伺服器有沒有拉回去（拉回去 onForcedMove 會記下來，這次改原版速度重飛）
+            for (let i = 0; i < blink.BLINK_CONFIG.settleTicks && !interrupted; i++) await new Promise((resolve) => bot.once('physicsTick', resolve));
+            if (interrupted) return { ok: false, retry: true, reason: interrupted };
+            if (start.distanceTo(bot.entity.position) >= blink.BLINK_CONFIG.minDistance) {
+                console.log(`⚡ [建築] 瞬移飛行 ${fmt(start)} → ${fmt(bot.entity.position)}，${blinkTicks} tick`);
             }
         }
         return { ok: true };

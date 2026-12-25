@@ -52,12 +52,17 @@ module.exports = buildConfig({
 
     // 自動分類倉儲（任務存倉、私訊 storage 都走這套；ORIGIN 沒填就照舊回基地塞「倉儲區」箱子）：
     // 送 COMMAND 到地下倉儲區 → 廢裝備（皮鐵金鎖鏈盔甲、木石鐵金的劍斧鋤）丟垃圾桶 → 其他每種物品裝進界伏盒，
-    // 放進那種物品專屬的箱子。新物品 BOT 自己在下一個空格子放箱子、正面貼告示牌；箱子滿了往上疊到 MAX_LAYERS 層，
-    // 疊滿私訊主人該清理了。哪種物品在哪一格記在 MAP_FILE（BOT 自己寫，不進 git）。
+    // 放進那種物品專屬的大箱子。新物品 BOT 自己在下一個空格子放大箱子（一次用 2 個儲物箱）、左半邊正面貼告示牌；
+    // 大箱子滿了往上疊到 MAX_LAYERS 層，疊滿私訊主人該清理了。哪種物品在哪一格記在 MAP_FILE（BOT 自己寫，不進 git）。
     // 門口要放四個箱子，告示牌寫 SIGN_OWNER 加上 SUPPLY／TRASH_SIGN 的字：空儲物箱、空告示牌、空界伏盒、垃圾桶（箱子／漏斗都行）
-    // 格子：ORIGIN 是第一格箱子的座標（最下層），同一排往 ROW_DIR 每 SPACING 格一個（至少 2，不然會變大箱子），
-    // 一排 PER_ROW 個，滿了往 NEXT_ROW_DIR 隔 ROW_SPACING 格開下一排。箱子正面朝 FACING，BOT 站正面那格操作，
-    // 正面那格的左右要空著（界伏盒放那裡打開裝東西）。出發前身上沒有鎬子（敲界伏盒用）會先回基地裝備區拿一把
+    // 格子：ORIGIN 是第一格大箱子「左半邊」的座標（最下層），右半邊在它往 ROW_DIR 一格。同一排往 ROW_DIR 每 SPACING 格一個
+    // （大箱子佔 2 格寬，SPACING 3 就是中間空 1 格），一排 PER_ROW 個，滿了往 NEXT_ROW_DIR 隔 ROW_SPACING 格開下一排。
+    // 箱子正面朝 FACING，BOT 站左半邊正面那格操作，正面那格的左右要空著（界伏盒放那裡打開裝東西）。
+    // 倉庫要挖多大（地板到天花板中間）：
+    //   寬（ROW_DIR 方向）= (PER_ROW - 1) × SPACING + 2；深（NEXT_ROW_DIR 方向，含第一排前面的走道）= (ROWS - 1) × ROW_SPACING + 2；
+    //   高 = MAX_LAYERS 格（疊 3 層就要 3 格高的空氣）。預設 10 × 10 格 → 寬 29、深 29、高 3，放得下 100 種物品，
+    //   每種最多 3 層大箱子 = 162 個界伏盒。倉庫小就把 PER_ROW、ROWS 改小（例如 6 × 4 → 寬 17、深 11，24 種）。
+    // 出發前身上沒有鎬子（敲界伏盒用）會先回基地裝備區拿一把
     SORT: {
         COMMAND: '/homes storage',
         WAIT: 7,                             // 傳送後等幾秒
@@ -65,16 +70,19 @@ module.exports = buildConfig({
         FACING: 'north',                     // east／west／south／north（東西南北也可以）
         ROW_DIR: 'east',
         NEXT_ROW_DIR: 'south',
-        SPACING: 2,
+        SPACING: 3,                          // 大箱子 2 格寬 + 空 1 格（至少 2）
         ROW_SPACING: 3,
         PER_ROW: 10,
         ROWS: 10,
         MAX_LAYERS: 3,
         SUPPLY: { chest: '空箱子', sign: '空告示牌', shulker: '空界伏盒' },
         TRASH_SIGN: '垃圾桶',
-        MAP_FILE: 'storage-map.json',
-        BLINK: false                         // 倉儲區內瞬移（直線沒擋的平地一 tick 移動好幾格）；先私訊 tptest 測伺服器准不准，成功才打開
+        MAP_FILE: 'storage-map.json'
     },
+
+    // 瞬移：分類倉儲走路、建築飛行（和材料站走路）時，路線上直線沒擋的那段一 tick 移動好幾格。
+    // 先私訊 tptest 測伺服器准不准，成功才打開；跑的時候一被伺服器拉回，這次開機就自動改回走路／原版速度飛
+    BLINK: false,
 
     // 告示牌需同時包含擁有者與關鍵字，才會被視為對應的箱子（擁有者通常寫 BOT 的帳號，寫在 config.local.js；'' 代表不用寫擁有者）
     SIGN_OWNER: '',

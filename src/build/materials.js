@@ -1,6 +1,7 @@
 // 材料站：/warp 過去 → BOT 站在 Y=46 → 找 Y=40 那層擺著的「樣品方塊」（例如音階盒）→
 // 同一個 x、z、Y=45 的界伏盒就是放這種材料的，打開拿出來。
 const config = require('../../config');
+const blink = require('../core/blink');
 const signChest = require('../mining/signChest'); // 用 signChest.runChestTransaction 呼叫，測試才換得掉
 const hover = require('./hover');
 const movement = require('../task/movement');
@@ -245,7 +246,9 @@ async function approachBox(bot, boxPos, isActive) {
     if (glass.ok || !isActive()) return glass;
     console.log(`⚠️ [材料站] ${glass.reason}｜${describeBotSpot(bot, boxPos)}，改用走的／飛的`);
     if (hover.canReachFrom(bot.entity.position, boxPos)) return { ok: true };
-    const walk = await movement.planAndWalk(bot, new hover.GoalReachCell(boxPos), isActive);
+    const goal = new hover.GoalReachCell(boxPos);
+    await blink.blinkTravel(bot, goal, { isActive, label: '材料站瞬移' }); // 開了瞬移先跳過去，剩下的照常走
+    const walk = hover.canReachFrom(bot.entity.position, boxPos) ? { ok: true } : await movement.planAndWalk(bot, goal, isActive);
     if (!isActive()) return { ok: false, reason: '已停止' };
     if (hover.canReachFrom(bot.entity.position, boxPos)) return { ok: true };
     console.log(`⚠️ [材料站] 走不到盒子 ${boxPos} 旁邊（${walk.reason || '走完還是搆不到'}）｜${describeBotSpot(bot, boxPos)}，改用飛的`);

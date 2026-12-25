@@ -1,0 +1,212 @@
+// 瞬移：沿直線一 tick 移動好幾格（不是走路），伺服器沒擋就比走路快很多。分類倉儲走路、建築飛行都用它。
+// 有些伺服器的防作弊會擋（把 BOT 拉回原位），所以：
+//   1. 預設關閉；先私訊 tptest 測試，伺服器沒把 BOT 拉回來，才到 config.local.js 寫 BLINK: true 打開
+//   2. 走路：先用 pathfinder 算好路線，路線上同一個高度、直線沒方塊擋、終點腳下實心的那一段才瞬移，
+//      上下樓梯那幾步照常走（不穿牆、不懸空）。建築飛行：航道每一段直線檢查身體塞得下才瞬移
+//   3. 一被拉回去，這次開機就不再瞬移（改用走的／照原版速度飛），也印出來讓主人知道
+const { Vec3 } = require('vec3');
+const { goals } = require('mineflayer-pathfinder');
+const config = require('../../config');
+const { withTimeout, haltBot, errorMessage } = require('./utils');
+
+const BLINK_CONFIG = {
+    stepBlocks: 8,       // 每 tick 最多移動幾格（原版超過 10 格會被判定「移動太快」）
+    minDistance: 3,      // 比這近就用走的
+    settleTicks: 6,      // 到了之後等幾 tick，看伺服器有沒有拉回去
+    sampleStep: 0.25,    // 檢查路線時每隔幾格看一次
+    halfWidth: 0.3,      // 玩家身體半寬
+    testDistance: 5,     // tptest 移動幾格
+    lookahead: 48,       // 沿路線找「最遠能直接瞬移到」的點時，往後看幾個路線點
+    planTimeoutMs: 2000, // 算路線最多想多久
+    maxRounds: 12,       // 瞬移一段 → 走一小段（上下樓梯）→ 重算路線，最多幾輪
+    walkStepTimeoutMs: 10000
+};
+
+/** config 有沒有打開瞬移（BLINK: true；舊的 SORT: { BLINK: true } 也算）。 */
+function blinkEnabled() {
+    return config.BLINK === true || Boolean(config.SORT && config.SORT.BLINK === true);
+}
+
+/** 現在可以瞬移：config 打開了、這次開機還沒被伺服器拉回過。 */
+const blinkAllowed = () => blinkEnabled() && !state.rejected;
+
+/** 伺服器把 BOT 拉回去了：這次開機不再瞬移。 */
+function markRejected(where, reason) {
+    if (!state.rejected) console.log(`⚠️ [瞬移] ${where}：${reason}，這次開機改用走的／照原版速度飛`);
+    state.rejected = true;
+}
+
+const state = { rejected: false, lastResult: null };
+
+const isSolid = (block) => Boolean(block) && block.boundingBox === 'block';
+const fmt = (pos) => `(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}, ${pos.z.toFixed(1)})`;
+
+/** 身體（0.6 寬、1.8 高）放在 feet 這個位置，會不會碰到方塊。 */
+function bodyClear(bot, feet) {
+    const w = BLINK_CONFIG.halfWidth - 0.01;
+    for (const [dx, dz] of [[-w, -w], [-w, w], [w, -w], [w, w]]) {
+        for (const dy of [0.01, 1, 1.79]) {
+            if (isSolid(bot.blockAt(new Vec3(feet.x + dx, feet.y + dy, feet.z + dz).floored()))) return false;
+        }
+    }
+    return true;
+}
+
+/** 從 from 到 to（腳的位置）能不能瞬移：同高度、整條路沒擋、終點腳下實心。不行回傳原因。 */
+function blinkProblem(bot, from, to) {
+    if (Math.abs(from.y - to.y) > 0.01) return '起點終點不同高度';
+    if (!isSolid(bot.blockAt(to.offset(0, -0.5, 0).floored()))) return '終點腳下不是實心';
+    const distance = from.distanceTo(to);
+    for (let d = 0; d <= distance; d += BLINK_CONFIG.sampleStep) {
+        const point = from.plus(to.minus(from).scaled(d / distance));
+        if (!bodyClear(bot, point)) return `路上 ${fmt(point)} 有方塊擋著`;
+    }
+    return bodyClear(bot, to) ? null : '終點有方塊擋著';
+}
+
+const nextTick = (bot) => new Promise((resolve) => bot.once('physicsTick', resolve));
+
+/**
+ * 瞬移到 to（腳的位置）。成功回傳 { ok: true }；條件不符或被伺服器拉回回傳 { ok: false, reason }。
+ * @param {import('mineflayer').Bot} bot
+ * @param {Vec3} to
+ */
+async function blinkTo(bot, to) {
+    const from = bot.entity.position.clone();
+    const problem = blinkProblem(bot, from, to);
+    if (problem) return { ok: false, reason: problem };
+    let pulledBack = false;
+    const onForcedMove = () => { pulledBack = true; };
+    bot.on('forcedMove', onForcedMove);
+    try {
+        const steps = Math.max(1, Math.ceil(from.distanceTo(to) / BLINK_CONFIG.stepBlocks));
+        for (let i = 1; i <= steps && !pulledBack; i++) {
+            bot.entity.velocity.set(0, 0, 0);
+            bot.entity.position = from.plus(to.minus(from).scaled(i / steps));
+            await nextTick(bot);
+        }
+        for (let i = 0; i < BLINK_CONFIG.settleTicks && !pulledBack; i++) await nextTick(bot);
+    } finally {
+        bot.removeListener('forcedMove', onForcedMove);
+    }
+    if (pulledBack || bot.entity.position.distanceTo(to) > 0.5) {
+        state.rejected = true;
+        return { ok: false, rejected: true, reason: `伺服器把 BOT 拉回去了（現在在 ${fmt(bot.entity.position)}）` };
+    }
+    return { ok: true };
+}
+
+/**
+ * 能瞬移就瞬移到 cell（方塊座標，站在正中央）。沒開、太近、被拉回過、路線不行都回傳 false（呼叫端改用走的）。
+ * @param {boolean} [enabled] 預設看 config 的 BLINK
+ */
+async function tryBlink(bot, cell, enabled = blinkEnabled()) {
+    if (!enabled || state.rejected) return false;
+    const to = new Vec3(cell.x + 0.5, cell.y, cell.z + 0.5);
+    if (bot.entity.position.distanceTo(to) < BLINK_CONFIG.minDistance || !bot.entity.onGround) return false;
+    const result = await blinkTo(bot, to);
+    if (result.rejected) markRejected('走路瞬移', result.reason);
+    return result.ok;
+}
+
+/**
+ * 沿著路線點（腳的位置）能瞬移就瞬移：從現在的位置找最遠一個可以直接瞬移到的點，跳過去，再從那裡找下一個。
+ * 遇到要上下的地方（下一段不能瞬移）就停。
+ * @returns {Promise<{index: number, count: number, rejected?: boolean}>} index：下一個還沒到的路線點
+ */
+async function blinkAlongPoints(bot, points) {
+    let index = 0;
+    let count = 0;
+    while (index < points.length) {
+        const from = bot.entity.position.clone();
+        let best = -1;
+        for (let j = Math.min(points.length - 1, index + BLINK_CONFIG.lookahead); j >= index; j--) {
+            if (!blinkProblem(bot, from, points[j])) { best = j; break; }
+        }
+        if (best < 0 || from.distanceTo(points[best]) < BLINK_CONFIG.minDistance) break;
+        const result = await blinkTo(bot, points[best]);
+        if (result.rejected) return { index, count, rejected: true };
+        if (!result.ok) break;
+        count++;
+        index = best + 1;
+    }
+    return { index, count };
+}
+
+/**
+ * 用瞬移走到 goal（pathfinder 的 goal）：算好路線，平的直線段瞬移，上下樓梯那幾步走路，走完重算再瞬移。
+ * 沒開、被拉回過、算不出路線都直接回傳（呼叫端照常用走的走完剩下的路）。
+ * @param {import('mineflayer').Bot} bot
+ * @param {object} goal mineflayer-pathfinder 的 goal
+ * @param {{movements?: object, isActive?: () => boolean, label?: string}} [options]
+ * @returns {Promise<{arrived: boolean, blinks: number}>}
+ */
+async function blinkTravel(bot, goal, { movements, isActive = () => true, label = '走路瞬移' } = {}) {
+    const result = { arrived: false, blinks: 0 };
+    const moves = movements || (bot.pathfinder && bot.pathfinder.movements);
+    if (!blinkAllowed() || !moves || typeof bot.pathfinder.getPathTo !== 'function') return result;
+    const atGoal = () => goal.isEnd(bot.entity.position.floored());
+    const start = bot.entity.position.clone();
+    for (let round = 0; round < BLINK_CONFIG.maxRounds && isActive(); round++) {
+        if (atGoal()) break;
+        if (!bot.entity.onGround) break;
+        haltBot(bot);
+        const plan = bot.pathfinder.getPathTo(moves, goal, BLINK_CONFIG.planTimeoutMs);
+        if (!plan || plan.status === 'noPath' || !plan.path || plan.path.length === 0) break;
+        const points = plan.path.map((node) => new Vec3(node.x + 0.5, node.y, node.z + 0.5));
+        const jump = await blinkAlongPoints(bot, points);
+        result.blinks += jump.count;
+        if (jump.rejected) {
+            markRejected(label, `伺服器把 BOT 拉回去了（現在在 ${fmt(bot.entity.position)}）`);
+            break;
+        }
+        if (jump.index >= points.length) continue; // 整條都跳完了，下一輪看到了沒
+        // 下一段要上下（樓梯、半磚）或路窄：走到那個路線點再重算
+        const next = plan.path[jump.index];
+        const before = bot.entity.position.clone();
+        try {
+            await withTimeout(bot.pathfinder.goto(new goals.GoalBlock(next.x, next.y, next.z)), BLINK_CONFIG.walkStepTimeoutMs, '走路逾時');
+        } catch (err) {
+            if (isActive()) console.log(`⚠️ [瞬移] 中間走一小段失敗：${errorMessage(err)}`);
+        } finally {
+            haltBot(bot);
+        }
+        if (jump.count === 0 && bot.entity.position.distanceTo(before) < 0.5) break; // 跳不了也走不動
+    }
+    result.arrived = atGoal();
+    if (result.blinks > 0) console.log(`⚡ [瞬移] ${label}：${fmt(start)} → ${fmt(bot.entity.position)}，瞬移 ${result.blinks} 段${result.arrived ? '' : '（剩下的用走的）'}`);
+    return result;
+}
+
+/**
+ * tptest：往前後左右找一個 5 格內直線沒擋的地方瞬移過去，再瞬移回來，看伺服器擋不擋。
+ * @returns {Promise<string>} 結果說明（回覆主人）
+ */
+async function testBlink(bot) {
+    if (!bot.entity.onGround) return '❌ BOT 沒站在地上，站好再測';
+    const start = bot.entity.position.clone();
+    const origin = new Vec3(Math.floor(start.x) + 0.5, start.y, Math.floor(start.z) + 0.5);
+    const tried = [];
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const to = origin.offset(dx * BLINK_CONFIG.testDistance, 0, dz * BLINK_CONFIG.testDistance);
+        const problem = blinkProblem(bot, start, to);
+        if (problem) {
+            tried.push(problem);
+            continue;
+        }
+        state.rejected = false;
+        const go = await blinkTo(bot, to);
+        if (!go.ok) {
+            state.lastResult = false;
+            return `❌ 伺服器不准瞬移：${go.reason}。BLINK 保持關閉，倉儲、建築照常走路／飛`;
+        }
+        const back = await blinkTo(bot, start);
+        state.lastResult = back.ok;
+        return back.ok
+            ? `✅ 瞬移測試成功：${fmt(start)} → ${fmt(to)} → 回原地，伺服器沒擋。可以到 config.local.js 加 BLINK: true 打開（分類倉儲、建築都會用）（之後被拉回會自動改用走的）`
+            : `⚠️ 去程成功、回程被擋：${back.reason}。建議先不要開`;
+    }
+    return `❌ 附近找不到 ${BLINK_CONFIG.testDistance} 格直線沒擋的平地可以測（${[...new Set(tried)].join('、')}），換個空曠的地方再測`;
+}
+
+module.exports = { blinkTo, tryBlink, blinkTravel, blinkAlongPoints, testBlink, blinkProblem, blinkEnabled, blinkAllowed, markRejected, BLINK_CONFIG, blinkState: state };
