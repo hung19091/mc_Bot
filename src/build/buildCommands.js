@@ -1,6 +1,6 @@
 // 私訊 bp 指令：
 //   bp load [關鍵字]  重新讀 Litematica 投影（沒關鍵字就用開著的那個），回報原點、範圍、方塊數
-//   bp check          只看不動：現場跟藍圖比對（吻合度、每種方塊還缺幾個＝還沒蓋＋蓋錯要換的，方便補貨；音階盒狀況印在小黑窗）
+//   bp check          只看不動（不在工地就先照 SITE_COMMANDS 傳送過去）：現場跟藍圖比對（吻合度、每種方塊還缺幾個＝還沒蓋＋蓋錯要換的，方便補貨；音階盒狀況印在小黑窗）
 //   bp wrong          蓋錯的格子（藍圖要 A、現場是別的方塊）：私訊最近的 10 格座標，全部印在小黑窗。BOT 不拆
 //   bp test [方塊] [個數] [懸空]  測試模式：只做一種方塊（沒寫是音階盒），做完個數（預設 config.BUILD.TEST_COUNT）就停；
 //                                 加「懸空」只做底下還沒蓋的。例：bp test、bp test 沙子 1、bp test 5 懸空
@@ -101,8 +101,24 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
             case '蓋錯': {
                 const bp = buildMode.getBlueprint() || await buildMode.reloadBlueprint('', { dimension: bot.game && bot.game.dimension });
                 if (!buildMode.isAtSite(bot, bp)) {
-                    say(`我在 ${bot.game.dimension}，離藍圖 ${Math.round(buildMode.distanceToSite(bot, bp))} 格（藍圖在 ${bp.dimension}），看不到現場。`);
-                    return;
+                    const where = `我在 ${bot.game.dimension}，離藍圖 ${Math.round(buildMode.distanceToSite(bot, bp))} 格（藍圖在 ${bp.dimension}）`;
+                    // 建築模式在跑（例如在材料站）：不插手，等它回工地
+                    if (buildMode.isBuildRunning()) {
+                        say(`${where}，建築模式進行中，等它回工地再看（bp status 看進度）。`);
+                        return;
+                    }
+                    // 不在工地：停下其他工作，先傳送過去（/ts 分流 → /homes）再比對
+                    say(`🌀 ${where}，先過去再比對。`);
+                    stopOtherModes();
+                    const isActive = () => !buildMode.isBuildRunning(); // 這段時間開始建築模式就不管了
+                    const travel = await buildMode.travelToSite(bot, bp, isActive);
+                    if (!isActive()) return;
+                    if (!travel.ok) {
+                        say(`❌ 到不了工地：${travel.reason}`);
+                        return;
+                    }
+                    await buildMode.pauseAtSite(buildMode.SITE_CONFIG.chunkWaitMs, isActive); // 等區塊載入
+                    if (!isActive()) return;
                 }
                 if (sub.toLowerCase() !== 'check') {
                     say(reportWrongBlocks(bot, bp).text);

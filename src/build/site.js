@@ -4,6 +4,7 @@ const { waitForCondition } = require('../core/utils');
 const { surveyNoteBlocks, surveyAlignment, describeNoteSurvey } = require('./survey');
 const { surveyWrongBlocks, wrongHint } = require('./wrongBlocks');
 const safeMode = require('./safeMode'); // 用 safeMode.ensureSafeMode 呼叫，測試才換得掉
+const shard = require('../core/shard'); // 用 shard.currentShard 呼叫，測試才換得掉
 
 const SITE_CONFIG = {
     siteMaxDistance: 160,     // BOT 離藍圖範圍這麼近（同維度）就算已經在工地
@@ -28,7 +29,11 @@ function isAtSite(bot, bp) {
     return Boolean(bot.entity) && bot.game.dimension === bp.dimension && distanceToSite(bot, bp) <= SITE_CONFIG.siteMaxDistance;
 }
 
-/** 照 config.BUILD.SITE_COMMANDS 傳送到藍圖那裡。 */
+/**
+ * 照 config.BUILD.SITE_COMMANDS 傳送到藍圖那裡。
+ * 「/ts 分流」這步先讀側邊欄：已經在那個分流就不送；讀得到分流就等側邊欄變成那個分流（不用等滿秒數）；
+ * 側邊欄讀不到才照舊送出後等 wait 秒。
+ */
 async function travelToSite(bot, bp, isActive) {
     if (isAtSite(bot, bp)) return { ok: true, traveled: false };
     const commands = config.BUILD.SITE_COMMANDS || [];
@@ -37,6 +42,22 @@ async function travelToSite(bot, bp, isActive) {
     }
     for (const step of commands) {
         if (!isActive()) return { ok: false, reason: '已停止' };
+        const shardMatch = String(step.cmd).trim().match(/^\/ts\s+(\d+)$/i);
+        if (shardMatch) {
+            const want = Number(shardMatch[1]);
+            const now = shard.currentShard(bot);
+            if (now === want) {
+                console.log(`🧭 [建築] 前往工地：已經在 ${want} 分流，不用 ${step.cmd}`);
+                continue;
+            }
+            if (now !== null) {
+                console.log(`🌀 [建築] 前往工地：${step.cmd}（現在在 ${now} 分流）`);
+                const switched = await shard.ensureShard(bot, want, isActive, { label: '建築' });
+                if (!isActive()) return { ok: false, reason: '已停止' };
+                if (!switched.ok) return { ok: false, reason: switched.reason };
+                continue;
+            }
+        }
         console.log(`🌀 [建築] 前往工地：${step.cmd}`);
         bot.chat(step.cmd);
         await pause((step.wait || config.TELEPORT_WAIT_MS / 1000) * 1000, isActive);

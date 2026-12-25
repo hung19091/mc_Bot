@@ -99,9 +99,9 @@ test('bp check 會提醒蓋錯幾格；沒蓋錯就不提', () => {
     assert.doesNotMatch(good, /蓋錯/);
 });
 
-test('bp wrong／bp 錯：在工地回座標，不在工地只回距離', async () => {
+test('bp wrong／bp 錯：在工地回座標；不在工地、建築模式又在跑就只回距離', async () => {
     const bp = fakeBlueprint([{ pos: new Vec3(1, 0, 0), name: 'glass' }]);
-    const saved = { getBlueprint: buildMode.getBlueprint };
+    const saved = { getBlueprint: buildMode.getBlueprint, isBuildRunning: buildMode.isBuildRunning };
     buildMode.getBlueprint = () => bp;
     const origLog = console.log;
     console.log = () => { };
@@ -110,8 +110,9 @@ test('bp wrong／bp 錯：在工地回座標，不在工地只回距離', async 
         const hooks = { reply: (t) => replies.push(t), stopOtherModes: () => { throw new Error('不該停其他模式'); } };
         await handleBuildCommand(fakeBot({ '1,0,0': { name: 'dirt' } }), 'wrong', hooks);
         assert.match(replies.pop(), /蓋錯 1 格，最近的：\(1,0,0\)要玻璃是泥土/);
+        buildMode.isBuildRunning = () => true;
         await handleBuildCommand(fakeBot({}, { position: new Vec3(900, 64, 0) }), '錯', hooks);
-        assert.match(replies.pop(), /離藍圖 \d+ 格/);
+        assert.match(replies.pop(), /離藍圖 \d+ 格.*建築模式進行中/);
     } finally {
         console.log = origLog;
         Object.assign(buildMode, saved);

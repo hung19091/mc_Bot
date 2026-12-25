@@ -127,6 +127,7 @@ function stopTaskMode() {
 /** 建築模式開工前：停掉挖土、任務（含試跑）、存倉，不動建築模式自己。 */
 function stopModesForBuild() {
   storeRun += 1;
+  cancelAfterBuild('建築模式要用 BOT（開工、bp check 去工地）');
   if (makeItem.stopMake()) console.log('🛑 [合成] 已停止。');
   if (taskManager.isTaskLoopRunning()) taskManager.stopTaskLoop();
   testRun.stopTaskTest();

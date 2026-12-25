@@ -967,18 +967,83 @@ test('bp status：沒在跑、在跑時的回覆', async () => {
     assert.match(replies.pop(), /沒在跑/);
 });
 
-test('bp check：不在工地時只回報距離，不比對', async () => {
+test('bp check：不在工地就停下其他工作、傳送過去再比對；到不了就回報；建築模式在跑就不插手', async () => {
     const bp = fakeBlueprint();
     const restore = override(buildMode, { getBlueprint: () => bp });
+    const restoreConfig = override(config, { TELEPORT_WAIT_MS: 1 });
+    const restoreSite = override(config.BUILD, { SITE_COMMANDS: [{ cmd: '/ts 97' }, { cmd: '/homes HIRO_NAGA' }] });
+    const restoreWait = override(site.SITE_CONFIG, { chunkWaitMs: 1 });
+    const origLog = console.log;
+    console.log = () => { };
     try {
         const bot = worldBot();
         bot.game = { dimension: 'overworld' };
         bot.entity.position = new Vec3(500, 64, 0);
+        bot.chat = (text) => {
+            bot.chats.push(text);
+            if (text.startsWith('/homes')) { bot.game.dimension = 'the_end'; bot.entity.position = new Vec3(5, 1, 5); }
+        };
         const replies = [];
+        let stopped = 0;
+        await handleBuildCommand(bot, 'check', { reply: (t) => replies.push(t), stopOtherModes: () => { stopped += 1; } });
+        assert.match(replies[0], /我在 overworld，離藍圖 489 格.*先過去再比對/);
+        assert.strictEqual(stopped, 1);
+        assert.deepStrictEqual(bot.chats, ['/ts 97', '/homes HIRO_NAGA']);
+        assert.match(replies[1], /^🔍 全部方塊吻合/);
+
+        // 傳送完還是不在工地
+        bot.game.dimension = 'overworld';
+        bot.entity.position = new Vec3(500, 64, 0);
+        bot.chat = (text) => bot.chats.push(text);
+        replies.length = 0;
         await handleBuildCommand(bot, 'check', { reply: (t) => replies.push(t), stopOtherModes: () => { } });
-        assert.match(replies.join(''), /我在 overworld，離藍圖 489 格/);
+        assert.match(replies.pop(), /❌ 到不了工地：傳送完在 overworld/);
+
+        // 建築模式在跑（例如在材料站）：不傳送
+        const restoreRunning = override(buildMode, { isBuildRunning: () => true });
+        try {
+            bot.chats.length = 0;
+            replies.length = 0;
+            await handleBuildCommand(bot, 'check', { reply: (t) => replies.push(t), stopOtherModes: () => { throw new Error('不該停其他模式'); } });
+            assert.match(replies.pop(), /建築模式進行中，等它回工地/);
+            assert.deepStrictEqual(bot.chats, []);
+        } finally {
+            restoreRunning();
+        }
     } finally {
+        console.log = origLog;
+        restoreWait();
+        restoreSite();
+        restoreConfig();
         restore();
+    }
+});
+
+test('到工地：側邊欄看得到已經在那個分流就不送 /ts，直接 /homes', async () => {
+    const shard = require('../core/shard');
+    const restoreConfig = override(config, { TELEPORT_WAIT_MS: 1 });
+    const restoreSite = override(config.BUILD, { SITE_COMMANDS: [{ cmd: '/ts 97', wait: 10 }, { cmd: '/homes HIRO_NAGA' }] });
+    const restoreShard = override(shard, { currentShard: () => 97 });
+    const origLog = console.log;
+    console.log = () => { };
+    try {
+        const bp = fakeBlueprint();
+        const bot = worldBot();
+        bot.game = { dimension: 'the_end' };
+        bot.entity.position = new Vec3(5000, 64, 5000);
+        bot.chat = (text) => {
+            bot.chats.push(text);
+            if (text.startsWith('/homes')) bot.entity.position = new Vec3(5, 1, 5);
+        };
+        const started = Date.now();
+        assert.deepStrictEqual(await site.travelToSite(bot, bp, () => true), { ok: true, traveled: true });
+        assert.deepStrictEqual(bot.chats, ['/homes HIRO_NAGA']);
+        assert.ok(Date.now() - started < 3000); // 沒有等 /ts 的 10 秒
+    } finally {
+        console.log = origLog;
+        restoreShard();
+        restoreSite();
+        restoreConfig();
     }
 });
 
