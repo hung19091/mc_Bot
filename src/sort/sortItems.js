@@ -22,6 +22,7 @@ const { syncInventory } = require('../task/inventoryCraft');
 const { blinkTravel } = require('../core/blink');
 const { sleep, withTimeout, haltBot, errorMessage, notifyMaster, waitForCondition } = require('../core/utils');
 const map = require('./sortMap');
+const corner = require('./corner');
 const { SHULKER_SLOTS, isShulker, shulkerContents, isEmptyShulker, shulkerRoom, holdsOnly } = require('./shulker');
 
 const SORT_DEFAULTS = {
@@ -38,7 +39,8 @@ const SORT_DEFAULTS = {
     MAX_LAYERS: 3,
     SUPPLY: { chest: '空箱子', sign: '空告示牌', shulker: '空界伏盒' },
     TRASH_SIGN: '垃圾桶',
-    MAP_FILE: 'storage-map.json'
+    MAP_FILE: 'storage-map.json',
+    CORNER_BLOCK: 'emerald_block' // sortsetup 找的 L 型標記方塊（綠寶石方塊）
 };
 
 const SORT_TIMING = {
@@ -64,12 +66,30 @@ const SUPPLY_LABELS = { chest: '儲物箱', sign: '告示牌', shulker: '空界�
 // 怪物掉的廢裝：皮、鐵、金、鎖鏈盔甲；木、石、鐵、金的劍、斧、鋤（鎬和鏟是 BOT 自己要用的，不丟）
 const JUNK_PATTERN = /^((leather|iron|golden|chainmail)_(helmet|chestplate|leggings|boots)|(wooden|stone|iron|golden)_(sword|axe|hoe))$/;
 
-function settings() {
+/** config 的 SORT 設定（不含 sortsetup 存的 layout）。 */
+function configSettings() {
     const custom = config.SORT || {};
     return { ...SORT_DEFAULTS, ...custom, SUPPLY: { ...SORT_DEFAULTS.SUPPLY, ...(custom.SUPPLY || {}) } };
 }
 
-/** 有填 SORT.ORIGIN 才用分類倉儲（沒填照舊塞倉儲區箱子）。 */
+/** 倉儲清單裡 sortsetup 存的格子設定；沒有（或檔案壞了）回傳 null。 */
+function savedLayout(s) {
+    try {
+        return map.loadMap(map.mapPath(s)).layout || null;
+    } catch (err) {
+        return null;
+    }
+}
+
+/** 實際用的設定：config 有填 ORIGIN 就照 config（手動）；沒填就用 sortsetup 從 L 型算的格子。 */
+function settings() {
+    const s = configSettings();
+    if (Array.isArray(s.ORIGIN)) return s;
+    const layout = savedLayout(s);
+    return layout ? { ...s, ...layout } : s;
+}
+
+/** 有格子設定（config 填了 ORIGIN，或私訊過 sortsetup）才用分類倉儲；沒有照舊塞倉儲區箱子。 */
 const sortEnabled = () => Array.isArray(settings().ORIGIN);
 
 const isSignItem = (name) => /_sign$/.test(name) && !/hanging/.test(name);
@@ -760,5 +780,54 @@ async function sortInventory(bot, isActive) {
     return { ok: true };
 }
 
+// ── 懶人設定：L 型 ───────────────────────────────────────────────
+
+/**
+ * sortsetup：傳送到倉儲區 → 找 CORNER_BLOCK 排的 L 型 → 算格子起點、方向、一排幾個、幾排 → 記進倉儲清單。
+ * @param {{perRow?: number, rows?: number}} [limit] 主人指定的上限（倉庫只想用一部分）
+ * @returns {Promise<string>} 回覆主人的說明
+ */
+async function setupFromCorner(bot, isActive, limit = {}) {
+    const base = configSettings();
+    if (Array.isArray(base.ORIGIN)) return '❌ config 已經手動填了 SORT.ORIGIN，L 型不會用。要用 L 型請把 config.local.js 的 SORT.ORIGIN 拿掉再 sortsetup';
+    const blockInfo = bot.registry.blocksByName[base.CORNER_BLOCK];
+    if (!blockInfo) return `❌ config 的 SORT.CORNER_BLOCK 不是方塊 ID：${base.CORNER_BLOCK}`;
+    const file = map.mapPath(base);
+    let data;
+    try {
+        data = map.loadMap(file);
+    } catch (err) {
+        return `❌ ${errorMessage(err)}`;
+    }
+
+    console.log(`🌀 [分類設定] 到地下倉儲區找 L 型：${base.COMMAND}`);
+    bot.chat(base.COMMAND);
+    await sleep(base.WAIT * 1000);
+    if (!isActive()) return '已停止';
+
+    const positions = bot.findBlocks({ matching: blockInfo.id, maxDistance: corner.CORNER_CONFIG.searchDistance, count: corner.CORNER_CONFIG.searchCount });
+    const result = corner.layoutFromCorner(bot, positions, base, limit);
+    const name = zhName(base.CORNER_BLOCK);
+    if (result.problem) return `❌ ${result.problem}。請在倉庫角落用${name}排一個 L（長邊＝一排箱子延伸的方向，短邊＝一排一排往後的方向），站在附近再私訊 sortsetup`;
+
+    const merged = { ...base, ...result.layout };
+    const problem = map.layoutProblem(merged);
+    if (problem) return `❌ ${problem}`;
+    const old = data.layout;
+    const same = old && ['ORIGIN', 'FACING', 'ROW_DIR', 'NEXT_ROW_DIR'].every((key) => JSON.stringify(old[key]) === JSON.stringify(result.layout[key]));
+    const stored = Object.keys(data.items).length;
+    if (stored > 0 && !same) {
+        return `❌ 倉儲清單已經有 ${stored} 種物品，換起點或方向格子會對不上。要重來請刪掉 ${base.MAP_FILE}（和已經放的箱子）再 sortsetup。這次量到的：${result.info}`;
+    }
+    data.layout = { ...result.layout, from: 'sortsetup', at: new Date().toISOString() };
+    try {
+        map.saveMap(file, data);
+    } catch (err) {
+        return `❌ 寫倉儲清單失敗：${errorMessage(err)}`;
+    }
+    console.log(`📐 [分類設定] ${result.info}`);
+    return `✅ 分類倉儲設定好了：${result.info}。之後存倉就會自動分類${stored > 0 ? `（清單原有的 ${stored} 種照舊）` : ''}`;
+}
+
 module.exports = {
-    partnerOf, doubleProblem, sortInventory, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot, SORT_DEFAULTS, SORT_TIMING };
+    setupFromCorner, partnerOf, doubleProblem, sortInventory, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot, SORT_DEFAULTS, SORT_TIMING };

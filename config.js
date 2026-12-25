@@ -50,7 +50,7 @@ module.exports = buildConfig({
         healWaitMaxMs: 5 * 60 * 1000       // 等血回滿最多等這麼久，超過就照樣出發
     },
 
-    // 自動分類倉儲（任務存倉、私訊 storage 都走這套；ORIGIN 沒填就照舊回基地塞「倉儲區」箱子）：
+    // 自動分類倉儲（任務存倉、私訊 storage 都走這套；沒設定格子（ORIGIN 沒填、也沒 sortsetup）就照舊回基地塞「倉儲區」箱子）：
     // 送 COMMAND 到地下倉儲區 → 廢裝備（皮鐵金鎖鏈盔甲、木石鐵金的劍斧鋤）丟垃圾桶 → 其他每種物品裝進界伏盒，
     // 放進那種物品專屬的大箱子。新物品 BOT 自己在下一個空格子放大箱子（一次用 2 個儲物箱）、左半邊正面貼告示牌；
     // 大箱子滿了往上疊到 MAX_LAYERS 層，疊滿私訊主人該清理了。哪種物品在哪一格記在 MAP_FILE（BOT 自己寫，不進 git）。
@@ -63,6 +63,10 @@ module.exports = buildConfig({
     //   高 = MAX_LAYERS 格（疊 3 層就要 3 格高的空氣）。預設 10 × 10 格 → 寬 29、深 29、高 3，放得下 100 種物品，
     //   每種最多 3 層大箱子 = 162 個界伏盒。倉庫小就把 PER_ROW、ROWS 改小（例如 6 × 4 → 寬 17、深 11，24 種）。
     // 出發前身上沒有鎬子（敲界伏盒用）會先回基地裝備區拿一把
+    // 懶人設定（不用填 ORIGIN、方向）：在倉庫角落用 CORNER_BLOCK（預設綠寶石方塊）排一個 L，私訊 sortsetup。
+    //   長邊＝一排箱子延伸的方向、短邊＝一排一排往後的方向，箱子背對 L、正面朝 L 裡面；
+    //   L 擺在地板上 → 第一個大箱子在轉角斜對面那格；L 嵌在地板裡 → 第一個大箱子在轉角上面。
+    //   BOT 會量空地自己決定一排幾個、幾排（sortsetup 6 4 可以限制最多 6 個 × 4 排），結果記在 MAP_FILE。config 填了 ORIGIN 就照 config
     SORT: {
         COMMAND: '/homes storage',
         WAIT: 7,                             // 傳送後等幾秒
@@ -77,11 +81,12 @@ module.exports = buildConfig({
         MAX_LAYERS: 3,
         SUPPLY: { chest: '空箱子', sign: '空告示牌', shulker: '空界伏盒' },
         TRASH_SIGN: '垃圾桶',
-        MAP_FILE: 'storage-map.json'
+        MAP_FILE: 'storage-map.json',
+        CORNER_BLOCK: 'emerald_block'          // sortsetup 找的 L 型標記方塊
     },
 
     // 瞬移：分類倉儲走路、建築飛行（和材料站走路）時，路線上直線沒擋的那段一 tick 移動好幾格。
-    // 先私訊 tptest 測伺服器准不准，成功才打開；跑的時候一被伺服器拉回，這次開機就自動改回走路／原版速度飛
+    // 先私訊 tptest 測伺服器准不准，成功才打開；被伺服器拉回一次（可能只是 LAG）先暫停 30 秒用走的，10 分鐘內被拉回 3 次才這次開機關掉
     BLINK: false,
 
     // 告示牌需同時包含擁有者與關鍵字，才會被視為對應的箱子（擁有者通常寫 BOT 的帳號，寫在 config.local.js；'' 代表不用寫擁有者）

@@ -197,8 +197,9 @@ test('blinkTo：一 tick 最多 8 格分段到；伺服器拉回就失敗、記�
     const bad = blinkBot({}, 1);
     const pulled = await blink.blinkTo(bad, new Vec3(116.5, 40, 199.5));
     assert.ok(!pulled.ok && pulled.rejected);
-    assert.ok(blink.blinkState.rejected);
-    assert.strictEqual(await blink.tryBlink(bad, new Vec3(110, 40, 199), true), false); // 被拉回過就不再試
+    blink.markRejected('測試', '拉回');
+    assert.ok(blink.blinkState.rejected && !blink.blinkState.disabled); // 被拉回一次：暫停，還沒關掉
+    assert.strictEqual(await blink.tryBlink(bad, new Vec3(110, 40, 199), true), false); // 暫停中不試
     bad.stop();
     blink.blinkState.rejected = false;
 });
@@ -215,4 +216,74 @@ test('blinkAlongPoints：沿路線跳到最遠能直接到的點；遇到牆角�
     assert.strictEqual(result.index, points.length);
     assert.ok(result.count >= 2);
     assert.deepStrictEqual(bot.entity.position, new Vec3(106.5, 40, 205.5));
+});
+
+test('markRejected：被拉回一次只暫停（可能是 LAG），時間到又能瞬移；短時間被拉回 3 次才關掉', () => {
+    blink.blinkState.rejected = false;
+    blink.markRejected('測試', '拉回');
+    assert.ok(blink.blinkState.rejected);
+    blink.blinkState.pausedUntil = 0; // 暫停時間到
+    assert.ok(!blink.blinkState.rejected);
+    blink.markRejected('測試', '拉回');
+    blink.blinkState.pausedUntil = 0;
+    let told = '';
+    blink.markRejected('測試', '拉回', (text) => { told = text; });
+    assert.ok(blink.blinkState.disabled && blink.blinkState.rejected);
+    assert.match(told, /3 次/);
+    blink.blinkState.rejected = false;
+    assert.ok(!blink.blinkState.rejected && blink.blinkState.pulls.length === 0);
+});
+
+const corner = require('./corner');
+
+/** 假世界：y=39 是地板，marks 是 L 型標記；embedded 的話標記嵌在地板（y=39），不然擺在地板上（y=40）。 */
+function cornerWorld(marks, { embedded = false, walls = {} } = {}) {
+    const markSet = new Set(marks.map((p) => p.toString()));
+    return {
+        blockAt(pos) {
+            if (markSet.has(pos.toString())) return { name: 'emerald_block', boundingBox: 'block', position: pos };
+            if (walls[`${pos.x},${pos.z}`] && pos.y >= 40) return { name: 'stone', boundingBox: 'block', position: pos };
+            if (Math.abs(pos.x) > 200 || Math.abs(pos.z) > 200) return { name: 'stone', boundingBox: 'block', position: pos };
+            if (pos.y === 39) return { name: 'stone', boundingBox: 'block', position: pos };
+            return { name: 'air', boundingBox: 'empty', position: pos };
+        }
+    };
+}
+const lShape = (y, longLen = 4, shortLen = 2) => {
+    const marks = [new Vec3(0, y, 0)];
+    for (let i = 1; i <= longLen; i++) marks.push(new Vec3(i, y, 0));   // 長邊往東
+    for (let i = 1; i <= shortLen; i++) marks.push(new Vec3(0, y, i));  // 短邊往南
+    return marks;
+};
+
+test('analyzeL：找到轉角，長邊是一排的方向、短邊是換排的方向；一樣長、兩個 L、排不成 L 都要說', () => {
+    const found = corner.analyzeL(lShape(40));
+    assert.deepStrictEqual([found.corner, found.row, found.next], [new Vec3(0, 40, 0), 'east', 'south']);
+    assert.match(corner.analyzeL(lShape(40, 3, 3)).problem, /一樣長/);
+    assert.match(corner.analyzeL([new Vec3(0, 40, 0), new Vec3(1, 40, 0), new Vec3(2, 40, 0)]).problem, /排不出 L/);
+    assert.match(corner.analyzeL([...lShape(40), ...lShape(40).map((p) => p.offset(20, 0, 20))]).problem, /2 個/);
+    assert.match(corner.analyzeL([]).problem, /找不到/);
+});
+
+test('layoutFromCorner：L 擺在地板上 → 第一個箱子在轉角斜對面；嵌在地板裡 → 在轉角上面；量空地算一排幾個、幾排', () => {
+    const s = { ...sorter.SORT_DEFAULTS, SPACING: 3, ROW_SPACING: 3, MAX_LAYERS: 3 };
+    // 往東 x=1..17 空著（x=18 有牆）→ 17 格 → (17-2)/3+1 = 6 個；往南 z=1..11（z=12 有牆）→ 11 格 → 4 排
+    const walls = {};
+    for (let z = -5; z <= 30; z++) walls[`18,${z}`] = true;
+    for (let x = -5; x <= 30; x++) walls[`${x},12`] = true;
+    const onFloor = corner.layoutFromCorner(cornerWorld(lShape(40), { walls }), lShape(40), s);
+    assert.deepStrictEqual(onFloor.layout, { ORIGIN: [1, 40, 1], FACING: 'south', ROW_DIR: 'east', NEXT_ROW_DIR: 'south', PER_ROW: 6, ROWS: 4 });
+    assert.match(onFloor.info, /擺在地板上/);
+    assert.strictEqual(sortMap.layoutProblem({ ...s, ...onFloor.layout }), null);
+
+    const inFloor = corner.layoutFromCorner(cornerWorld(lShape(39), { embedded: true, walls }), lShape(39), s);
+    assert.deepStrictEqual(inFloor.layout.ORIGIN, [0, 40, 0]);
+    assert.match(inFloor.info, /嵌在地板裡/);
+
+    const limited = corner.layoutFromCorner(cornerWorld(lShape(40), { walls }), lShape(40), s, { perRow: 2, rows: 9 });
+    assert.deepStrictEqual([limited.layout.PER_ROW, limited.layout.ROWS], [2, 4]);
+});
+
+test('fitCount：每個佔 2 格、每隔 spacing 一個', () => {
+    assert.deepStrictEqual([0, 1, 2, 4, 5, 29].map((n) => corner.fitCount(n, 3)), [0, 0, 1, 1, 2, 10]);
 });

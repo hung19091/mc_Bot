@@ -3,11 +3,12 @@
 //   1. 預設關閉；先私訊 tptest 測試，伺服器沒把 BOT 拉回來，才到 config.local.js 寫 BLINK: true 打開
 //   2. 走路：先用 pathfinder 算好路線，路線上同一個高度、直線沒方塊擋、終點腳下實心的那一段才瞬移，
 //      上下樓梯那幾步照常走（不穿牆、不懸空）。建築飛行：航道每一段直線檢查身體塞得下才瞬移
-//   3. 一被拉回去，這次開機就不再瞬移（改用走的／照原版速度飛），也印出來讓主人知道
+//   3. 被拉回去可能只是伺服器 LAG：先暫停 pullPauseMs 改用走的／照原版速度飛，時間到再試；
+//      pullWindowMs 內被拉回 maxPulls 次才當作伺服器不准，這次開機不再瞬移，也私訊主人
 const { Vec3 } = require('vec3');
 const { goals } = require('mineflayer-pathfinder');
 const config = require('../../config');
-const { withTimeout, haltBot, errorMessage } = require('./utils');
+const { withTimeout, haltBot, errorMessage, notifyMaster } = require('./utils');
 
 const BLINK_CONFIG = {
     stepBlocks: 8,       // 每 tick 最多移動幾格（原版超過 10 格會被判定「移動太快」）
@@ -19,7 +20,10 @@ const BLINK_CONFIG = {
     lookahead: 48,       // 沿路線找「最遠能直接瞬移到」的點時，往後看幾個路線點
     planTimeoutMs: 2000, // 算路線最多想多久
     maxRounds: 12,       // 瞬移一段 → 走一小段（上下樓梯）→ 重算路線，最多幾輪
-    walkStepTimeoutMs: 10000
+    walkStepTimeoutMs: 10000,
+    pullPauseMs: 30 * 1000,      // 被拉回一次：暫停這麼久不瞬移（可能只是 LAG）
+    maxPulls: 3,                 // pullWindowMs 內被拉回這麼多次 → 這次開機關掉瞬移
+    pullWindowMs: 10 * 60 * 1000
 };
 
 /** config 有沒有打開瞬移（BLINK: true；舊的 SORT: { BLINK: true } 也算）。 */
@@ -27,16 +31,48 @@ function blinkEnabled() {
     return config.BLINK === true || Boolean(config.SORT && config.SORT.BLINK === true);
 }
 
-/** 現在可以瞬移：config 打開了、這次開機還沒被伺服器拉回過。 */
+/** 被拉回的紀錄。rejected：現在不能瞬移（暫停中或已關掉）；設成 false 會清掉紀錄（tptest、測試用）。 */
+const state = {
+    pulls: [],          // 被拉回的時間
+    pausedUntil: 0,
+    disabled: false,
+    lastResult: null,
+    get rejected() { return this.disabled || Date.now() < this.pausedUntil; },
+    set rejected(value) {
+        if (value) {
+            this.disabled = true;
+        } else {
+            this.pulls = [];
+            this.pausedUntil = 0;
+            this.disabled = false;
+        }
+    }
+};
+
+/** 現在可以瞬移：config 打開了、沒在暫停、這次開機沒被關掉。 */
 const blinkAllowed = () => blinkEnabled() && !state.rejected;
 
-/** 伺服器把 BOT 拉回去了：這次開機不再瞬移。 */
-function markRejected(where, reason) {
-    if (!state.rejected) console.log(`⚠️ [瞬移] ${where}：${reason}，這次開機改用走的／照原版速度飛`);
-    state.rejected = true;
+/**
+ * 伺服器把 BOT 拉回去了：先暫停一下（可能只是 LAG）；短時間內被拉回太多次才這次開機關掉。
+ * @param {(text: string) => void} [notify] 關掉時私訊主人
+ */
+function markRejected(where, reason, notify) {
+    const now = Date.now();
+    state.pulls = state.pulls.filter((t) => now - t < BLINK_CONFIG.pullWindowMs);
+    state.pulls.push(now);
+    if (state.pulls.length >= BLINK_CONFIG.maxPulls) {
+        if (!state.disabled) {
+            const text = `⚠️ [瞬移] ${where}：${reason}。${Math.round(BLINK_CONFIG.pullWindowMs / 60000)} 分鐘內被拉回 ${state.pulls.length} 次，伺服器應該不准，這次開機改用走的／照原版速度飛`;
+            console.log(text);
+            if (notify) notify(text);
+        }
+        state.disabled = true;
+        return;
+    }
+    state.pausedUntil = now + BLINK_CONFIG.pullPauseMs;
+    console.log(`⚠️ [瞬移] ${where}：${reason}（第 ${state.pulls.length} 次，可能是 LAG），先暫停 ${BLINK_CONFIG.pullPauseMs / 1000} 秒改用走的`);
 }
 
-const state = { rejected: false, lastResult: null };
 
 const isSolid = (block) => Boolean(block) && block.boundingBox === 'block';
 const fmt = (pos) => `(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}, ${pos.z.toFixed(1)})`;
@@ -90,7 +126,6 @@ async function blinkTo(bot, to) {
         bot.removeListener('forcedMove', onForcedMove);
     }
     if (pulledBack || bot.entity.position.distanceTo(to) > 0.5) {
-        state.rejected = true;
         return { ok: false, rejected: true, reason: `伺服器把 BOT 拉回去了（現在在 ${fmt(bot.entity.position)}）` };
     }
     return { ok: true };
@@ -105,7 +140,7 @@ async function tryBlink(bot, cell, enabled = blinkEnabled()) {
     const to = new Vec3(cell.x + 0.5, cell.y, cell.z + 0.5);
     if (bot.entity.position.distanceTo(to) < BLINK_CONFIG.minDistance || !bot.entity.onGround) return false;
     const result = await blinkTo(bot, to);
-    if (result.rejected) markRejected('走路瞬移', result.reason);
+    if (result.rejected) markRejected('走路瞬移', result.reason, (text) => notifyMaster(bot, text));
     return result.ok;
 }
 
@@ -157,7 +192,7 @@ async function blinkTravel(bot, goal, { movements, isActive = () => true, label 
         const jump = await blinkAlongPoints(bot, points);
         result.blinks += jump.count;
         if (jump.rejected) {
-            markRejected(label, `伺服器把 BOT 拉回去了（現在在 ${fmt(bot.entity.position)}）`);
+            markRejected(label, `伺服器把 BOT 拉回去了（現在在 ${fmt(bot.entity.position)}）`, (text) => notifyMaster(bot, text));
             break;
         }
         if (jump.index >= points.length) continue; // 整條都跳完了，下一輪看到了沒

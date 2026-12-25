@@ -9,7 +9,7 @@ const { planAirRoute } = require('./airRoute');
 const { stepToward } = require('./flyStep');
 const spectator = require('./spectator');
 const { planAndWalk } = require('../task/movement');
-const { waitForCondition } = require('../core/utils');
+const { waitForCondition, notifyMaster } = require('../core/utils');
 const blink = require('../core/blink');
 
 const HOVER_CONFIG = {
@@ -336,7 +336,7 @@ async function flyRoute(bot, route, isActive) {
     let blinkTicks = 0;
     const onForcedMove = () => {
         if (blinking) {
-            blink.markRejected('建築飛行瞬移', '伺服器把 BOT 拉回原位');
+            blink.markRejected('建築飛行瞬移', '伺服器把 BOT 拉回原位', (text) => notifyMaster(bot, text));
             blinking = false;
         }
         interrupted = '伺服器把 BOT 拉回原位（這裡不准飛，或飛太快）';

@@ -7,7 +7,8 @@
 // 倉儲清單是 BOT 自己寫的 JSON（不進 git），記每種物品在第幾格、疊了幾層、有沒有裝到一半的界伏盒：
 // {
 //   "items": { "cobblestone": { "slot": 0, "pos": [x, y, z], "layers": 1, "partial": true, "double": true, "zh": "鵝卵石" } },
-//   "blocked": [3]   // 這幾格原本就有東西擋著，不用
+//   "blocked": [3],  // 這幾格原本就有東西擋著，不用
+//   "layout": { "ORIGIN": [x, y, z], "FACING": "south", "ROW_DIR": "east", ... }  // 私訊 sortsetup 從 L 型算的（config 沒填 ORIGIN 才用）
 // }
 const fs = require('fs');
 const path = require('path');
@@ -78,7 +79,9 @@ function loadMap(file) {
     } catch (err) {
         throw new Error(`${path.basename(file)} 格式錯了（${err.message}），請修好或刪掉再試`);
     }
-    return { items: data.items || {}, blocked: Array.isArray(data.blocked) ? data.blocked : [] };
+    const result = { items: data.items || {}, blocked: Array.isArray(data.blocked) ? data.blocked : [] };
+    if (data.layout && typeof data.layout === 'object') result.layout = data.layout; // sortsetup 從 L 型算出來的格子設定
+    return result;
 }
 
 /** 寫倉儲清單：先寫暫存檔再改名，寫到一半斷電也不會壞掉。 */

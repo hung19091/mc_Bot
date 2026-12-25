@@ -105,3 +105,10 @@ test('parseCommandText：make／合成 帶參數', () => {
 test('tptest 是瞬移測試指令', () => {
     assert.strictEqual(require('./chatCommands').parseCommandText('tptest').command, 'tptest');
 });
+
+test('sortsetup 可以帶一排幾個、幾排', () => {
+    const { parseCommandText } = require('./chatCommands');
+    assert.deepStrictEqual(parseCommandText('sortsetup'), { command: 'sortsetup', text: 'sortsetup', args: '' });
+    assert.strictEqual(parseCommandText('sortsetup 6 4').args, '6 4');
+    assert.strictEqual(parseCommandText('sortsetup 6').args, '6');
+});
