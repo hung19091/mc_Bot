@@ -53,7 +53,7 @@ test('名稱：鐵軌、紅石火把、梯子、拉桿、按鈕、箱子、比�
     for (const id of ['rail', 'powered_rail', 'redstone_torch', 'redstone_wall_torch', 'ladder', 'lever', 'stone_button', 'oak_button', 'chest', 'comparator', 'red_wool', 'oak_log', 'white_concrete']) {
         assert.ok(isBuildable(id), `${id} 應該會放`);
     }
-    for (const id of ['oak_wall_sign', 'oak_sign', 'oak_stairs', 'oak_slab', 'oak_door', 'oak_fence', 'oak_leaves']) {
+    for (const id of ['oak_wall_sign', 'oak_sign', 'potted_bamboo', 'red_bed']) {
         assert.ok(!isBuildable(id), `${id} 還不會放`);
     }
 });

@@ -2,6 +2,7 @@
 // 同一個 x、z、Y=45 的界伏盒就是放這種材料的，打開拿出來。
 const config = require('../../config');
 const blink = require('../core/blink');
+const { shapedKind } = require('./blockNames');
 const signChest = require('../mining/signChest'); // 用 signChest.runChestTransaction 呼叫，測試才換得掉
 const hover = require('./hover');
 const movement = require('../task/movement');
@@ -96,7 +97,8 @@ function findMaterialBox(bot, name) {
     const blockTypes = markerNames.map((n) => bot.registry.blocksByName[n]).filter(Boolean);
     if (blockTypes.length === 0) return { box: null, reason: `${name} 不是方塊，材料站用不了樣品方塊找` };
     const { markerY, boxY } = station();
-    const fullBlock = blockTypes.every((t) => t.boundingBox === 'block');
+    // 樓梯、半磚、柵欄、燈籠的樣品也可能擺在地板上面
+    const fullBlock = blockTypes.every((t) => t.boundingBox === 'block') && !shapedKind(name);
     const levels = fullBlock ? [markerY] : [markerY, markerY + 1];
     const markers = bot.findBlocks({ matching: blockTypes.map((t) => t.id), maxDistance: STATION_CONFIG.searchDistance, count: STATION_CONFIG.searchCount })
         .filter((pos) => levels.includes(pos.y));

@@ -5,7 +5,8 @@ const { placeNoteBlock, tuneNoteBlock, readNote } = require('./noteBlock');
 const { surveySimpleBlocks, describeSimpleSurvey, placeSimpleBlock, describeStateProblem } = require('./simpleBlock');
 const { surveyRedstone, describeRedstoneSurvey, placeRedstone, setRepeaterDelay, setComparatorMode, describeFacingProblem } = require('./redstoneBlock');
 const { surveyAttached, describeAttachedSurvey, placeAttached, describeAttachedProblem } = require('./attachedBlock');
-const { NOTE_BLOCK, displayName, isGravityBlock, isRedstoneBlock, isAttachedBlock } = require('./blockNames');
+const { surveyShaped, describeShapedSurvey, placeShaped, toggleOpen, needsToggle, describeShapedProblem } = require('./shapedBlock');
+const { NOTE_BLOCK, displayName, isGravityBlock, isRedstoneBlock, isAttachedBlock, shapedKind } = require('./blockNames');
 const { pause } = require('./site');
 
 function travelText(reach) {
@@ -148,6 +149,31 @@ async function buildOneAttached(bot, target, isActive, nav = {}) {
 }
 
 /**
+ * 放一個形狀會變的方塊（樓梯、半磚、門、燈籠…）：搆不到就飛過去放；要打開的門、地板門放完右鍵打開。
+ * action 'tune' 是已經放好、只差打開（關上）的。
+ * @returns {Promise<{ok: boolean, text?: string, reason?: string}>}
+ */
+async function buildOneShaped(bot, target, isActive, nav = {}) {
+    const reach = await getWithinReach(bot, target.pos, isActive, nav);
+    if (!reach.ok) return reach;
+    let method = ' 開關';
+    try {
+        if (target.action !== 'tune') {
+            const placed = await placeShaped(bot, target);
+            if (!placed.ok) return placed;
+            method = placed.method === 'air' ? ' 隔空放' : ' 點旁邊放';
+        }
+        if (isActive() && needsToggle(bot, target)) {
+            const toggled = await toggleOpen(bot, target);
+            if (!toggled.ok) return toggled;
+        }
+    } finally {
+        if (reach.flying) await endHover(bot);
+    }
+    return { ok: true, text: `${method}${travelText(reach)}${describeShapedProblem(bot, target)}` };
+}
+
+/**
  * 依現場比對列出要做的格子。
  * @returns {{summary: string, pool: any[], placeLeft: number, done: number, total: number, label: Function, buildOne: Function}}
  *   placeLeft：還要放幾個（要用材料的）；done：已經正確的個數
@@ -205,6 +231,23 @@ function planJob(bot, bp, { block, onlyFloating = false }) {
             buildOne: (b, t, active) => buildOneAttached(b, t, active, nav)
         };
     }
+    if (shapedKind(block)) {
+        const survey = surveyShaped(bot, bp, block);
+        const places = onlyFloating ? [] : survey.placeable;
+        const stateText = (t) => [t.props.facing, t.props.half, t.props.type, t.props.hanging === 'true' ? '吊著' : ''].filter(Boolean).join(' ');
+        return {
+            summary: describeShapedSurvey(survey, displayName(block)),
+            pool: [
+                ...(onlyFloating ? [] : survey.toggle.map((t) => ({ ...t, action: 'tune' }))),
+                ...places.map((t) => ({ ...t, action: 'place' }))
+            ],
+            placeLeft: places.length,
+            done: survey.ok.length,
+            total: survey.total,
+            label: (t) => `(${t.pos.x}, ${t.pos.y}, ${t.pos.z}) ${displayName(block)}${stateText(t) ? ` ${stateText(t)}` : ''}`,
+            buildOne: (b, t, active) => buildOneShaped(b, t, active, nav)
+        };
+    }
     const survey = surveySimpleBlocks(bot, bp, block);
     const places = onlyFloating ? survey.floating : [...survey.placeable, ...survey.floating];
     return {
@@ -218,4 +261,4 @@ function planJob(bot, bp, { block, onlyFloating = false }) {
     };
 }
 
-module.exports = { planJob, buildOneNote, buildOneSimple, buildOneRedstone, buildOneAttached };
+module.exports = { planJob, buildOneNote, buildOneSimple, buildOneRedstone, buildOneAttached, buildOneShaped };

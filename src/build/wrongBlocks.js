@@ -3,8 +3,9 @@
 // bp check 另外列出每種方塊還缺幾個（還沒蓋＋蓋錯要換的），方便去材料站補貨。
 const { AIR_NAMES } = require('./placement');
 const { worldProps } = require('./survey');
-const { displayName, isBuildable, isAttachedBlock } = require('./blockNames');
+const { displayName, isBuildable, isAttachedBlock, shapedKind, countsAsBuilt } = require('./blockNames');
 const { stateDifferences } = require('./attachedBlock');
+const { shapedDifferences, isDoorTop } = require('./shapedBlock');
 
 const WRONG_CONFIG = {
     replyCount: 10,  // 私訊列出最近的幾格（太長會被截成精簡版）
@@ -28,7 +29,9 @@ function surveyWrongBlocks(bot, bp) {
             continue;
         }
         if (AIR_NAMES.has(block.name)) continue;
+        if (isDoorTop(target) && block.name === target.name) continue; // 門的上下半只列一次
         if (block.name !== target.name) {
+            if (countsAsBuilt(target.name, block.name)) continue;
             wrong.push({ pos: target.pos, want: target.name, current: block.name });
             continue;
         }
@@ -38,8 +41,8 @@ function surveyWrongBlocks(bot, bp) {
             if (now && now !== wantFacing) wrong.push({ pos: target.pos, want: target.name, current: block.name, facing: { now, want: wantFacing } });
             continue;
         }
-        if (isAttachedBlock(target.name)) {
-            const diff = stateDifferences(block, target)[0];
+        if (isAttachedBlock(target.name) || shapedKind(target.name)) {
+            const diff = (isAttachedBlock(target.name) ? stateDifferences : shapedDifferences)(block, target)[0];
             if (!diff) continue;
             const entry = { pos: target.pos, want: target.name, current: block.name };
             if (diff.key === 'facing') entry.facing = { now: diff.now, want: diff.want };
@@ -109,7 +112,7 @@ function surveyShortage(bot, bp) {
             unloaded += 1;
             continue;
         }
-        if (block.name === target.name) continue;
+        if (countsAsBuilt(target.name, block.name) || isDoorTop(target)) continue; // 門一個物品蓋兩格
         if (!byBlock.has(target.name)) byBlock.set(target.name, { block: target.name, missing: 0, wrong: 0, buildable: isBuildable(target.name) });
         const entry = byBlock.get(target.name);
         if (AIR_NAMES.has(block.name)) entry.missing += 1;

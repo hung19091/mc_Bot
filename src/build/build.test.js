@@ -146,10 +146,10 @@ test('bp build：沒寫或「全部」蓋 BOT 會放的全部；可以指定一�
 
 test('全部蓋要做哪些：全部 = 藍圖裡 BOT 會放的（音階盒第一，其他照數量），不會放的列給主人', () => {
     const { resolveBuildBlocks } = require('./buildMode');
-    const bp = { counts: { stone: 50, note_block: 10, oak_wall_sign: 7, glass: 80, redstone_wire: 30, oak_stairs: 9 } };
+    const bp = { counts: { stone: 50, note_block: 10, oak_wall_sign: 7, glass: 80, redstone_wire: 30, potted_bamboo: 9 } };
     assert.deepStrictEqual(resolveBuildBlocks(bp, { all: true }), {
         blocks: ['note_block', 'glass', 'stone', 'redstone_wire'],
-        unsupported: ['oak_wall_sign', 'oak_stairs'],
+        unsupported: ['oak_wall_sign', 'potted_bamboo'],
         absent: []
     });
     assert.deepStrictEqual(resolveBuildBlocks(bp, { blocks: ['stone', 'sand'] }), { blocks: ['stone'], unsupported: [], absent: ['sand'] });

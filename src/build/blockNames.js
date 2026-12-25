@@ -3,7 +3,8 @@
 //   簡單方塊：沒有方向（或只有原木那種軸向）的完整方塊。下面 SIMPLE_BLOCKS 是有中文名稱的，
 //             其他同類的（各色羊毛、混凝土、原木…）也會放，名稱用英文 ID
 //   靠著別的方塊的（ATTACHED_BLOCKS）：火把、鐵軌、梯子、拉桿、按鈕、箱子…，見 attachedBlock.js
-// 還不會放的：告示牌（要寫字）、樓梯、半磚、門、柵欄這類形狀會變的方塊，列給主人自己蓋。
+//   形狀會變的（shapedKind）：樓梯、半磚、柵欄、玻璃片、牆、門、地板門、柵欄門、燈籠、木桶、樹葉、草地…，見 shapedBlock.js
+// 還不會放的：告示牌（要寫字）、盆栽（要兩種材料）、床之類，列給主人自己蓋。
 
 // 簡單方塊：中文名稱（第一個是回報用的）
 const SIMPLE_BLOCKS = {
@@ -76,7 +77,7 @@ function resolveBlockName(word) {
     for (const [id, { names }] of Object.entries(ATTACHED_BLOCKS)) {
         if (names.includes(text)) return id;
     }
-    if (attachedInfo(text) || isPlainFullBlock(text)) return text; // 英文 ID：red_wool、oak_button…
+    if (attachedInfo(text) || shapedKind(text) || isPlainFullBlock(text)) return text; // 英文 ID：red_wool、oak_button…
     return null;
 }
 
@@ -106,6 +107,31 @@ function attachedInfo(id) {
     return null;
 }
 
+// 形狀會變的方塊：名稱結尾 → 種類（先比對的優先：_fence_gate 要在 _fence 前面）
+const SHAPED_SUFFIXES = [
+    ['_stairs', 'stairs'], ['_slab', 'slab'], ['_trapdoor', 'trapdoor'], ['_door', 'door'], ['_fence_gate', 'gate'],
+    ['_fence', 'plain'], ['_pane', 'plain'], ['_wall', 'plain'], ['_leaves', 'plain']
+];
+const SHAPED_BLOCKS = { iron_bars: 'plain', grass_block: 'plain', lantern: 'lantern', soul_lantern: 'lantern', chain: 'chain', barrel: 'barrel' };
+
+/**
+ * 形狀會變的方塊是哪一種（shapedBlock.js 照種類決定怎麼放）；不是回傳 null。
+ * plain：狀態全部是遊戲自己算的（柵欄連接、樹葉距離…），放下去就好。
+ */
+function shapedKind(id) {
+    if (typeof id !== 'string') return null;
+    const suffix = SHAPED_SUFFIXES.find(([end]) => id.endsWith(end));
+    const kind = own(SHAPED_BLOCKS, id) ? SHAPED_BLOCKS[id] : suffix && suffix[1];
+    if (!kind) return null;
+    const reg = blockRegistry();
+    return reg.blocksByName[id] && reg.itemsByName[id] ? kind : null;
+}
+
+/** 名稱不同但算蓋好了：要草地、現場是泥土（草會自己長過去，被蓋住的草也會變回泥土）。 */
+function countsAsBuilt(want, now) {
+    return want === now || (want === 'grass_block' && now === 'dirt');
+}
+
 /** 沒有方向（或只有軸向）的完整方塊，而且有同名的物品：照簡單方塊放（各色羊毛、混凝土、原木…）。 */
 function isPlainFullBlock(id) {
     if (own(SIMPLE_BLOCKS, id)) return true;
@@ -121,7 +147,7 @@ function isGravityBlock(id) {
 
 /** BOT 會不會放這種方塊（全部蓋時，不會的列給主人自己蓋）。 */
 function isBuildable(id) {
-    return id === NOTE_BLOCK || own(REDSTONE_BLOCKS, id) || Boolean(attachedInfo(id)) || isPlainFullBlock(id);
+    return id === NOTE_BLOCK || own(REDSTONE_BLOCKS, id) || Boolean(attachedInfo(id)) || Boolean(shapedKind(id)) || isPlainFullBlock(id);
 }
 
 function isAttachedBlock(id) {
@@ -153,6 +179,6 @@ function supportedText() {
 }
 
 module.exports = {
-    resolveBlockName, displayName, isGravityBlock, isBuildable, isRedstoneBlock, isAttachedBlock, attachedInfo, isPlainFullBlock,
+    resolveBlockName, displayName, isGravityBlock, isBuildable, isRedstoneBlock, isAttachedBlock, attachedInfo, isPlainFullBlock, shapedKind, countsAsBuilt,
     itemForBlock, isAllWord, supportedText, NOTE_BLOCK, SIMPLE_BLOCKS, REDSTONE_BLOCKS, ATTACHED_BLOCKS
 };

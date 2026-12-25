@@ -15,11 +15,12 @@ function worldProps(block) {
 
 /**
  * 全部方塊的對齊程度：只比方塊種類（不比方向等狀態），沒載入的區塊不算。
- * 位置對錯時這個比例會很低，蓋之前先看這個。
+ * occupied：現場不是空氣的格數。位置對錯時 matched／occupied 會很低，蓋之前先看這個（空氣是還沒蓋，不代表位置錯）。
  */
 function surveyAlignment(bot, bp) {
     let checked = 0;
     let matched = 0;
+    let occupied = 0;
     let unloaded = 0;
     for (const target of bp.blocks.values()) {
         const block = bot.blockAt(target.pos);
@@ -28,9 +29,10 @@ function surveyAlignment(bot, bp) {
             continue;
         }
         checked += 1;
+        if (!AIR_NAMES.has(block.name)) occupied += 1;
         if (block.name === target.name) matched += 1;
     }
-    return { checked, matched, unloaded };
+    return { checked, matched, occupied, unloaded };
 }
 
 /** pos 底下那格是空氣（還沒蓋）。 */

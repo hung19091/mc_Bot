@@ -9,7 +9,7 @@ const shard = require('../core/shard'); // 用 shard.currentShard 呼叫，測�
 const SITE_CONFIG = {
     siteMaxDistance: 160,     // BOT 離藍圖範圍這麼近（同維度）就算已經在工地
     chunkWaitMs: 4000,        // 到工地後等區塊載入
-    minAlignment: 0.5,        // 現場已有方塊時，吻合比例低於這個就不蓋（位置可能對錯了）
+    minAlignment: 0.5,        // 現場已有的方塊，吻合比例低於這個就不蓋（位置可能對錯了）
     minAlignmentSample: 20    // 現場至少有這麼多格對的才看吻合比例（全新空地不擋）
 };
 
@@ -103,9 +103,12 @@ async function arriveAtSite(bot, bp, isActive, { safeMode: checkSafeMode = true 
 
     const report = inspect(bot, bp);
     console.log(`🔍 [建築] 開工前比對：${describeInspect(report)}`);
-    // 現場已經有一定數量的方塊，吻合度卻很低：位置多半對錯了，不要亂放
-    if (report.alignment.matched >= SITE_CONFIG.minAlignmentSample && report.ratio < SITE_CONFIG.minAlignment) {
-        return { ok: false, reason: `現場跟藍圖只吻合 ${Math.round(report.ratio * 100)}%，位置可能對錯了，先不蓋。私訊 bp check 看詳細` };
+    // 現場已經有一定數量的方塊，吻合度卻很低：位置多半對錯了，不要亂放。
+    // 只看現場有方塊的格子：還沒蓋的空氣也算進去的話，從空地蓋起、還沒過半的建築會被誤擋
+    const { matched, occupied } = report.alignment;
+    const builtRatio = occupied > 0 ? matched / occupied : 0;
+    if (matched >= SITE_CONFIG.minAlignmentSample && builtRatio < SITE_CONFIG.minAlignment) {
+        return { ok: false, reason: `現場已有的方塊跟藍圖只吻合 ${Math.round(builtRatio * 100)}%，位置可能對錯了，先不蓋。私訊 bp check 看詳細` };
     }
     return { ok: true };
 }
