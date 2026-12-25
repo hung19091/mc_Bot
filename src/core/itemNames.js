@@ -11,13 +11,33 @@ function itemNames() {
         // Node 22 以後可以直接 require ESM（gameAssets.mjs 沒有 top-level await）
         const assets = require('../../tools/panel/gameAssets.mjs');
         const found = assets.findGameAssets({ litematicaDir: config.BUILD && config.BUILD.LITEMATICA_CONFIG_DIR, appData: process.env.APPDATA });
-        cache = assets.loadItemNames(found.langFile);
-        if (!found.langFile) console.log('ℹ️ [物品名稱] 找不到遊戲的中文語言檔，只認英文 ID');
+        // 沒裝遊戲的電腦：用從 Mojang 下載到 cache/ 的那份（見 langCache.js，啟動時 prefetchItemNames 會下載）
+        const langFile = found.langFile || require('./langCache').cachedLangFile();
+        cache = assets.loadItemNames(langFile);
+        if (!langFile) console.log('ℹ️ [物品名稱] 找不到遊戲的中文語言檔（下載中或下載失敗），先只認英文 ID');
     } catch (err) {
         console.log(`⚠️ [物品名稱] 讀中文名稱失敗，只認英文 ID：${err.message}`);
         cache = {};
     }
     return cache;
+}
+
+/**
+ * 啟動時呼叫：這台電腦沒有遊戲的語言檔、也還沒下載過，就從 Mojang 下載一份到 cache/，下載完重讀名稱。不會丟錯。
+ */
+async function prefetchItemNames() {
+    try {
+        const assets = require('../../tools/panel/gameAssets.mjs');
+        const found = assets.findGameAssets({ litematicaDir: config.BUILD && config.BUILD.LITEMATICA_CONFIG_DIR, appData: process.env.APPDATA });
+        const langCache = require('./langCache');
+        if (found.langFile || langCache.cachedLangFile()) return;
+        console.log('🌐 [物品名稱] 這台電腦沒有遊戲的中文語言檔，從 Mojang 下載一份');
+        await langCache.downloadLangFile(config.BOT_OPTIONS && config.BOT_OPTIONS.version);
+        cache = null; // 下次用到重讀
+        console.log('✅ [物品名稱] 已下載物品中文名稱');
+    } catch (err) {
+        console.log(`⚠️ [物品名稱] 下載中文名稱失敗，先只認英文 ID：${err.message}`);
+    }
 }
 
 /** 測試用：換成指定的名稱表。 */
@@ -55,4 +75,4 @@ function resolveItemName(registry, query) {
     return { error: `認不得「${text}」：請打中文全名或英文 ID（例如 儲物箱 或 chest）` };
 }
 
-module.exports = { itemNames, setItemNames, zhName, fullName, resolveItemName };
+module.exports = { itemNames, setItemNames, prefetchItemNames, zhName, fullName, resolveItemName };

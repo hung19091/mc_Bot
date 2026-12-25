@@ -55,6 +55,16 @@ function loadGameAssets() {
   }
   try {
     const found = process.env.PANEL_NO_GAME_ASSETS ? { langFile: null, clientJar: null } : findGameAssets({ litematicaDir, appData: process.env.APPDATA });
+    // 沒裝遊戲（例如掛機用的筆電）：用從 Mojang 下載到 cache/ 的語言檔（沒有就在背景下載，下載完重讀）
+    if (!found.langFile && !process.env.PANEL_NO_GAME_ASSETS) {
+      const { cachedLangFile, downloadLangFile } = require(join(ROOT, "src", "core", "langCache.js"));
+      found.langFile = cachedLangFile();
+      if (!found.langFile) {
+        downloadLangFile(require(CONFIG_FILE).BOT_OPTIONS?.version)
+          .then(() => { gameAssets = loadGameAssets(); console.log("✅ [控制台] 已下載物品中文名稱"); })
+          .catch((err) => console.log(`⚠️ [控制台] 下載物品中文名稱失敗：${err.message}`));
+      }
+    }
     const names = loadItemNames(found.langFile);
     const icon = createIconReader(found.clientJar ? openZip(found.clientJar) : null);
     if (!found.langFile || !found.clientJar) console.log(`ℹ️ [控制台] 找不到遊戲的${found.langFile ? "" : "中文語言檔"}${!found.langFile && !found.clientJar ? "和" : ""}${found.clientJar ? "" : "圖示"}，背包畫面改顯示英文 id`);

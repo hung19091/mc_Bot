@@ -62,6 +62,24 @@ function writeEventLog(folder, name, content, { dir = LOG_CONFIG.dir, date = new
 }
 
 /**
+ * 另外一份每天一檔的記錄（例如分類錯誤日誌）：logs/資料夾/日期.txt，一行一筆加上時間。寫不進去回傳 null。
+ * @param {string} folder 子資料夾，例如「分類錯誤」
+ * @param {string[]} lines
+ */
+function appendDailyLog(folder, lines, { dir = LOG_CONFIG.dir, date = new Date() } = {}) {
+    try {
+        const target = path.join(dir, folder);
+        fs.mkdirSync(target, { recursive: true });
+        const file = path.join(target, logFileName(date));
+        fs.appendFileSync(file, lines.map((line) => `${formatLogLine(line, { date })}\n`).join(''), 'utf8');
+        return file;
+    } catch (err) {
+        console.log(`⚠️ [記錄檔] ${folder} 記錄寫入失敗：${err.message}`);
+        return null;
+    }
+}
+
+/**
  * 開始記錄。重複呼叫不會重複安裝。
  * @param {{dir?: string}} [options]
  * @returns {string} 存放的資料夾
@@ -128,4 +146,4 @@ function installLogFile({ dir = LOG_CONFIG.dir } = {}) {
     return dir;
 }
 
-module.exports = { LOG_CONFIG, logFileName, formatLogLine, installLogFile, recentLines, recentLogLines, writeEventLog };
+module.exports = { LOG_CONFIG, logFileName, formatLogLine, installLogFile, recentLines, recentLogLines, writeEventLog, appendDailyLog };

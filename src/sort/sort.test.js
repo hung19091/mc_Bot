@@ -721,3 +721,57 @@ test('isProtectedItem：鑽石／獄髓工具留著；任務借來還沒還的�
     assert.ok(sorter.isJunk({ name: 'iron_sword' }));
     assert.ok(sorter.isSortable({ name: 'bone_meal' }));
 });
+
+test('rebuildFromSigns：照箱子正面的告示牌重建倉儲清單（英文 ID、中文名用告示牌上的、層數）；看不懂的格子記成擋住', () => {
+    // 第 0 格（100,40,200）疊 2 層、告示牌「鵝卵石 cobblestone 自動分類」；第 1 格（102,40,200）有箱子但告示牌空白；第 2 格空地
+    const blocks = { '100,40,200': 'chest', '100,41,200': 'chest', '102,40,200': 'chest' };
+    const signs = { '100,40,199': '鵝卵石 cobblestone 自動分類', '102,40,199': '' };
+    const w = world(blocks);
+    const bot = {
+        registry: { itemsByName: { cobblestone: {} } },
+        blockAt(pos) {
+            const key = `${pos.x},${pos.y},${pos.z}`;
+            if (key in signs) return { name: 'oak_wall_sign', boundingBox: 'empty', signText: signs[key], position: pos };
+            const b = w.blockAt(pos);
+            return b.name === 'chest' ? { ...b, getProperties: () => ({ type: 'single' }) } : b;
+        }
+    };
+    const data = { items: {}, blocked: [] };
+    const result = sorter.rebuildFromSigns(bot, { ...LAYOUT, MAX_LAYERS: 3 }, data);
+    assert.strictEqual(result.count, 1);
+    assert.deepStrictEqual(data.items.cobblestone, { slot: 0, pos: [100, 40, 200], layers: 2, partial: false, double: false, zh: '鵝卵石' });
+    assert.deepStrictEqual(data.blocked, [1]);
+    assert.strictEqual(result.unknown.length, 1);
+});
+
+test('appendDailyLog：分類錯誤日誌每天一檔、一行一筆加時間', () => {
+    const { appendDailyLog } = require('../core/logFile');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sortlog-'));
+    const date = new Date(2026, 11, 25, 18, 30, 5);
+    const file = appendDailyLog('分類錯誤', ['❌ 箱子滿了', '📦 放進佇列區：鵝卵石×64'], { dir, date });
+    appendDailyLog('分類錯誤', ['❌ 第二次'], { dir, date });
+    assert.strictEqual(path.basename(file), '2026-12-25.txt');
+    const lines = fs.readFileSync(file, 'utf8').trim().split('\n');
+    assert.strictEqual(lines.length, 3);
+    assert.match(lines[0], /^\[18:30:05\.000\] ❌ 箱子滿了$/);
+});
+
+test('downloadLangFile：照啟動器的方式找到 zh_tw.json 下載到 cache；已經有就不再下載', async () => {
+    const { downloadLangFile, cachedLangFile } = require('../core/langCache');
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lang-')), 'zh_tw.json');
+    const calls = [];
+    const fetchJson = async (url) => {
+        calls.push(url);
+        if (url.includes('version_manifest')) return { latest: { release: '1.21.11' }, versions: [{ id: '1.20.4', url: 'v1204' }, { id: '1.21.11', url: 'v12111' }] };
+        if (url === 'v1204') return { assetIndex: { url: 'idx' } };
+        if (url === 'idx') return { objects: { 'minecraft/lang/zh_tw.json': { hash: 'ab1234' } } };
+        if (url.endsWith('/ab/ab1234')) return { 'item.minecraft.redstone': '紅石粉' };
+        throw new Error(`沒想到的網址 ${url}`);
+    };
+    assert.strictEqual(cachedLangFile(file), null);
+    assert.strictEqual(await downloadLangFile('1.20.4', { file, fetchJson }), file);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { 'item.minecraft.redstone': '紅石粉' });
+    const count = calls.length;
+    await downloadLangFile('1.20.4', { file, fetchJson });
+    assert.strictEqual(calls.length, count); // 已經有了，不再下載
+});

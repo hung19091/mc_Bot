@@ -26,11 +26,12 @@ const { zhName } = require('../core/itemNames');
 const { equipToHand } = require('../task/equipItem');
 const { syncInventory } = require('../task/inventoryCraft');
 const { blinkTravel } = require('../core/blink');
-const { ensureShard } = require('../core/shard');
+const { ensureShard, currentShard } = require('../core/shard');
 const { warpHome } = require('../task/home');
 const { craftInTable, getLastCraftFailure } = require('../task/tableCraft');
 const { openStationTable } = require('../make/makeItem');
 const { sleep, withTimeout, haltBot, errorMessage, notifyMaster, waitForCondition } = require('../core/utils');
+const { appendDailyLog } = require('../core/logFile');
 const map = require('./sortMap');
 const corner = require('./corner');
 const { SHULKER_SLOTS, isShulker, shulkerContents, isEmptyShulker, shulkerRoom, holdsOnly } = require('./shulker');
@@ -105,7 +106,8 @@ function settings() {
     const s = configSettings();
     if (Array.isArray(s.ORIGIN)) return s;
     const layout = savedLayout(s);
-    return layout ? { ...s, ...layout } : s;
+    // 分流：config 有寫照 config，沒寫用 sortsetup 時記下的（另一台電腦不用再設定）
+    return layout ? { ...s, ...layout, SHARD: s.SHARD || layout.SHARD || null } : s;
 }
 
 /** 有格子設定（config 填了 ORIGIN，或私訊過 sortsetup）才用分類倉儲；沒有照舊塞倉儲區箱子。 */
@@ -1223,15 +1225,15 @@ async function ensurePickaxe(bot, isActive) {
 async function sortInventory(bot, isActive) {
     return withTrip(bot, isActive, async (ctx) => {
         await moveOffhandToInventory(bot);
-        if (!items(bot).some((it) => isSortable(it) || isJunk(it) || packedName(it))) {
+        if (!items(bot).some((it) => isSortable(it) || isJunk(it) || packedName(it) || isMixedShulker(it))) {
             console.log('ℹ️ [分類] 身上沒有要分類的東西');
             return { ok: true };
         }
         const arrived = await arriveAtStorage(ctx);
         if (arrived) return { ok: false, reason: arrived };
-        // 混裝的界伏盒（主人自己裝的）一般存倉不拆、不算沒分類，原封不動留在身上；要拆請放佇列區用 sortqueue
+        // 混裝的界伏盒一般存倉不拆：收尾時整盒放進佇列區（要拆請 sortqueue）
         const stop = await sortCarried(ctx);
-        return finishTrip(ctx, stop, { keepMixed: true });
+        return finishTrip(ctx, stop);
     });
 }
 
@@ -1322,7 +1324,7 @@ async function sortCheck(bot, isActive) {
 
         const signsBefore = missingSigns(bot, ctx.s, ctx.map).length;
         const shulkersBefore = (ctx.map.placedShulkers || []).length;
-        const result = await finishTrip(ctx, null, { keepMixed: true }); // 收尾會撿界伏盒、補貼告示牌、補給放回門口
+        const result = await finishTrip(ctx, null); // 收尾會撿界伏盒、補貼告示牌、補給放回門口
         if (result.reason === 'cancelled') return result;
         if (signsBefore > 0) done.push(`補貼告示牌：${signsBefore - missingSigns(bot, ctx.s, ctx.map).length} / ${signsBefore} 個`);
         if (shulkersBefore > 0) done.push(`撿回地上的界伏盒：${shulkersBefore - (ctx.map.placedShulkers || []).length} / ${shulkersBefore} 個`);
@@ -1416,6 +1418,7 @@ async function arriveAtStorage(ctx) {
     for (const kind of ['chest', 'sign', 'shulker', 'wood', 'stash']) ctx.places[kind] = findOwnerContainer(bot, s.SUPPLY[kind]);
     ctx.places.trash = findOwnerContainer(bot, s.TRASH_SIGN);
     ctx.places.table = findTable(bot);
+    ctx.places.queues = findOwnerContainers(bot, s.QUEUE_SIGN);
     if (!ctx.places.shulker) {
         const scene = describeNearbySigns(bot);
         console.log(`🔍 [分類] 找不到門口的「${s.SUPPLY.shulker}」箱子：${scene}`);
@@ -1451,11 +1454,14 @@ async function sortCarried(ctx) {
     return isActive() ? stop : 'cancelled';
 }
 
+/** 分不完要送去佇列區的：要分類的散裝、只裝一種的界伏盒、混裝的界伏盒（BOT 自己要用的、借來的不算）。 */
+const isLeftover = (it) => isSortable(it) || Boolean(packedName(it)) || isMixedShulker(it);
+
 /**
- * 收尾：補給放回門口、私訊有狀況的地方。
- * @param {{keepMixed?: boolean}} [options] keepMixed：混裝的界伏盒不算沒分類（一般存倉不拆）
+ * 收尾：補給放回門口；分不完的（混裝界伏盒、箱子滿了存不下、任何失敗留下的）放進佇列區，不回基地；
+ * 有狀況寫進分類錯誤日誌（logs/分類錯誤/日期.txt）並私訊。
  */
-async function finishTrip(ctx, stop, { keepMixed = false } = {}) {
+async function finishTrip(ctx, stop) {
     const { bot, isActive } = ctx;
     if (stop === 'cancelled' || !isActive()) {
         console.log('🛑 [分類] 停下來了');
@@ -1468,10 +1474,36 @@ async function finishTrip(ctx, stop, { keepMixed = false } = {}) {
 
     console.log(`✅ [分類] 存好：${ctx.stored.join('、') || '（沒有）'}`);
     const problems = [...(stop ? [stop] : []), ...ctx.skipped, ...ctx.notes];
-    if (problems.length > 0) ctx.alert(`⚠️ 分類倉儲有狀況：${problems.join('；')}`);
-    const left = items(bot).filter((it) => isSortable(it) || packedName(it) || (!keepMixed && isMixedShulker(it))).length;
-    if (stop || left > 0) return { ok: false, reason: stop || `還有 ${left} 疊沒分類（${ctx.skipped.join('；')}）` };
-    return { ok: true };
+    const queued = await leftoversToQueue(ctx);
+    if (problems.length > 0 || queued.length > 0) {
+        const file = appendDailyLog('分類錯誤', [
+            ...problems.map((p) => `❌ ${p}`),
+            ...(queued.length > 0 ? [`📦 放進佇列區：${queued.join('、')}`] : [])
+        ]);
+        if (file) console.log(`📝 [分類] 狀況記在分類錯誤日誌：${file}`);
+    }
+    if (problems.length > 0) ctx.alert(`⚠️ 分類倉儲有狀況：${problems.join('；')}${queued.length > 0 ? `。分不完的放進佇列區：${queued.join('、')}` : ''}`);
+    const left = items(bot).filter(isLeftover).length;
+    if (left > 0) return { ok: false, reason: `${stop ? `${stop}；` : ''}還有 ${left} 疊沒分類（佇列區${ctx.places.queues && ctx.places.queues.length ? '也放不下' : '找不到'}）` };
+    return { ok: true, problems };
+}
+
+/** 身上分不完的放進佇列區（照順序一個箱子放滿換下一個）。回傳放了哪些（中文名×數量）。 */
+async function leftoversToQueue(ctx) {
+    const { bot } = ctx;
+    const queues = ctx.places.queues || [];
+    if (queues.length === 0 || !items(bot).some(isLeftover)) return [];
+    const before = new Map();
+    for (const it of items(bot).filter(isLeftover)) before.set(it.name, (before.get(it.name) || 0) + it.count);
+    for (const pos of queues) {
+        if (!ctx.isActive() || !items(bot).some(isLeftover)) break;
+        await putAllInto(ctx, pos, isLeftover, '分類放進佇列區');
+    }
+    const after = new Map();
+    for (const it of items(bot).filter(isLeftover)) after.set(it.name, (after.get(it.name) || 0) + it.count);
+    const moved = [...before].map(([name, n]) => [name, n - (after.get(name) || 0)]).filter(([, n]) => n > 0);
+    if (moved.length > 0) console.log(`📦 [分類] 分不完的放進佇列區：${moved.map(([name, n]) => `${zhName(name)}×${n}`).join('、')}`);
+    return moved.map(([name, n]) => `${zhName(name)}×${n}`);
 }
 
 /** 倉儲清單裡的箱子（區塊有載入、箱子還在）正面沒有告示牌的：[{ name, base }]。 */
@@ -1699,6 +1731,38 @@ async function sortNames(ctx, names) {
     return null;
 }
 
+/**
+ * 照倉庫裡每個箱子正面的告示牌重建倉儲清單（換一台電腦不用同步 storage-map.json）：
+ * 告示牌第二行是英文 ID（BOT 貼的「中文名 / 英文 ID / 自動分類」），數往上疊了幾層、是不是大箱子。
+ * 有箱子但看不懂告示牌的格子記成擋住（不會被拿去放別的東西）。直接改 data。
+ * @returns {{count: number, unknown: string[]}}
+ */
+function rebuildFromSigns(bot, s, data) {
+    const unknown = [];
+    let count = 0;
+    for (let index = 0; index < map.totalSlots(s); index++) {
+        const base = map.slotBase(s, index);
+        const block = bot.blockAt(base);
+        if (!block || block.name !== 'chest') continue;
+        const words = getSignText(bot.blockAt(map.frontOf(s, base))).split(/\s+/).map((word) => word.trim()).filter(Boolean);
+        const name = words.map((word) => word.toLowerCase()).find((word) => /^[a-z0-9_]+$/.test(word) && bot.registry.itemsByName[word]);
+        // 中文名用告示牌第一行（沒裝遊戲、沒有中文名稱表的電腦也有）
+        const zhOnSign = words.find((word) => word.toLowerCase() !== name && word !== '自動分類');
+        if (!name || data.items[name]) {
+            unknown.push(`第 ${index} 格 ${posText(base)}`);
+            if (!data.blocked.includes(index)) data.blocked.push(index);
+            continue;
+        }
+        let layers = 1;
+        while (layers < s.MAX_LAYERS && bot.blockAt(base.offset(0, layers, 0)) && bot.blockAt(base.offset(0, layers, 0)).name === 'chest') layers++;
+        const partner = bot.blockAt(partnerOf(s, base));
+        const double = Boolean(partner && partner.name === 'chest' && !doubleProblem(bot, base, partnerOf(s, base)));
+        data.items[name] = { slot: index, pos: [base.x, base.y, base.z], layers, partial: false, double, zh: zhName(name) !== name ? zhName(name) : (zhOnSign || name) };
+        count++;
+    }
+    return { count, unknown };
+}
+
 // ── 懶人設定：L 型 ───────────────────────────────────────────────
 
 /**
@@ -1741,16 +1805,26 @@ async function setupFromCorner(bot, isActive, limit = {}) {
     if (stored > 0 && !same) {
         return `❌ 倉儲清單已經有 ${stored} 種物品，換起點或方向格子會對不上。要重來請刪掉 ${base.MAP_FILE}（和已經放的箱子）再 sortsetup。這次量到的：${result.info}`;
     }
-    data.layout = { ...result.layout, from: 'sortsetup', at: new Date().toISOString() };
+    const shardNow = currentShard(bot);
+    data.layout = { ...result.layout, ...(shardNow ? { SHARD: shardNow } : {}), from: 'sortsetup', at: new Date().toISOString() };
+    // 清單是空的（例如換一台電腦、沒有這台的 storage-map.json）：照每個箱子正面的告示牌重建
+    let rebuilt = null;
+    if (stored === 0) {
+        rebuilt = rebuildFromSigns(bot, { ...base, ...data.layout }, data);
+        if (rebuilt.count > 0) console.log(`📐 [分類設定] 照告示牌重建倉儲清單：${rebuilt.count} 種${rebuilt.unknown.length ? `；看不懂告示牌的箱子：${rebuilt.unknown.join('、')}` : ''}`);
+    }
     try {
         map.saveMap(file, data);
     } catch (err) {
         return `❌ 寫倉儲清單失敗：${errorMessage(err)}`;
     }
     console.log(`📐 [分類設定] ${result.info}`);
-    return `✅ 分類倉儲設定好了：${result.info}。之後存倉就會自動分類${stored > 0 ? `（清單原有的 ${stored} 種照舊）` : ''}`;
+    const rebuiltText = rebuilt && rebuilt.count > 0
+        ? `；照告示牌找回 ${rebuilt.count} 種物品的箱子${rebuilt.unknown.length ? `（${rebuilt.unknown.length} 個箱子看不懂告示牌，先跳過那幾格）` : ''}`
+        : '';
+    return `✅ 分類倉儲設定好了：${result.info}${shardNow ? `，倉庫在 ${shardNow} 分流` : ''}${rebuiltText}。之後存倉就會自動分類${stored > 0 ? `（清單原有的 ${stored} 種照舊）` : ''}`;
 }
 
 module.exports = {
-    setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
+    setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, rebuildFromSigns, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
     woodNeed, woodNames, pickStash, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };

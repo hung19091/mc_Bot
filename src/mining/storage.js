@@ -16,7 +16,21 @@ const INVENTORY_SLOTS = [9, 45]; // 主背包＋快捷欄：9–44（不含 45�
 const CHEST_FULL_REASON = '倉儲箱已滿';
 
 function getStorableItems(bot) {
-    return bot.inventory.items().filter((item) => !isProtectedItem(item.name));
+    return bot.inventory.items().filter((item) => !isProtectedItem(item.name) && !keepForSortQueue(item));
+}
+
+/**
+ * 有分類倉儲時，裝了東西的界伏盒不存進基地倉儲區：留在身上，下次到地下倉儲區放進佇列區
+ * （混裝界伏盒不該留在基地，主人還要手動搬去地下）。
+ */
+function keepForSortQueue(item) {
+    const { isShulker, isEmptyShulker } = require('../sort/shulker');
+    if (!isShulker(item.name) || isEmptyShulker(item)) return false;
+    try {
+        return require('../sort/sortItems').sortEnabled(); // 用到才載入（sortItems 也載入這個模組）
+    } catch (err) {
+        return false;
+    }
 }
 
 /**

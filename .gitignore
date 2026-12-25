@@ -5,3 +5,4 @@ config.local.js
 config.local.js.bak
 storage-map.json
 storage-map.json.tmp
+cache/
