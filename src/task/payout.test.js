@@ -19,3 +19,29 @@ test('沒增加或讀不到餘額時說明原因', () => {
     assert.match(describeResult(info, 1000000, 1000000), /沒有增加/);
     assert.match(describeResult(info, null, 1000000), /讀不到綠寶石餘額/);
 });
+
+test('抽獎 LOG：拉霸轉動中不印，開出結果印一行（第幾抽、結果、倍率）；同一個結果連送只印一次，連兩抽一樣的也各印；之後的連擊標題不掛第幾抽', () => {
+    const { createLotteryLogger } = require('./payout');
+    const out = [];
+    const lottery = createLotteryLogger((line) => out.push(line));
+    const spin = (n, result, rate) => {
+        for (let i = 0; i < 5; i++) {
+            lottery.onTitle('§f§k88§f§k88§f§k88', 'subtitle');
+            lottery.onTitle(`§a拉霸中 (${n}/5)`, 'title');
+        }
+        for (let i = 0; i < 3; i++) {
+            lottery.onTitle(`§8§l✖ (${rate}) §8§l✖`, 'subtitle');
+            lottery.onTitle(`§8§l${result}`, 'title');
+        }
+    };
+    spin(1, '煤炭級', 'x0.2');
+    spin(2, '煤炭級', 'x0.2');
+    lottery.onTitle('§e啟用 5 次冷卻斬擊！', 'subtitle');
+    lottery.onTitle('§6任務連擊 x5', 'title');
+    lottery.onTitle('§6任務連擊 x5', 'title');
+    assert.deepStrictEqual(out, [
+        '🎰 [抽獎] 第 1/5 抽：煤炭級（✖ (x0.2) ✖）',
+        '🎰 [抽獎] 第 2/5 抽：煤炭級（✖ (x0.2) ✖）',
+        '🎰 [抽獎] 任務連擊 x5（啟用 5 次冷卻斬擊！）'
+    ]);
+});

@@ -37,6 +37,49 @@ async function waitForTaskEnd(bot, startInfo, isActive) {
     return null;
 }
 
+// 標題的顏色、格式碼（§a、§l、§k…）
+const FORMAT_CODES = /§[0-9a-fk-or]/gi;
+const SPINNING_PATTERN = /拉霸中\s*\(?(\d+\s*\/\s*\d+)\)?/;
+
+/**
+ * 抽獎標題的 LOG：伺服器每 50 毫秒送一次標題、副標題（拉霸轉動的動畫），以前每一則都印，一次任務上千行。
+ * 現在轉動中（標題「拉霸中 (n/5)」）不印，開出結果（標題換成別的字，例如「煤炭級」）才印一行，附上副標題（倍率）；
+ * 同一個結果連送好幾次只印一次。不是拉霸的標題照舊印，但連續重複的不印。格式碼拿掉比較好讀。
+ * @returns {{onTitle: (text: string, type: string) => void}}
+ */
+function createLotteryLogger(log = console.log) {
+    let spin = null;
+    let subtitle = '';
+    let lastContent = '';
+    // 同樣的內容連送好幾次只印一次；剛轉完的那一抽（force）一定印，連兩抽開出一樣的結果也各印一行
+    const print = (content, prefix = '', force = false) => {
+        if (!force && content === lastContent) return;
+        lastContent = content;
+        log(`🎰 [抽獎] ${prefix}${content}`);
+    };
+    return {
+        onTitle(raw, type) {
+            const text = String(raw ?? '').replace(FORMAT_CODES, '').trim();
+            if (type === 'subtitle') {
+                subtitle = text;
+                return;
+            }
+            if (type !== 'title') {
+                print(`${type}：${text}`);
+                return;
+            }
+            const spinning = text.match(SPINNING_PATTERN);
+            if (spinning) {
+                spin = spinning[1].replace(/\s+/g, '');
+                return;
+            }
+            // 開出結果：印這一抽的結果，之後的標題（例如任務連擊）不再掛「第幾抽」
+            print(`${text}${subtitle ? `（${subtitle}）` : ''}`, spin ? `第 ${spin} 抽：` : '', Boolean(spin));
+            spin = null;
+        }
+    };
+}
+
 /**
  * 等綠寶石餘額和抽獎訊息都安靜下來，回傳最後的餘額。
  * 期間把聊天裡的抽獎訊息、標題、開啟的視窗印出來，方便之後確認抽獎格式。
@@ -50,8 +93,9 @@ async function waitForPayout(bot, isActive) {
     const onMessage = (message) => {
         if (PAYOUT_ACTIVITY_PATTERN.test(message)) lastActivityAt = Date.now();
     };
+    const lottery = createLotteryLogger();
     const onTitle = (text, type) => {
-        console.log(`🎰 [抽獎] 標題(${type})：${text}`);
+        lottery.onTitle(text, type);
         lastActivityAt = Date.now();
     };
     const onWindowOpen = (window) => {
@@ -113,4 +157,4 @@ function reportResult(bot, lastInfo, startEmeralds, endEmeralds) {
     notifyMaster(bot, describeResult(lastInfo, startEmeralds, endEmeralds));
 }
 
-module.exports = { waitForTaskEnd, waitForPayout, reportResult, describeResult };
+module.exports = { waitForTaskEnd, waitForPayout, reportResult, describeResult, createLotteryLogger };

@@ -1,5 +1,7 @@
 // 最先裝：之後所有小黑窗訊息（包含載入套件時印的）都會同時存到 logs/日期.txt
 require('./src/core/logFile').installLogFile();
+// emoji 亂碼：NBT 字串是 Java 的 modified UTF-8，套件照一般 UTF-8 解，每個 emoji 變成 6 個「�」（要在載入 mineflayer 前裝）
+require('./src/core/mutf8').installMutf8Fix();
 
 const mineflayer = require('mineflayer');
 const { pathfinder, Movements } = require('mineflayer-pathfinder');
