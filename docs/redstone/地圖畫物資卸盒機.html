@@ -86,7 +86,7 @@ kbd{border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:13px}
 <div class="rules">
 <div class="card"><h3>強充能只走一格</h3><p>按鈕、比較器、偵測器直接接在實心方塊上，那塊被<b>強充能</b>，貼著它的機件（活塞、投擲器、發射器）會動作，但<b>不會再傳給旁邊的實心方塊</b>。</p></div>
 <div class="card"><h3>偵測器：看到變化、被移動都會發脈衝</h3><p>臉看著的那格有變化就從屁股發一個 2 遊戲刻的短脈衝。<b>自己被活塞推動或拉動</b>也會發一次，這台機器就靠這一點。</p></div>
-<div class="card"><h3>活塞的半連接</h3><p>活塞除了看自己旁邊，還會看<b>頭上那格的旁邊</b>有沒有電。黏性活塞 G 就是靠頭上兩格的綠寶石①通電。</p></div>
+<div class="card"><h3>活塞的半連接</h3><p>活塞除了看自己旁邊，還會看<b>頭上那格的旁邊</b>有沒有電。黏性活塞 G 就是靠頭上兩格的綠寶石①通電。但半連接要<b>被更新</b>才會反應，所以 G 頭上放了音階盒幫忙更新。</p></div>
 <div class="card"><h3>界伏盒的兩個特性</h3><p>發射器射出界伏盒會<b>直接放成方塊</b>；界伏盒被活塞推到會<b>直接被打掉</b>變掉落物，裡面的東西留在盒子裡。</p></div>
 </div>
 </div>
@@ -109,7 +109,7 @@ kbd{border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:13px}
 ・紅石粉從旁邊<b>經過但沒有指向</b>活塞。<br>
 ・電源在活塞<b>正面</b>（活塞頭那一側）。<br>
 ・<b>斜對角</b>的電源（半連接的斜上方除外）。</p></div>
-<div class="card"><h3>半連接的陷阱：要「被更新」才會動</h3><p>靠半連接得到電的活塞，<b>不會馬上伸出</b>，要等它旁邊有方塊變化（方塊更新）才發現自己該動。反過來，電沒了也可能一直伸著。這就是「BUD 開關」的原理，也是紅石機關偶爾「卡住」的常見原因。</p></div>
+<div class="card"><h3>半連接的陷阱：要「被更新」才會動</h3><p>靠半連接得到電的活塞，<b>不會馬上伸出</b>，要等它旁邊有方塊變化（方塊更新）才發現自己該動。反過來，電沒了也可能一直伸著。這就是「BUD 開關」的原理，也是紅石機關偶爾「卡住」的常見原因。這台卸盒機用音階盒解決：它一通電或斷電就改變自己的狀態，順便更新旁邊的活塞。</p></div>
 <div class="card"><h3>推不推得動，是另一回事</h3><p>
 ・推不動：黑曜石、基岩、伸出中的活塞、<b>有內容物的方塊</b>（箱子、熔爐、漏斗、投擲器、發射器），一次超過 12 個方塊。<br>
 ・推了會被打掉：<b>界伏盒</b>、火把、紅石粉、比較器、中繼器等。<br>
@@ -133,7 +133,8 @@ kbd{border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:13px}
 <div class="wrap">
 <h2>常見問題</h2>
 <div class="faq">
-<div class="card"><h3>音階盒調哪個音有差嗎？</h3><p><b>沒有差，而且它不會響。</b>音階盒上方要是空氣才發得出聲音，這台的音階盒正上方是綠寶石①。它在這裡只是 G 頭上的一塊實心方塊，讓半連接成立，換成石頭效果一樣；但<b>不要換成黏液塊、蜂蜜塊或紅石方塊</b>。</p></div>
+<div class="card"><h3>音階盒調哪個音有差嗎？</h3><p><b>音高沒有差，而且它不會響</b>（音階盒上方要是空氣才發得出聲音，這台正上方是綠寶石①）。但<b>音階盒本身不能換成石頭</b>：G 靠半連接通電，半連接要「被更新」才會動，而綠寶石①跟 G 中間隔了一格，按鈕或比較器的變化傳不到 G。音階盒的特別之處是<b>有沒有通電會改變它自己的方塊狀態</b>，一改變就更新到正下方的 G。換成石頭，G 收不到更新，就會卡住不動。</p></div>
+<div class="card"><h3>剛蓋好，投入盒子後按第一下沒動靜？</h3><p>正常。盒子進箱子後，漏斗只會把它送進<b>第一台投擲器</b>，投擲器不會自己往前送。按第一下時，三台（兩台投擲器＋發射器）同時發射：第一台把盒子送到第二台，但第二台和發射器那一刻是空的，所以沒東西擺出來；按第二下盒子才到發射器、擺出來（同一刻誰先處理，決定要按 2 下還 3 下）。之後每換一盒，隊伍都往前一格，所以只有剛蓋好或箱子用完再補時要多按。</p></div>
 <div class="card"><h3>按鈕是做什麼的？</h3><p>一開始沒有盒子，比較器沒訊號，G 縮著，沒東西會觸發換盒。按一下讓 G 伸出，約 1.5 秒按鈕彈起時 G 縮回，就從「G 縮回」那一步開始跑。盒子還有東西時按它沒用。</p></div>
 <div class="card"><h3>為什麼用綠寶石磚？</h3><p>只是拿來導電的實心方塊，換成石頭之類的也行。</p></div>
 <div class="card"><h3>空盒最後去哪？</h3><p>看起來是第 2 層往南的那排漏斗收走、沿著那排往南送。藍圖裡沒有收空盒的箱子，應該接在最南端外面；這點從藍圖沒辦法百分之百確定。</p></div>
@@ -151,9 +152,9 @@ const cy = (l) => T + (4 - l) * S;
 const steps = {
   cycle: [
     { t: '待機：盒子裡還有東西', d: '比較器讀到盒子有東西，往東強充能綠寶石①。黏性活塞 G 頭上那格的旁邊有電（半連接），所以 G 一直伸著，把偵測器 C 壓在下面一格。只要盒子沒空，什麼都不會動。',
-      w: '比較器的「臉」朝西讀盒子，訊號從東邊出去。', s: { box: 'full', cmp: 1, p1: 1, G: 1, C: -1 }, hot: ['cmp', 'G'], sig: [[4, 3, 5, 3], [5, 3, 5, 1]] },
+      w: '比較器從西邊讀盒子，訊號從東邊出去（圖上的箭頭）。', s: { box: 'full', cmp: 1, p1: 1, G: 1, C: -1 }, hot: ['cmp', 'G'], sig: [[4, 3, 5, 3], [5, 3, 5, 1]] },
     { t: '你把盒子拿空', d: '盒子空了，比較器讀不到東西就熄掉，綠寶石①跟著沒電。', w: '這是整串連鎖反應的起點。', s: { box: 'empty', cmp: 0, p1: 0, G: 1, C: -1 }, hot: ['box', 'cmp'], sig: [] },
-    { t: 'G 縮回，把偵測器 C 拉回原位', d: 'G 失去半連接的電就縮回，黏性活塞會把 C 一起拉上來。', w: '黏性活塞縮回時會拉回黏著的方塊。', s: { box: 'empty', G: 0, C: 0 }, hot: ['G', 'C'], sig: [] },
+    { t: 'G 縮回，把偵測器 C 拉回原位', d: '音階盒旁邊的綠寶石①沒電，音階盒的「通電」狀態跟著改變，這個改變會更新到正下方的 G。G 一被更新，發現半連接的電沒了就縮回，把 C 一起拉上來。', w: '靠半連接通電的活塞要「被更新」才會反應，音階盒就是負責更新 G 的（見下面常見問題）。', s: { box: 'empty', G: 0, C: 0 }, hot: ['G', 'C'], sig: [] },
     { t: 'C 被拉動，發出脈衝', d: '偵測器被活塞移動也算變化，C 從屁股往西發一個短脈衝，強充能綠寶石②。綠寶石②西邊的活塞 A 跟著往西伸出，活塞頭出現在 x2 第 0 層。', w: '規則 2：偵測器自己被移動也會發脈衝。', s: { box: 'empty', G: 0, C: 0, Cp: 1, p2: 1, A: 1 }, hot: ['C', 'A'], sig: [[5, 0, 4, 0], [4, 0, 3, 0]] },
     { t: '偵測器 F 看到活塞頭', d: 'F 的臉朝下正看著那格，活塞頭一出現，F 往上發脈衝，強充能頭上的投擲器 D。', w: '規則 2：偵測器臉前方有變化就發脈衝。', s: { box: 'empty', G: 0, C: 0, A: 1, Fp: 1, D: 1 }, hot: ['F', 'D'], sig: [[2, 0, 2, 1], [2, 1, 2, 2]] },
     { t: '投擲器 D 帶動周圍：打掉空盒', d: 'D 被強充能，貼著它的機件同時動作：正上方的活塞 E 往東推，空盒被推到就直接打掉變成掉落物；兩台投擲器把排隊的盒子各往前推一格；發射器開始倒數 4 刻。', w: '規則 1：強充能的方塊帶動貼著它的機件。規則 4：界伏盒被活塞推到會被打掉。', s: { box: 'broken', G: 0, C: 0, D: 1, E: 1, drop: 1 }, hot: ['E', 'box', 'D'], sig: [[2, 2, 2, 3], [2, 2, 3, 2], [2, 2, 1, 2]] },
@@ -162,7 +163,7 @@ const steps = {
   ],
   start: [
     { t: '一開始：還沒有盒子', d: '盒子的位置是空的，比較器沒訊號，G 縮著。換盒循環要靠「G 縮回」來觸發，所以現在什麼都不會動。', w: '把整盒材料放進最上面的箱子，漏斗會一路送到發射器排隊。', s: { box: 'none', G: 0, C: 0 }, hot: ['box'], sig: [] },
-    { t: '按下按鈕', d: '按鈕強充能綠寶石①，G 透過半連接伸出，把 C 壓下去。', w: '木頭按鈕會維持約 1.5 秒（30 遊戲刻）。', s: { box: 'none', btn: 1, p1: 1, G: 1, C: -1 }, hot: ['btn', 'G'], sig: [[5, 4, 5, 3], [5, 3, 5, 1]] },
+    { t: '按下按鈕', d: '按鈕強充能綠寶石①，音階盒的「通電」狀態改變並更新 G，G 透過半連接伸出，把 C 壓下去。', w: '木頭按鈕會維持約 1.5 秒（30 遊戲刻）。', s: { box: 'none', btn: 1, p1: 1, G: 1, C: -1 }, hot: ['btn', 'G'], sig: [[5, 4, 5, 3], [5, 3, 5, 1]] },
     { t: '按鈕彈起，G 縮回', d: '綠寶石①沒電，G 縮回並拉回 C，C 發出脈衝，接下來跟「換盒循環」第 4 步之後完全一樣，擺出第一盒。', w: '盒子還有東西時按按鈕沒用：比較器一直讓綠寶石①有電，G 不會縮回。', s: { box: 'none', G: 0, C: 0, Cp: 1, p2: 1 }, hot: ['G', 'C'], sig: [[5, 0, 4, 0]] }
   ]
 };
@@ -208,6 +209,17 @@ function observer(x, l, face, pulse, text, opt) {
   return svg;
 }
 
+// 比較器：西邊讀（兩支後火把），東邊輸出（一支前火把），中間箭頭指出訊號方向；有電時火把和箭頭變紅
+function comparator(x, l, on, hot) {
+  const X = cx(x), Y = cy(l), lit = on ? '#ff3b2f' : '#4a2020';
+  return block(x, l, '#b9b9b4', '', { on, hot })
+    + `<line x1="${X + 16}" y1="${Y + 42}" x2="${X + S - 18}" y2="${Y + 42}" stroke="${on ? '#ff3b2f' : '#3c3c3c'}" stroke-width="4" marker-end="url(#${on ? 'ar' : 'ag'})"/>`
+    + `<circle cx="${X + 13}" cy="${Y + 32}" r="5" fill="${lit}"/><circle cx="${X + 13}" cy="${Y + 52}" r="5" fill="${lit}"/>`
+    + `<circle cx="${X + S - 12}" cy="${Y + 42}" r="5" fill="${lit}"/>`
+    + `<text x="${X + S / 2}" y="${Y + 24}" text-anchor="middle" class="lb">比較器</text>`
+    + `<text x="${X + 6}" y="${Y + S - 4}" class="sm">讀</text><text x="${X + S - 6}" y="${Y + S - 4}" text-anchor="end" class="sm">出</text>`;
+}
+
 function arrow([x1, l1, x2, l2]) {
   const a = [cx(x1) + S / 2, cy(l1) + S / 2], b = [cx(x2) + S / 2, cy(l2) + S / 2];
   const k = 0.32;
@@ -245,7 +257,7 @@ function draw() {
     g += rect(cx(3) + 6, cy(3) + 6, S - 12, S - 12, 'none', 'stroke="#555" stroke-dasharray="5 4"') + label(3, 3, '（空位）')
       + (hot('box') ? rect(cx(3) - 1, cy(3) - 1, S + 2, S + 2, 'none', 'stroke="#ffd23f" stroke-width="3" stroke-dasharray="7 4"') : '');
   }
-  g += block(4, 3, '#b9b9b4', '比較器', { on: s.cmp, hot: hot('cmp') }) + block(5, 3, '#25a862', '綠寶石①', { on: s.p1 });
+  g += comparator(4, 3, s.cmp, hot('cmp')) + block(5, 3, '#25a862', '綠寶石①', { on: s.p1 });
   g += rect(cx(6) + 2, cy(3) + 2, S - 4, S - 4, '#bfe6f0', 'opacity=".35"') + label(6, 3, '玻璃');
   // 第 2 層
   g += block(1, 2, '#77767a', '投擲器→', { on: s.drop }) + block(2, 2, '#77767a', '投擲器D', { on: s.D, hot: hot('D') })
@@ -258,8 +270,8 @@ function draw() {
   g += piston(3, 0, 'w', s.A, 0, '活塞A', { hot: hot('A') }) + block(4, 0, '#25a862', '綠寶石②', { on: s.p2 })
     + observer(5, s.C, 'e', s.Cp, '偵測器C', { hot: hot('C') });
   g += step.sig.map(arrow).join('');
-  $('pic').innerHTML = `<defs><marker id="ar" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0,0L10,5L0,10z" fill="#ff3b2f"/></marker>
-<style>.lb{font:600 12px "Noto Sans TC","Microsoft JhengHei",sans-serif;fill:#fff;paint-order:stroke;stroke:#000;stroke-width:3px}.ax{font:12px sans-serif;fill:#8d8a82}.tag{font:700 12px "Noto Sans TC","Microsoft JhengHei",sans-serif;fill:#ff6b60}</style></defs>${g}`;
+  $('pic').innerHTML = `<defs><marker id="ar" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0,0L10,5L0,10z" fill="#ff3b2f"/></marker><marker id="ag" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0,0L10,5L0,10z" fill="#3c3c3c"/></marker>
+<style>.lb{font:600 12px "Noto Sans TC","Microsoft JhengHei",sans-serif;fill:#fff;paint-order:stroke;stroke:#000;stroke-width:3px}.ax{font:12px sans-serif;fill:#8d8a82}.sm{font:11px sans-serif;fill:#333}.tag{font:700 12px "Noto Sans TC","Microsoft JhengHei",sans-serif;fill:#ff6b60}</style></defs>${g}`;
   const list = steps[state.sc];
   $('num').textContent = `第 ${state.i + 1} / ${list.length} 步`;
   $('title').textContent = step.t;
