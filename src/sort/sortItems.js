@@ -73,6 +73,7 @@ const SORT_TIMING = {
     pickupWaitMs: 3000,
     pickupTotalMs: 15000,
     reopenWaitMs: 1000,        // 箱子打不開時等這麼久再開一次
+    batchSpareSlots: 2,        // 一次做一組儲物箱時，背包至少留幾格（木板、成品要放）
     stackTries: 2,             // 廢土堆疊：同一種物品試幾次沒反應就標成不能堆疊
     stackWaitMs: 1500,         // 堆疊後等這麼久看背包有沒有合併      // 敲掉界伏盒後最多追掉落物這麼久（會走過去好幾次）
     maxShulkersPerTrip: 4,
@@ -436,7 +437,18 @@ async function trackWood(ctx, work) {
 }
 
 /**
- * 儲物箱／告示牌從原木箱拿現成的，不夠就自己做（告示牌一次 3 個，做多的最後放回原木箱）。
+ * 原木箱沒有現成的了，要做的話一次做多少個：一組（儲物箱 64、告示牌 16，照一疊的上限），
+ * 但不超過背包空格做得出來的量；至少做這次缺的 short 個。
+ * 儲物箱每個 8 片木板（做的時候木板最多佔 n/8 疊），告示牌每 3 個要 6 片木板＋1 根木棍，量小不用算。
+ */
+function batchSize(kind, short, stack, freeSlots) {
+    if (kind === 'chest') return Math.max(short, Math.min(stack, Math.max(0, freeSlots - SORT_TIMING.batchSpareSlots) * 8));
+    return Math.max(short, stack);
+}
+
+/**
+ * 儲物箱／告示牌從原木箱拿現成的；原木箱已經沒有了，就自己一次做一組（batchSize），做多的收尾時放回原木箱，
+ * 下次直接拿。原木不夠做一整組就只做這次缺的。
  * @returns {Promise<string|null>} 拿不到的原因
  */
 async function supplyFromWood(ctx, kind, want) {
@@ -448,20 +460,30 @@ async function supplyFromWood(ctx, kind, want) {
     if (!ctx.isActive()) return 'cancelled';
     const short = want - countKind(bot, kind);
     if (short <= 0) return null;
+    // 原木箱拿完還不夠 = 箱子裡沒有現成的了：一次做一組
+    const product = kind === 'chest' ? 'chest' : woodNames(ctx.s).sign;
+    const amount = batchSize(kind, short, stackSize(bot, product), bot.inventory.emptySlotCount());
+    if (amount > short) console.log(`🔨 [分類] 「${ctx.s.SUPPLY.wood}」箱子沒有現成的${label}了，一次做 ${amount} 個（這次要 ${short} 個，多的收尾放回去）`);
     if (!ctx.places.table) return `門口「${ctx.s.SUPPLY.wood}」箱子沒有現成的${label}，附近 ${SORT_TIMING.tableSearchDistance} 格也找不到工作台可以做`;
 
+    const make = (count) => trackWood(ctx, async () => {
+        if (kind === 'chest') return craftFromPlanks(ctx, 'chest', count, 8);
+        const crafts = Math.ceil(count / 3);
+        if (countOf(bot, 'stick') < crafts) await deps.takeFromWoodBox(ctx, (it) => it.name === 'stick', crafts - countOf(bot, 'stick'), '木棍');
+        if (countOf(bot, 'stick') < crafts) {
+            const stickFailed = await craftFromPlanks(ctx, 'stick', Math.ceil((crafts - countOf(bot, 'stick')) / 4), 2);
+            if (stickFailed) return stickFailed;
+        }
+        return craftFromPlanks(ctx, woodNames(ctx.s).sign, crafts, 6);
+    });
     let failed;
     try {
-        failed = await trackWood(ctx, async () => {
-            if (kind === 'chest') return craftFromPlanks(ctx, 'chest', short, 8);
-            const crafts = Math.ceil(short / 3);
-            if (countOf(bot, 'stick') < crafts) await deps.takeFromWoodBox(ctx, (it) => it.name === 'stick', crafts - countOf(bot, 'stick'), '木棍');
-            if (countOf(bot, 'stick') < crafts) {
-                const stickFailed = await craftFromPlanks(ctx, 'stick', Math.ceil((crafts - countOf(bot, 'stick')) / 4), 2);
-                if (stickFailed) return stickFailed;
-            }
-            return craftFromPlanks(ctx, woodNames(ctx.s).sign, crafts, 6);
-        });
+        failed = await make(amount);
+        // 原木不夠做一整組：只做這次缺的（拿到的木板、原木還在身上，會先用）
+        if (failed && failed !== 'cancelled' && amount > short && countKind(bot, kind) < want && ctx.isActive()) {
+            console.log(`⚠️ [分類] 一次做 ${amount} 個${label}做不成（${failed}），改成只做這次要的 ${want - countKind(bot, kind)} 個`);
+            failed = await make(want - countKind(bot, kind));
+        }
     } catch (err) {
         failed = errorMessage(err);
     }
@@ -2367,4 +2389,4 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 
 module.exports = {
     setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, rebuildFromSigns, syncWithSigns, autoSetup, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
-    woodNeed, woodNames, pickStash, drainStash, takeFromStorage, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
+    woodNeed, woodNames, batchSize, pickStash, drainStash, takeFromStorage, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };

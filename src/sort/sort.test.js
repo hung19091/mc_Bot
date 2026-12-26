@@ -337,7 +337,7 @@ function woodWorld(boxItems, bagItems = {}) {
     const box = new Map(Object.entries(boxItems));
     const bot = {
         inventory: { items: () => [...bag].filter(([, n]) => n > 0).map(([name, count]) => ({ name, count })), emptySlotCount: () => 20 },
-        registry: { itemsByName: {} }
+        registry: { itemsByName: { chest: { stackSize: 64 }, cherry_sign: { stackSize: 16 } } }
     };
     const add = (name, n) => bag.set(name, (bag.get(name) || 0) + n);
     const saved = { ...sorter.deps };
@@ -366,39 +366,45 @@ function woodWorld(boxItems, bagItems = {}) {
     return { ctx, bag, box, restore: () => Object.assign(sorter.deps, saved) };
 }
 
-test('supplyFromWood：原木箱只有原木 → 先做木棍、再做告示牌、最後做儲物箱，每段只拿那段要的原木', async () => {
-    const { ctx, bag, box, restore } = woodWorld({ cherry_log: 64 }, { oak_planks: 10 });
+test('supplyFromWood：原木箱沒有現成的 → 一次做一組（告示牌 16、儲物箱 64），每段只拿那段要的原木；身上別種木板不拿', async () => {
+    const { ctx, bag, box, restore } = woodWorld({ cherry_log: 300 }, { oak_planks: 10 });
     try {
         assert.strictEqual(await sorter.supplyFromWood(ctx, 'sign', 1), null);
-        // 木棍 1 原木 → 4 片 → 8 根；告示牌 2 原木 → 8 片 → 一份 3 個，剩 2 片
-        assert.strictEqual(bag.get('cherry_sign'), 3);
-        assert.strictEqual(bag.get('stick'), 7);
-        assert.strictEqual(bag.get('cherry_planks'), 2);
-        assert.strictEqual(box.get('cherry_log'), 61);
+        // 一組 16 個 = 6 份（18 個）：木棍 1 原木 → 8 根（用 6）；告示牌 36 片 = 9 原木
+        assert.strictEqual(bag.get('cherry_sign'), 18);
+        assert.strictEqual(bag.get('stick'), 2);
+        assert.strictEqual(box.get('cherry_log'), 290);
 
         assert.strictEqual(await sorter.supplyFromWood(ctx, 'chest', 2), null);
-        // 剩的 2 片 + 4 原木 16 片 = 18 片 → 2 個儲物箱，剩 2 片
-        assert.strictEqual(bag.get('chest'), 2);
-        assert.strictEqual(bag.get('cherry_planks'), 2);
-        assert.strictEqual(box.get('cherry_log'), 57);
+        // 一組 64 個 = 512 片木板 = 128 原木
+        assert.strictEqual(bag.get('chest'), 64);
+        assert.strictEqual(box.get('cherry_log'), 162);
         assert.strictEqual(bag.get('oak_planks'), 10); // 身上要分類的別種木板不拿來用
-        // 補給多出來的（之後放回原木箱）：木棍 7、木板 2
-        assert.deepStrictEqual(ctx.woodExtra, { cherry_log: 0, cherry_planks: 2, stick: 7 });
     } finally {
         restore();
     }
 });
 
-test('supplyFromWood：原木箱有上次多做的就先拿，不夠的才做；沒原木、沒工作台要說', async () => {
+test('supplyFromWood：原木箱有上次多做的就先拿，夠了就不做；原木不夠做一整組就用拿到的做；沒原木、沒工作台要說', async () => {
     const ready = woodWorld({ chest: 1, cherry_sign: 2, cherry_log: 64 });
     try {
         assert.strictEqual(await sorter.supplyFromWood(ready.ctx, 'sign', 2), null);
         assert.strictEqual(ready.box.get('cherry_log'), 64); // 現成的夠，不用做
-        assert.strictEqual(await sorter.supplyFromWood(ready.ctx, 'chest', 2), null);
-        assert.strictEqual(ready.bag.get('chest'), 2);
-        assert.strictEqual(ready.box.get('cherry_log'), 62); // 只做 1 個 = 2 原木
+        assert.strictEqual(await sorter.supplyFromWood(ready.ctx, 'chest', 1), null);
+        assert.strictEqual(ready.bag.get('chest'), 1);
+        assert.strictEqual(ready.box.get('cherry_log'), 64); // 現成的 1 個剛好，不用做
     } finally {
         ready.restore();
+    }
+
+    const few = woodWorld({ cherry_log: 10 });
+    try {
+        // 要 2 個、原木只夠 5 個：一整組做不成，改做這次要的（遊戲合成會把拿到的木板用完 → 5 個，多的收尾放回去）
+        assert.strictEqual(await sorter.supplyFromWood(few.ctx, 'chest', 2), null);
+        assert.strictEqual(few.bag.get('chest'), 5);
+        assert.strictEqual(few.box.get('cherry_log'), 0);
+    } finally {
+        few.restore();
     }
 
     const empty = woodWorld({});
@@ -409,6 +415,13 @@ test('supplyFromWood：原木箱有上次多做的就先拿，不夠的才做；
     } finally {
         empty.restore();
     }
+});
+
+test('batchSize：儲物箱一組 64（背包空格不夠就少做，至少做這次缺的），告示牌一組 16', () => {
+    assert.strictEqual(sorter.batchSize('chest', 1, 64, 20), 64);
+    assert.strictEqual(sorter.batchSize('chest', 1, 64, 4), 16);  // 空 4 格、留 2 格 → 2 疊木板 = 16 個
+    assert.strictEqual(sorter.batchSize('chest', 3, 64, 2), 3);   // 沒空間也至少做這次要的
+    assert.strictEqual(sorter.batchSize('sign', 1, 16, 20), 16);
 });
 
 test('pickStash：背包太滿時挑疊數最少的整種暫放，湊到空出要的格數；木頭材料不挑', () => {
