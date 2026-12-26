@@ -849,3 +849,45 @@ test('drainStash：存完再看暫存區，還有東西就一批一批拿出來�
         Object.assign(sorter.deps, saved);
     }
 });
+
+test('pickUp：敲掉的界伏盒沒自己撿到 → 只追界伏盒掉落物（旁邊的泥土不理），走過去撿回來', async () => {
+    const saved = { ...sorter.SORT_TIMING };
+    Object.assign(sorter.SORT_TIMING, { pickupWaitMs: 30, pickupTotalMs: 2000, walkTimeoutMs: 500 });
+    const spot = new Vec3(100, 40, 200);
+    const inventory = [{ name: 'cobblestone', count: 64 }];
+    const entities = {
+        1: { id: 1, name: 'item', position: new Vec3(101.5, 40, 200.5), getDroppedItem: () => ({ name: 'dirt' }) },
+        2: { id: 2, name: 'item', position: new Vec3(104.5, 40, 200.5), getDroppedItem: () => ({ name: 'shulker_box' }) }
+    };
+    const walked = [];
+    const bot = {
+        entity: { position: new Vec3(100.5, 40, 201.5) },
+        entities,
+        inventory: { items: () => inventory, emptySlotCount: () => 30 },
+        clearControlStates() {},
+        setControlState() {},
+        pathfinder: {
+            movements: null,
+            setGoal() {},
+            stop() {},
+            async goto(goal) {
+                walked.push([goal.x, goal.y, goal.z].join(','));
+                bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5);
+                for (const [id, e] of Object.entries(entities)) {
+                    if (e.position.distanceTo(bot.entity.position) < 1.5) {
+                        inventory.push({ name: e.getDroppedItem().name, count: 1 });
+                        delete entities[id];
+                    }
+                }
+            }
+        }
+    };
+    const ctx = { bot, isActive: () => true, s: { ...LAYOUT }, places: {}, map: { items: {} } };
+    try {
+        assert.strictEqual(await sorter.pickUp(ctx, 1, spot), true);
+        assert.deepStrictEqual(walked, ['104,40,200']); // 直接去界伏盒那裡，沒去撿泥土
+        assert.ok(entities[1]); // 泥土還在地上
+    } finally {
+        Object.assign(sorter.SORT_TIMING, saved);
+    }
+});
