@@ -247,3 +247,36 @@ test('take：拿到一半背包滿了（destination full）還是記得拿了什
     assert.deepStrictEqual(await returnToChests(bot, [record], () => true), []);
     assert.ok(!inventory.some((item) => item.name === 'wheat'));
 });
+
+test('take 防呆：告示牌找不到（被擋、沒載入）就翻伸手可得的箱子；第一個沒有換下一個，太遠的不翻', async () => {
+    const near = new Vec3(1, 64, 1);
+    const far = new Vec3(9, 64, 0);
+    const boxes = new Map([[near.toString(), [{ name: 'dirt', type: 6, count: 64 }]], [CHEST_POS.toString(), [{ name: 'wheat', type: 7, count: 640 }]], [far.toString(), [{ name: 'wheat', type: 7, count: 64 }]]]);
+    const inventory = [];
+    let opened = null;
+    const bot = {
+        registry: { blocksArray: [{ name: 'oak_sign', id: 5 }, { name: 'chest', id: 6 }] },
+        entity: { position: new Vec3(0, 64, 0) },
+        inventory: { items: () => inventory },
+        pathfinder: { movements: null, setGoal() { }, goto: () => Promise.resolve() },
+        findBlocks: ({ matching }) => (matching.includes(6) ? [near, CHEST_POS, far] : []),
+        blockAt: (pos) => (boxes.has(pos.toString()) ? { name: 'chest', position: pos } : { name: 'air', position: pos }),
+        clearControlStates() { },
+        async openChest(block) {
+            opened = boxes.get(block.position.toString());
+            const items = opened;
+            return {
+                containerItems: () => items,
+                async withdraw(type, metadata, count) { inventory.push({ ...items.find((it) => it.type === type), count }); },
+                close() { }
+            };
+        }
+    };
+    const record = await takeFromChest(bot, { names: ['wheat'], count: 128 }, () => true);
+    assert.deepStrictEqual(record.chest, [3, 64, 0]);
+    assert.deepStrictEqual(inventory.map((it) => `${it.name}x${it.count}`), ['wheatx128']);
+    // 伸手可得的都沒有：照樣丟錯，說明翻過了
+    boxes.get(CHEST_POS.toString()).length = 0;
+    inventory.length = 0;
+    await assert.rejects(takeFromChest(bot, { names: ['wheat'], count: 128 }, () => true), /伸手可得的箱子也沒有 wheat/);
+});

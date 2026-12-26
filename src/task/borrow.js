@@ -9,7 +9,8 @@ const { sleep, errorMessage } = require('../core/utils');
 const BORROW_CONFIG = {
     returnMaxDistance: 32,  // 歸還時離箱子超過這個距離，就先用拿東西時的 /warp 傳送回去
     warpWaitMs: TELEPORT_WAIT_MS,
-    actionPauseMs: 300
+    actionPauseMs: 300,
+    fallbackReach: 4.5      // 找不到告示牌時，翻眼睛到箱子中心這麼近（伸手可得）的箱子
 };
 
 const CONTAINER_NAMES = new Set(['chest', 'trapped_chest', 'barrel']);
@@ -76,13 +77,68 @@ async function takeFromChest(bot, { names, chest: chestPos, sign, count, first =
         await sleep(BORROW_CONFIG.warpWaitMs);
         if (!isActive()) return null;
     }
-    const { chest: chestBlock, reason } = findBorrowChest(bot, { chest: chestPos, sign });
+    const { chest: signChest, reason } = findBorrowChest(bot, { chest: chestPos, sign });
+    let chestBlock = signChest;
+    let outcome = null;
+    if (!chestBlock && !chestPos) {
+        // 防呆：告示牌找不到（被擋、被拆、沒載入），翻伸手可得的箱子，有要的東西就拿
+        const nearby = reachableContainers(bot);
+        if (nearby.length > 0) console.log(`🔍 [拿取] ${reason}；改翻伸手可得的 ${nearby.length} 個箱子找 ${names.join('、')}`);
+        for (const block of nearby) {
+            if (!isActive()) return null;
+            const tried = await withdrawFrom(bot, block, { names, count, first }, isActive);
+            if (tried.result.reason === 'cancelled') return null;
+            if (tried.result.ok) {
+                console.log(`✅ [拿取] 在 ${posText(block.position)} 的箱子找到了（告示牌找不到，用翻的）`);
+                chestBlock = block;
+                outcome = tried;
+                break;
+            }
+        }
+    }
     if (!chestBlock) {
-        if (!optional) throw new Error(reason);
-        console.log(`⚠️ [拿取] ${reason}，不拿 ${names.join('、')}，繼續任務`);
+        const text = chestPos ? reason : `${reason}，伸手可得的箱子也沒有 ${names.join('、')}`;
+        if (!optional) throw new Error(text);
+        console.log(`⚠️ [拿取] ${text}，不拿 ${names.join('、')}，繼續任務`);
         return null;
     }
 
+    const { result, empty, taken } = outcome || await withdrawFrom(bot, chestBlock, { names, count, first }, isActive);
+    if (result.reason === 'cancelled') return null;
+    if (!result.ok) {
+        const text = empty ? `箱子裡沒有 ${names.join('、')}` : `從箱子拿 ${names.join('、')} 失敗（${result.reason}）`;
+        if (!optional) throw new Error(text);
+        console.log(`ℹ️ [拿取] ${text}，不拿，繼續任務`);
+        return null;
+    }
+    const { x, y, z } = chestBlock.position;
+    return { chest: [x, y, z], sign, names: [...taken], warp };
+}
+
+const posText = (pos) => `(${pos.x}, ${pos.y}, ${pos.z})`;
+
+/** 伸手可得的箱子、木桶，近的先；大箱子兩半只留一個。 */
+function reachableContainers(bot) {
+    if (typeof bot.findBlocks !== 'function' || !bot.entity) return [];
+    const ids = bot.registry.blocksArray.filter((block) => CONTAINER_NAMES.has(block.name)).map((block) => block.id);
+    const eye = bot.entity.position.offset(0, 1.62, 0);
+    const blocks = bot.findBlocks({ matching: ids, maxDistance: Math.ceil(BORROW_CONFIG.fallbackReach) + 2, count: 64 })
+        .map((pos) => bot.blockAt(pos))
+        .filter((block) => block && CONTAINER_NAMES.has(block.name) && block.position.offset(0.5, 0.5, 0.5).distanceTo(eye) <= BORROW_CONFIG.fallbackReach)
+        .sort((a, b) => a.position.distanceTo(eye) - b.position.distanceTo(eye));
+    const picked = [];
+    for (const block of blocks) {
+        const otherHalf = block.name === 'chest' && picked.some((p) => p.name === 'chest' && p.position.y === block.position.y
+            && Math.abs(p.position.x - block.position.x) + Math.abs(p.position.z - block.position.z) === 1);
+        if (!otherHalf) picked.push(block);
+    }
+    return picked;
+}
+
+/**
+ * 開箱拿 names。回傳 { result, empty, taken }：result.ok 代表身上真的多了；empty 代表箱子裡沒有這些東西。
+ */
+async function withdrawFrom(bot, chestBlock, { names, count, first }, isActive) {
     const before = new Map(names.map((name) => [name, countItems(bot, name)]));
     const taken = new Set();
     let empty = false;
@@ -114,17 +170,9 @@ async function takeFromChest(bot, { names, chest: chestPos, sign, count, first =
         }
     });
 
-    if (result.reason === 'cancelled') return null;
-    if (!result.ok) {
-        const text = empty ? `箱子裡沒有 ${names.join('、')}` : `從箱子拿 ${names.join('、')} 失敗（${result.reason}）`;
-        if (!optional) throw new Error(text);
-        console.log(`ℹ️ [拿取] ${text}，不拿，繼續任務`);
-        return null;
-    }
     // 拿了哪些看身上實際多了什麼：拿到一半背包滿了（destination full）會丟錯誤，但其實已經拿到一部分
     for (const name of names) if (countItems(bot, name) > before.get(name)) taken.add(name);
-    const { x, y, z } = chestBlock.position;
-    return { chest: [x, y, z], sign, names: [...taken], warp };
+    return { result, empty, taken };
 }
 
 /**
