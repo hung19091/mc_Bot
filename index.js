@@ -32,6 +32,8 @@ const buildMode = require('./src/build/buildMode');
 const testRun = require('./src/task/testRun');
 const { installDamageRetreat } = require('./src/core/damageRetreat');
 const { installAutoEat } = require('./src/core/autoEat');
+const { installKillAura } = require('./src/core/killAura');
+const attack = require('./src/task/attack');
 const makeItem = require('./src/make/makeItem');
 const { handleAuthError } = require('./src/core/authHelp');
 
@@ -72,6 +74,8 @@ let resumeBuildAfterReconnect = null;
 let damageRetreat = null;
 // 自動吃飯（config.AUTO_EAT）；每個 bot 實例各裝一個
 let autoEat = null;
+// 常駐殺戮光環（config.KILL_AURA）；每個 bot 實例各裝一個
+let killAura = null;
 
 /**
  * 受傷撤退用：停下目前在做的事，回傳原本的模式和恢復它的函式（補滿血後呼叫）。
@@ -125,6 +129,8 @@ function createBotInstance() {
   autoEat = installAutoEat(bot, {
     canEat: () => !fsm.state.isLoopRunning && !(damageRetreat && damageRetreat.isRetreating())
   });
+  // 一邊做事一邊打身邊的敵對生物；任務的定點擊殺在跑時讓給它
+  killAura = installKillAura(bot, { canAttack: () => !attack.isAttackRunning() });
   installBotEventHandlers(bot);
   return bot;
 }
@@ -209,6 +215,7 @@ function installBotEventHandlers(bot) {
       damageRetreat.remove();
     }
     if (autoEat) autoEat.remove();
+    if (killAura) killAura.remove();
     // 任務循環綁著舊的 bot，重連後會在新 bot 的 spawn 重新啟動
     if (taskManager.isTaskLoopRunning()) {
       resumeTaskAfterReconnect = true;

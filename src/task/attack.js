@@ -5,10 +5,11 @@
 // 殭屍化豬布林、終界使者這類被打會整群反擊、或打不贏的（伏守者、凋零…）不算雜怪，永遠不主動打。
 const { sleep, errorMessage, haltBot } = require('../core/utils');
 const { stepOnto, isOnBlock } = require('./movement');
+const { eyeDistance, strike, targetsInReach, currentReach, currentMaxTargets } = require('../core/killAura');
 
 const ATTACK_CONFIG = {
-    // 預設攻擊距離：從眼睛量到怪物碰撞箱最近的一點（跟原版一樣的量法）。原版玩家最遠 3 格，
-    // 留 0.1 格給「量完到真的揮下去」之間怪物移動；伺服器（1.20.5 起）容許到 3＋1 格，防作弊插件通常抓 3 格多一點
+    // 攻擊距離、一次打幾隻照 config.KILL_AURA（預設 3.5 格、3 隻；伺服器不接受會自動退回 2.9 格、1 隻，見 core/killAura.js）。
+    // 任務規則寫了 radius 就照規則。這個值只是安全距離的參考
     reach: 2.9,
     cooldownMs: 650,        // 兩次攻擊的間隔：劍的攻擊冷卻約 0.6 秒，太快傷害會大打折扣
     waitMs: 500,            // 範圍內沒有目標時，隔多久再找
@@ -55,7 +56,7 @@ function resolveAttackTargets(registry, names) {
  *   mobs：要打的怪物名稱（例如 pillager）；radius：攻擊距離；standAt：擊殺點（上一個 goto）
  * @returns {boolean} 設定正確並啟動時回傳 true
  */
-function startAttackLoop(bot, { mobs, radius = ATTACK_CONFIG.reach, standAt = null }) {
+function startAttackLoop(bot, { mobs, radius = null, standAt = null }) {
     stopAttackLoop();
     const names = resolveAttackTargets(bot.registry, mobs);
     if (!names) {
@@ -66,7 +67,7 @@ function startAttackLoop(bot, { mobs, radius = ATTACK_CONFIG.reach, standAt = nu
     const myGeneration = ++generation;
     running = true;
     const isActive = () => running && generation === myGeneration;
-    console.log(`⚔️ [定點擊殺] 開始攻擊 ${radius} 格內的 ${names.join('、')}`);
+    console.log(`⚔️ [定點擊殺] 開始攻擊 ${radius ?? currentReach()} 格內的 ${names.join('、')}，一次最多 ${currentMaxTargets()} 隻`);
 
     attackLoop(bot, { names: new Set(names), radius, standAt }, isActive)
         .catch((err) => console.error('❌ [定點擊殺] 意外結束：', errorMessage(err)))
@@ -74,6 +75,11 @@ function startAttackLoop(bot, { mobs, radius = ATTACK_CONFIG.reach, standAt = nu
             if (generation === myGeneration) running = false;
         });
     return true;
+}
+
+/** 定點擊殺在跑（常駐殺戮光環這時讓給它）。 */
+function isAttackRunning() {
+    return running;
 }
 
 function stopAttackLoop() {
@@ -92,8 +98,10 @@ async function attackLoop(bot, { names, radius, standAt }, isActive) {
     let clearing = false;
 
     while (isActive()) {
+        // 每輪重新讀：伺服器不接受長距離會中途退回安全距離
+        const reach = radius ?? currentReach();
         if (Date.now() - lastReportAt >= ATTACK_CONFIG.reportEveryMs) {
-            console.log(`📊 [定點擊殺] 已攻擊目標 ${hits} 次、雜怪 ${junkHits} 次｜附近：${describeNearby(bot, names, radius)}`);
+            console.log(`📊 [定點擊殺] 已攻擊目標 ${hits} 次、雜怪 ${junkHits} 次｜附近：${describeNearby(bot, names, reach)}`);
             lastReportAt = Date.now();
         }
 
@@ -109,17 +117,17 @@ async function attackLoop(bot, { names, radius, standAt }, isActive) {
         }
         offReported = false;
 
-        let target = findAttackTarget(bot, names, radius);
+        let target = findAttackTarget(bot, names, reach);
         let isJunk = false;
         if (target) {
             lastTargetAt = Date.now();
             if (clearing) console.log(`🎯 [定點擊殺] ${target.name} 出現了，改打目標`);
             clearing = false;
         } else if (Date.now() - lastTargetAt >= ATTACK_CONFIG.clearAfterMs) {
-            target = findAttackTarget(bot, names, radius, (entity) => isJunkMob(entity, names));
+            target = findAttackTarget(bot, names, reach, (entity) => isJunkMob(entity, names));
             isJunk = Boolean(target);
             if (target && !clearing) {
-                console.log(`🧹 [定點擊殺] ${ATTACK_CONFIG.clearAfterMs / 1000} 秒沒看到目標，先清雜怪：${describeNearby(bot, names, radius)}`);
+                console.log(`🧹 [定點擊殺] ${ATTACK_CONFIG.clearAfterMs / 1000} 秒沒看到目標，先清雜怪：${describeNearby(bot, names, reach)}`);
                 clearing = true;
             }
         }
@@ -130,32 +138,18 @@ async function attackLoop(bot, { names, radius, standAt }, isActive) {
 
         try {
             await equipWeapon(bot);
-            await bot.lookAt(target.position.offset(0, target.height * 0.6, 0), true);
-            bot.attack(target);
-            if (isJunk) junkHits += 1;
-            else hits += 1;
+            // 同一類（目標或雜怪）打得到的一起打，最近的那隻先、轉頭看它
+            const match = isJunk ? (entity) => isJunkMob(entity, names) : (entity) => names.has(entity.name);
+            const others = targetsInReach(bot, match, reach, currentMaxTargets()).filter((entity) => entity !== target);
+            const sent = await strike(bot, [target, ...others].slice(0, currentMaxTargets()), { look: true });
+            if (isJunk) junkHits += sent;
+            else hits += sent;
         } catch (err) {
             if (!isActive()) return;
             console.log(`⚠️ [定點擊殺] 攻擊 ${target.name} 失敗：${errorMessage(err)}`);
         }
         await sleep(ATTACK_CONFIG.cooldownMs);
     }
-}
-
-/**
- * 從眼睛到怪物碰撞箱最近一點的距離（原版判斷攻擊距離的量法）。
- * 碰撞箱：腳底中心往兩側各 width/2、往上 height；沒有寬度資料就當 0.6 格。
- */
-function eyeDistance(bot, entity) {
-    const eye = bot.entity.position.offset(0, bot.entity.eyeHeight ?? 1.62, 0);
-    const half = (entity.width ?? 0.6) / 2;
-    const height = entity.height ?? 1.8;
-    const { x, y, z } = entity.position;
-    const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
-    const dx = eye.x - clamp(eye.x, x - half, x + half);
-    const dy = eye.y - clamp(eye.y, y, y + height);
-    const dz = eye.z - clamp(eye.z, z - half, z + half);
-    return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }
 
 /** 附近 8 格內的生物統計（打得到的標 *），例如「husk×2*、zombie×5*、skeleton×1」。 */
@@ -205,4 +199,4 @@ async function equipWeapon(bot) {
     }
 }
 
-module.exports = { startAttackLoop, stopAttackLoop, resolveAttackTargets, findAttackTarget, isJunkMob, describeNearby, eyeDistance, ATTACK_CONFIG };
+module.exports = { startAttackLoop, stopAttackLoop, isAttackRunning, resolveAttackTargets, findAttackTarget, isJunkMob, describeNearby, eyeDistance, ATTACK_CONFIG };
