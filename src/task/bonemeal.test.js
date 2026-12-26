@@ -17,11 +17,11 @@ test('bonemeal: true 代表所有樹苗；陣列裡有錯的名稱回傳 null', 
     assert.strictEqual(resolveBonemealBlocks(registry, []), null);
 });
 
-test('findBonemealTarget：只挑站著夠得到的樹苗，由近到遠', () => {
+test('findBonemealTarget：只挑站著搆得到的樹苗，由近到遠', () => {
     const sapling = () => Block.fromStateId(registry.blocksByName.oak_sapling.minStateId, 0);
     const world = new Map([
-        ['3,0,0', sapling()],  // 夠得到，比較遠
-        ['1,0,0', sapling()],  // 夠得到，最近
+        ['3,0,0', sapling()],  // 搆得到，比較遠
+        ['1,0,0', sapling()],  // 搆得到，最近
         ['9,0,0', sapling()]   // 太遠，站著點不到
     ]);
     const bot = {

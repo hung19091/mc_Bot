@@ -1,4 +1,4 @@
-// 骨粉催熟：站在定點（骨粉由裝置噴給 BOT，或事先用 take 從箱子拿），拿骨粉右鍵夠得到的樹苗或指定方塊（例如甜莓叢），直到任務系統叫停。
+// 骨粉催熟：站在定點（骨粉由裝置噴給 BOT，或事先用 take 從箱子拿），拿骨粉右鍵搆得到的樹苗或指定方塊（例如甜莓叢），直到任務系統叫停。
 // 不會為了找樹苗而離開定點：離開踏板就拿不到骨粉，樹苗在斜對角也直接從定點右鍵。
 // 身上骨粉用完時，先回 take 拿過骨粉的箱子補，沒有再找定點附近其他箱子／木桶，拿到就踏回定點繼續；
 // 拿的數量照側邊欄任務還差多少（背包滿了就能拿多少拿多少，用掉騰出空位後再補）。補來的骨粉任務結束後一起歸還。
@@ -201,7 +201,7 @@ async function bonemealLoop(bot, { ids, standAt, supply }, isActive) {
 
         const target = findBonemealTarget(bot, ids);
         if (!target) {
-            await wait('附近夠得到的地方沒有樹苗，等待中...');
+            await wait('附近搆得到的地方沒有樹苗，等待中...');
             continue;
         }
 
@@ -238,7 +238,7 @@ function isFullyGrown(block) {
     return Number(block.getProperties().age) >= SWEET_BERRY_MAX_AGE;
 }
 
-/** 站著不動夠得到的最近一棵樹苗；還能長的優先，長滿的甜莓叢排最後（右鍵採收，讓它重新長）。 */
+/** 站著不動搆得到的最近一棵樹苗；還能長的優先，長滿的甜莓叢排最後（右鍵採收，讓它重新長）。 */
 function findBonemealTarget(bot, ids) {
     const feet = bot.entity.position;
     return bot.findBlocks({ matching: ids, maxDistance: Math.ceil(BONEMEAL_CONFIG.reach) + 2, count: 64 })

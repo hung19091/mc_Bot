@@ -1,5 +1,5 @@
 // 範圍採收（harvest 步驟）與破壞方塊（dig 步驟，見 dig.js）共用的引擎：
-// 在起點附近找指定方塊，夠得到就採，夠不到就走過去再採，直到任務系統叫停。
+// 在起點附近找指定方塊，搆得到就採，搆不到就走過去再採，直到任務系統叫停。
 // harvest 適合一大片、位置不固定的作物（例如歌萊株）；固定一格的骨粉流用 farmingModule。
 // maxDepth、craft、rtp 只給 dig 用（tasks.js 檢查時會擋），收穫作物不會亂跑去別的地方。
 const { goals: { GoalNear }, Movements } = require('mineflayer-pathfinder');
@@ -15,7 +15,7 @@ const { TaskMovements } = require('./pathMoves');
 
 const HARVEST_CONFIG = {
     reach: 4.5,             // 不用移動就能採的距離（從眼睛算）
-    walkReach: 4,           // 走過去時走到「眼睛離目標這麼近」就停（比 reach 小一點，站不到格子正中央也夠得到）
+    walkReach: 4,           // 走過去時走到「眼睛離目標這麼近」就停（比 reach 小一點，站不到格子正中央也搆得到）
     planTimeoutMs: 3000,    // 先算完整路線最多算這麼久；算不出來就改成邊算邊走（舊做法），不在原地乾等
     maxReachHeight: 4,      // 比腳高出這麼多的方塊，走過去也採不到，不列入要走過去的目標
     gotoTimeoutMs: 15000,
@@ -33,7 +33,7 @@ const HARVEST_CONFIG = {
     craftMaxPerRound: 16,   // 一輪最多合成幾批（每批最多 64 份）
     rtpIdleMs: 30000,       // rtp：連續這麼久找不到可採的方塊就換地方
     rtpFailLimit: 5,        // rtp：連續這麼多次走不到、挖失敗或被擋下就換地方
-    rtpMinIntervalMs: 60000, // 兩次 rtp 至少間隔這麼久，避免洗版
+    rtpMinIntervalMs: 30000, // 兩次 rtp 至少間隔這麼久，避免洗版（連續失敗到上限但還沒到時間：先停手等，到了馬上 rtp）
     rtpWaitMs: 10000,       // 送出 rtp 後等傳送完成
     rtpMovedDistance: 8     // 位置移動超過這麼遠才算傳送成功
 };
@@ -51,7 +51,7 @@ let label = '範圍採收'; // 小黑窗的標籤：harvest 是「範圍採收�
  * @param {{blocks: string[], radius?: number, mature?: boolean, notOn?: string[], fixed?: boolean, maxDepth?: number, craft?: string, rtp?: boolean|string, mode?: string, rightClick?: boolean, requireTool?: boolean, tool?: string}} options
  *   blocks：要採的方塊名稱；radius：以起點為中心的搜尋半徑；mature：只採 age 已到最大值的方塊（沒有 age 的方塊不受影響）；
  *   notOn：長在這些方塊上的不採（例如歌萊的根部長在終界石上，公共農田不准採）；
- *   fixed：定點採集，只採站著就夠得到的，不走動；被伺服器擋下也不等 5 分鐘，很快就再試；
+ *   fixed：定點採集，只採站著就搆得到的，不走動；被伺服器擋下也不等 5 分鐘，很快就再試；
  *   maxDepth：最多挖到腳下幾格深（1 = 只挖腳底那一層），避免越挖越深把自己困在坑裡；
  *   craft：每挖完一格就撿掉落物，材料夠就用背包 2×2 合成這個物品（例如 end_stone_bricks）；
  *   rtp：附近挖完或一直失敗時自動隨機傳送換地方（true = '/rtp'，也可以寫別的指令）
@@ -88,7 +88,7 @@ function startHarvestLoop(bot, { blocks, radius = 12, mature = false, notOn = []
     const isActive = () => running && generation === myGeneration;
     const origin = bot.entity.position.floored();
     console.log(fixed
-        ? `🌱 [定點採集] 站在 (${origin.x}, ${origin.y}, ${origin.z}) 採收夠得到的 ${blocks.join('、')}，不走動`
+        ? `🌱 [定點採集] 站在 (${origin.x}, ${origin.y}, ${origin.z}) 採收搆得到的 ${blocks.join('、')}，不走動`
         : `${label === '破壞方塊' ? '⛏️' : '🌱'} [${label}] 開始${label === '破壞方塊' ? '破壞' : '採收'} ${blocks.join('、')}，以 (${origin.x}, ${origin.y}, ${origin.z}) 為中心半徑 ${radius} 格`);
 
     harvestLoop(bot, { blockTypes, radius, mature, notOn: new Set(notOn), origin, fixed, maxDepth, craft, rightClick, requireTool, tool, rtpCommand: rtp === true ? '/rtp' : (rtp || null) }, isActive)
@@ -135,6 +135,20 @@ function isMature(block, registry) {
     return !ageState || age >= ageState.num_values - 1;
 }
 
+/**
+ * 自動 rtp 這一輪要做什麼：'rtp' 現在換地方；'wait' 連續失敗到上限但離上次 rtp 太近，停手等 waitMs；'go' 照常找方塊。
+ * @returns {{action: 'rtp'|'wait'|'go', waitMs?: number}}
+ */
+function rtpStep({ rtpCommand, failures, idleSince, lastRtpAt }, now = Date.now()) {
+    if (!rtpCommand) return { action: 'go' };
+    const tooFailed = failures >= HARVEST_CONFIG.rtpFailLimit;
+    const tooIdle = idleSince !== null && now - idleSince >= HARVEST_CONFIG.rtpIdleMs;
+    const sinceRtp = now - lastRtpAt;
+    if ((tooFailed || tooIdle) && sinceRtp >= HARVEST_CONFIG.rtpMinIntervalMs) return { action: 'rtp' };
+    if (tooFailed) return { action: 'wait', waitMs: HARVEST_CONFIG.rtpMinIntervalMs - sinceRtp };
+    return { action: 'go' };
+}
+
 async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: startOrigin, fixed, maxDepth, craft, rightClick, requireTool, tool, rtpCommand }, isActive) {
     const ids = blockTypes.map((type) => type.id);
     const skipped = new Map(); // "x,y,z" → 略過到什麼時候
@@ -145,16 +159,28 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: sta
     let idleSince = null;
     let failures = 0;
     let lastRtpAt = Date.now();
-    const shouldRtp = () => rtpCommand
-        && Date.now() - lastRtpAt >= HARVEST_CONFIG.rtpMinIntervalMs
-        && (failures >= HARVEST_CONFIG.rtpFailLimit
-            || (idleSince !== null && Date.now() - idleSince >= HARVEST_CONFIG.rtpIdleMs));
+    const shouldRtp = () => rtpStep({ rtpCommand, failures, idleSince, lastRtpAt }).action === 'rtp';
 
+    let waitRtpLogged = false;
     while (isActive()) {
         if (Date.now() - lastReportAt >= HARVEST_CONFIG.reportEveryMs) {
             console.log(`📊 [${label}] 已採 ${harvested} 格`);
             lastReportAt = Date.now();
         }
+
+        // 連續失敗到上限（例如地獄地形複雜，一直搆不到）但離上次 rtp 還太近：不再一格一格試（洗版又白走），等到時間就 rtp
+        const step = rtpStep({ rtpCommand, failures, idleSince, lastRtpAt });
+        if (step.action === 'wait') {
+            const { waitMs } = step;
+            if (!waitRtpLogged) {
+                console.log(`⏳ [${label}] 連續 ${failures} 次採不到，停手等 ${Math.ceil(waitMs / 1000)} 秒後 ${rtpCommand} 換地方`);
+                waitRtpLogged = true;
+            }
+            haltBot(bot);
+            await pause(Math.min(waitMs, HARVEST_CONFIG.idleWaitMs), isActive);
+            continue;
+        }
+        waitRtpLogged = false;
 
         if (shouldRtp()) {
             const reason = failures >= HARVEST_CONFIG.rtpFailLimit
@@ -183,10 +209,10 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: sta
         const key = target.position.toString();
         try {
             if (!canReach(bot, target)) {
-                if (fixed) continue; // 定點採集不走動（findTarget 已只挑夠得到的，這裡是保險）
+                if (fixed) continue; // 定點採集不走動（findTarget 已只挑搆得到的，這裡是保險）
                 await walkAround(bot, target, isActive);
                 if (!isActive()) return;
-                if (!canReach(bot, target)) throw new Error('走到旁邊還是夠不到');
+                if (!canReach(bot, target)) throw new Error('走到旁邊還是搆不到');
             }
             const current = bot.blockAt(target.position);
             if (!current || !ids.includes(current.type)) continue; // 已經被別人採走或連帶掉落
@@ -281,7 +307,7 @@ function isOnExcludedBlock(bot, block, notOn) {
 }
 
 /**
- * 先採夠得到的，再找走過去採得到的。同一批由高往低採：
+ * 先採搆得到的，再找走過去採得到的。同一批由高往低採：
  * 歌萊這類一整株的作物，先採低處會把上面還沒成熟的部分一起弄掉，公共農田會擋下。
  */
 function findTarget(bot, { ids, radius, mature, notOn, origin, skipped, fixed = false, maxDepth, rightClick = false }) {
@@ -341,7 +367,7 @@ async function equipNamedTool(bot, name) {
     return withTimeout(equipToHand(bot, item), HARVEST_CONFIG.digTimeoutMs, '換工具逾時');
 }
 
-/** 撿起剛挖的那格附近的掉落物（夠不到的會走過去）。 */
+/** 撿起剛挖的那格附近的掉落物（搆不到的會走過去）。 */
 async function collectDrops(bot, position, isActive) {
     await bot.waitForTicks(HARVEST_CONFIG.collectWaitTicks);
     const center = position.offset(0.5, 0.5, 0.5);
@@ -428,7 +454,7 @@ async function craftWithTable(bot, recipe, openTable, tableCraft, logLabel) {
 
 /**
  * 終點條件：站在這格時，眼睛離方塊中心不超過 reach（伸手就採得到），不用真的貼到旁邊。
- * 歌萊株長得高、彼此擋住，「走到 3 格內」常常根本沒有位置可站，改成「夠得到就好」選擇多很多。
+ * 歌萊株長得高、彼此擋住，「走到 3 格內」常常根本沒有位置可站，改成「搆得到就好」選擇多很多。
  */
 class GoalReach {
     constructor(position, reach) {
@@ -461,9 +487,9 @@ class GoalReach {
 }
 
 /**
- * 走到夠得到目標的位置：先試著把整條路線算完再走（不會貼著牆撞），只算 planTimeoutMs；
+ * 走到搆得到目標的位置：先試著把整條路線算完再走（不會貼著牆撞），只算 planTimeoutMs；
  * 算不出完整路線（目標被別的植株圍住、長得太高…）就改成 pathfinder 邊算邊走，
- * 往目標靠近，走到夠得到就停；兩種都走不到才丟錯，這一格略過一陣子，先採別格。
+ * 往目標靠近，走到搆得到就停；兩種都走不到才丟錯，這一格略過一陣子，先採別格。
  */
 async function walkAround(bot, block, isActive) {
     const { x, y, z } = block.position;
@@ -497,4 +523,4 @@ async function walkNear(bot, block, range = 3, timeoutMs = HARVEST_CONFIG.gotoTi
     }
 }
 
-module.exports = { GoalReach, NEED_TOOL_EVENT, hasHarvestTool, startHarvestLoop, stopHarvestLoop, isMature, hasFruit, findTarget, isUnderFeet, craftAll, randomTeleport, HARVEST_CONFIG };
+module.exports = { GoalReach, NEED_TOOL_EVENT, hasHarvestTool, startHarvestLoop, stopHarvestLoop, isMature, hasFruit, findTarget, isUnderFeet, craftAll, randomTeleport, rtpStep, HARVEST_CONFIG };

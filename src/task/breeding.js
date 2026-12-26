@@ -1,6 +1,6 @@
-// 定點繁殖：站在動物圍欄旁，拿對應的食物餵夠得到的成年動物，一次餵同種的兩隻讓牠們生小孩，
+// 定點繁殖：站在動物圍欄旁，拿對應的食物餵搆得到的成年動物，一次餵同種的兩隻讓牠們生小孩，
 // 直到任務系統叫停。不走進圍欄：動物會擠來擠去，站在定點等牠們晃過來就好。
-// 動物排成長長的圍欄時用 path：沿著路線直走來回巡，每走幾格停下來把左右夠得到的都餵一輪。
+// 動物排成長長的圍欄時用 path：沿著路線直走來回巡，每走幾格停下來把左右搆得到的都餵一輪。
 //
 // 伺服器不會告訴我們哪隻動物還在繁殖冷卻，所以自己記：餵過的動物 5 分鐘內不再餵。
 // 幼年動物不餵（餵了只會長大快一點，浪費食物）。
@@ -142,12 +142,12 @@ async function breedingLoop(bot, { names, radius, standAt, stops }, isActive) {
             continue;
         }
         const result = await feedOnePair(bot, context, isActive);
-        if (result === 'no-pair') await wait('夠得到的地方沒有兩隻可以繁殖的同種成年動物，等牠們冷卻或晃過來...');
+        if (result === 'no-pair') await wait('搆得到的地方沒有兩隻可以繁殖的同種成年動物，等牠們冷卻或晃過來...');
     }
 }
 
 /**
- * 沿路線來回：走到一站 → 把夠得到的都餵完 → 直走到下一站；走到底就掉頭。
+ * 沿路線來回：走到一站 → 把搆得到的都餵完 → 直走到下一站；走到底就掉頭。
  * 直走被擋住時改用尋路，還是過不去就掉頭。
  */
 async function patrolLoop(bot, stops, context, isActive) {
@@ -161,7 +161,7 @@ async function patrolLoop(bot, stops, context, isActive) {
     let index = 0;
     let direction = 1;
     while (isActive()) {
-        // 在這一站把夠得到的都餵完（或身上沒食物時等補給）
+        // 在這一站把搆得到的都餵完（或身上沒食物時等補給）
         for (let i = 0; i < BREEDING_CONFIG.patrolMaxFeedsPerStop && isActive(); i++) {
             const result = await feedOnePair(bot, context, isActive);
             if (result === 'no-pair') break;
@@ -194,7 +194,7 @@ async function patrolLoop(bot, stops, context, isActive) {
 }
 
 /**
- * 找一對夠得到的動物餵下去。
+ * 找一對搆得到的動物餵下去。
  * @returns {Promise<'fed'|'no-pair'|'no-food'>}
  */
 async function feedOnePair(bot, { names, radius, state, wait }, isActive) {

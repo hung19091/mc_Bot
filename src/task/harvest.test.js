@@ -55,7 +55,7 @@ test('findTarget：跳過長在終界石上的根部與未成熟的花，由高�
     assert.deepStrictEqual(picked, ['chorus_flower@3', 'chorus_plant@2', 'chorus_plant@2']);
 });
 
-test('findTarget：fixed 定點採集只挑夠得到的，不管成熟；夠不到的不會選（不走過去）', () => {
+test('findTarget：fixed 定點採集只挑搆得到的，不管成熟；搆不到的不會選（不走過去）', () => {
     const world = new Map([
         ['0,1,0', blockAtAge('potatoes', 2)],  // 腳邊，未成熟
         ['9,1,0', blockAtAge('potatoes', 7)]   // 太遠，成熟
@@ -207,7 +207,7 @@ test('hasHarvestTool：地獄石要鎬子才採得到，沒限定工具的方塊
     assert.strictEqual(hasHarvestTool(botWith(), potatoes), true);
 });
 
-test('GoalReach：站的位置伸手夠得到就算到了，不用貼到旁邊', () => {
+test('GoalReach：站的位置伸手搆得到就算到了，不用貼到旁邊', () => {
     const { GoalReach } = require('./harvest');
     const { Vec3 } = require('vec3');
     const goal = new GoalReach(new Vec3(0, 68, 0), 4);  // 高處的歌萊株
@@ -216,4 +216,17 @@ test('GoalReach：站的位置伸手夠得到就算到了，不用貼到旁邊',
     assert.ok(!goal.isEnd({ x: 0, y: 60, z: 0 }));      // 正下方但太低
     assert.strictEqual(goal.heuristic({ x: 2, y: 64, z: 0 }), 0);
     assert.ok(goal.heuristic({ x: 10, y: 64, z: 0 }) > 0);
+});
+
+test('rtpStep：連續 5 次採不到（地獄地形搆不到）而且離上次 rtp 30 秒以上就 rtp；還沒到時間就停手等，不再一格一格試', () => {
+    const { rtpStep } = require('./harvest');
+    const now = 1_000_000;
+    assert.deepStrictEqual(rtpStep({ rtpCommand: '/rtp', failures: 5, idleSince: null, lastRtpAt: now - 31000 }, now), { action: 'rtp' });
+    assert.deepStrictEqual(rtpStep({ rtpCommand: '/rtp', failures: 5, idleSince: null, lastRtpAt: now - 10000 }, now), { action: 'wait', waitMs: 20000 });
+    assert.deepStrictEqual(rtpStep({ rtpCommand: '/rtp', failures: 4, idleSince: null, lastRtpAt: now - 10000 }, now), { action: 'go' });
+    // 30 秒找不到可挖的也 rtp；還沒到間隔就照常找（不是失敗，不用停手）
+    assert.deepStrictEqual(rtpStep({ rtpCommand: '/rtp', failures: 0, idleSince: now - 30000, lastRtpAt: now - 40000 }, now), { action: 'rtp' });
+    assert.deepStrictEqual(rtpStep({ rtpCommand: '/rtp', failures: 0, idleSince: now - 30000, lastRtpAt: now - 5000 }, now), { action: 'go' });
+    // 沒開 rtp 照常
+    assert.deepStrictEqual(rtpStep({ rtpCommand: null, failures: 99, idleSince: null, lastRtpAt: 0 }, now), { action: 'go' });
 });

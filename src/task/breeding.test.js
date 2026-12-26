@@ -29,7 +29,7 @@ test('breed 只接受 true 或認得的動物名稱', () => {
     assert.strictEqual(resolveBreedingAnimals([]), null);
 });
 
-test('findBreedingPair：挑兩隻同種、成年、沒餵過、夠得到的動物', () => {
+test('findBreedingPair：挑兩隻同種、成年、沒餵過、搆得到的動物', () => {
     const entities = [
         animal(1, 'cow', 2),
         animal(2, 'cow', 3),
