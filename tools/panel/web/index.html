@@ -166,13 +166,13 @@
           <button class="btn" data-cmd="bp wrong">蓋錯在哪<small>bp wrong</small></button>
           <button class="btn" data-cmd="bp load">重讀投影<small>bp load</small></button>
         </div>
-        <form class="param" data-template="bp test {0} {1}">
+        <form class="param" autocomplete="off" data-template="bp test {0} {1}">
           <label>試蓋</label>
           <input name="0" placeholder="方塊（空白＝音階盒）">
           <input name="1" class="short" inputmode="numeric" pattern="[0-9]+" placeholder="個數">
           <button class="btn">bp test</button>
         </form>
-        <form class="param" data-template="bp build {0}">
+        <form class="param" autocomplete="off" data-template="bp build {0}">
           <label>只蓋某些方塊</label>
           <input name="0" placeholder="例：石頭 玻璃" required>
           <button class="btn">bp build</button>
@@ -186,40 +186,40 @@
           <button class="btn danger ghost" data-cmd="throw" data-confirm="停止工作並丟出身上所有物品？">丟出全部<small>throw</small></button>
         </div>
         <h2>要填參數的</h2>
-        <form class="param" data-template="payme {0}">
+        <form class="param" autocomplete="off" data-template="payme {0}">
           <label>轉帳給主人</label>
           <input name="0" inputmode="numeric" pattern="[0-9]+" placeholder="金額" required>
           <button class="btn">payme</button>
         </form>
-        <form class="param" data-template="wp {0}">
+        <form class="param" autocomplete="off" data-template="wp {0}">
           <label>傳送</label>
           <input name="0" placeholder="傳送點名稱" required>
           <button class="btn">wp</button>
         </form>
-        <form class="param" data-template="test {0} {1}">
+        <form class="param" autocomplete="off" data-template="test {0} {1}">
           <label>試跑規則</label>
           <input name="0" placeholder="關鍵字" required>
           <input name="1" class="short" inputmode="numeric" placeholder="秒數">
           <button class="btn">test</button>
         </form>
-        <form class="param" data-template="make 中繼器 {0}">
+        <form class="param" autocomplete="off" data-template="make 中繼器 {0}">
           <label>合成中繼器</label>
           <input name="0" inputmode="numeric" pattern="[0-9]+" placeholder="數量（空白＝材料用完）">
           <button class="btn">make</button>
         </form>
-        <form class="param" data-template="make {0} {1}">
+        <form class="param" autocomplete="off" data-template="make {0} {1}">
           <label>合成物品</label>
           <input name="0" placeholder="中文名或英文 ID" required>
           <input name="1" class="short" inputmode="numeric" pattern="[0-9]+" placeholder="數量">
           <button class="btn">make</button>
         </form>
-        <form class="param" data-template="fetch {0}" id="fetch-form">
+        <form class="param" autocomplete="off" data-template="fetch {0}" id="fetch-form">
           <label title="這個分頁的 BOT 到倉儲區那種物品的箱子前面，/tpahere 把另一個帳號（你正在玩的）拉過去（要按 /tpaccept），到了 BOT 回基地">取物</label>
           <input name="0" id="fetch-input" list="fetch-items" autocomplete="off" placeholder="打一個字找倉庫物品（中文／英文 ID）" required>
           <datalist id="fetch-items"></datalist>
           <button class="btn">fetch</button>
         </form>
-        <form class="param" data-template="sethome {0}">
+        <form class="param" autocomplete="off" data-template="sethome {0}">
           <label>設定 home</label>
           <input name="0" placeholder="名稱（可空白）">
           <button class="btn">sethome</button>
