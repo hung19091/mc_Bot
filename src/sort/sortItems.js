@@ -34,6 +34,7 @@ const { sleep, withTimeout, haltBot, errorMessage, notifyMaster, waitForConditio
 const { appendDailyLog } = require('../core/logFile');
 const map = require('./sortMap');
 const corner = require('./corner');
+const { withSafeMovements } = require('./safeWalk');
 const { SHULKER_SLOTS, isShulker, shulkerContents, isEmptyShulker, shulkerRoom, holdsOnly, describeItem, describeItems } = require('./shulker');
 
 const SORT_DEFAULTS = {
@@ -220,22 +221,20 @@ async function walkTo(ctx, pos) {
     const { bot } = ctx;
     const center = pos.offset(0.5, 0, 0.5);
     if (bot.entity.position.distanceTo(center) <= 1) return true;
-    const movements = bot.pathfinder.movements;
-    const saved = movements && { canDig: movements.canDig, allow1by1towers: movements.allow1by1towers, scafoldingBlocks: movements.scafoldingBlocks, allowSprinting: movements.allowSprinting };
     const goal = new goals.GoalBlock(pos.x, pos.y, pos.z);
     try {
-        if (movements) Object.assign(movements, { canDig: false, allow1by1towers: false, scafoldingBlocks: [], allowSprinting: true });
-        haltBot(bot);
-        // 開了瞬移：照路線平的那幾段瞬移，上下樓梯走路；沒開（或被伺服器拉回過）就整段衝刺走路
-        const blink = await blinkTravel(bot, goal, { movements, isActive: ctx.isActive, label: '倉儲瞬移' });
-        if (!blink.arrived && ctx.isActive()) {
-            await withTimeout(bot.pathfinder.goto(goal), SORT_TIMING.walkTimeoutMs, '走路逾時');
-        }
+        await withSafeMovements(bot, async (movements) => {
+            haltBot(bot);
+            // 開了瞬移：照路線平的那幾段瞬移，上下樓梯走路；沒開（或被伺服器拉回過）就整段衝刺走路
+            const blink = await blinkTravel(bot, goal, { movements, isActive: ctx.isActive, label: '倉儲瞬移' });
+            if (!blink.arrived && ctx.isActive()) {
+                await withTimeout(bot.pathfinder.goto(goal), SORT_TIMING.walkTimeoutMs, '走路逾時');
+            }
+        });
     } catch (err) {
         if (ctx.isActive()) console.log(`⚠️ [分類] 走到 ${posText(pos)} 失敗：${errorMessage(err)}`);
     } finally {
         haltBot(bot);
-        if (movements) Object.assign(movements, saved);
     }
     return bot.entity.position.distanceTo(center) <= 1.5;
 }
@@ -1157,7 +1156,8 @@ async function breakAndCollectShulker(ctx, spot) {
     if (!ctx.isActive()) return '已停止';
     if (!bot.blockAt(spot) || bot.entity.position.distanceTo(spot.offset(0.5, 0.5, 0.5)) > 4.5) {
         try {
-            await withTimeout(bot.pathfinder.goto(new goals.GoalNear(spot.x, spot.y, spot.z, 2)), SORT_TIMING.walkTimeoutMs, '走路逾時');
+            // 不挖不墊：預設設定會挖開擋路的方塊（偶爾挖掉主人鋪的黑色羊毛地板）
+            await withSafeMovements(bot, () => withTimeout(bot.pathfinder.goto(new goals.GoalNear(spot.x, spot.y, spot.z, 2)), SORT_TIMING.walkTimeoutMs, '走路逾時'));
         } catch (err) {
             console.log(`⚠️ [分類] 走到界伏盒 ${posText(spot)} 旁邊失敗：${errorMessage(err)}`);
         } finally {
@@ -1172,6 +1172,8 @@ async function breakAndCollectShulker(ctx, spot) {
         return null; // 已經不在了（敲過、被撿走）
     }
     const total = shulkerTotal(bot) + 1;
+    const floorPos = spot.offset(0, -1, 0);
+    const floorBefore = bot.blockAt(floorPos);
     const pickaxe = items(bot).filter((it) => it.name.includes('pickaxe')).sort((a, b) => durabilityLeft(bot, b) - durabilityLeft(bot, a))[0];
     try {
         if (pickaxe) await equipToHand(bot, pickaxe);
@@ -1180,9 +1182,20 @@ async function breakAndCollectShulker(ctx, spot) {
         return `放在 ${posText(spot)} 敲不回來：${errorMessage(err)}`;
     }
     forgetShulker(ctx, spot);
-    if (!(await pickUp(ctx, total, spot))) return `敲下來了但沒撿回來（掉在 ${posText(spot)} 附近）`;
+    const picked = await pickUp(ctx, total, spot);
+    checkFloor(ctx, floorPos, floorBefore);
+    if (!picked) return `敲下來了但沒撿回來（掉在 ${posText(spot)} 附近）`;
     await syncInventory(bot);
     return null;
+}
+
+/** 敲完界伏盒，下面那格地板不見了（本來有方塊、現在是空氣）就印出來並記進這趟的報告（主人要手動補）。 */
+function checkFloor(ctx, floorPos, before) {
+    const after = ctx.bot.blockAt(floorPos);
+    if (!before || isAir(before) || !after || !isAir(after)) return;
+    const text = `${posText(floorPos)} 的地板 ${zhName(before.name)} 不見了（敲界伏盒時），要補`;
+    console.log(`⚠️ [分類] ${text}`);
+    if (ctx.notes) ctx.notes.push(text);
 }
 
 /** 身上只裝 name 的界伏盒放回 name 的箱子（有空格的那層）。放回去回傳 true。 */
@@ -1687,7 +1700,7 @@ async function sortCheck(bot, isActive) {
             if (!isActive()) break;
             try {
                 if (bot.entity.position.distanceTo(pos.offset(0.5, 0.5, 0.5)) > 4) {
-                    await withTimeout(bot.pathfinder.goto(new goals.GoalNear(pos.x, pos.y, pos.z, 2)), SORT_TIMING.walkTimeoutMs, '走路逾時');
+                    await withSafeMovements(bot, () => withTimeout(bot.pathfinder.goto(new goals.GoalNear(pos.x, pos.y, pos.z, 2)), SORT_TIMING.walkTimeoutMs, '走路逾時'));
                 }
                 await withTimeout(bot.dig(bot.blockAt(pos), true), SORT_TIMING.digTimeoutMs, '敲告示牌逾時');
                 removed += 1;

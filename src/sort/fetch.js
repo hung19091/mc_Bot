@@ -8,6 +8,7 @@ const config = require('../../config');
 const { Vec3 } = require('vec3');
 const { goals } = require('mineflayer-pathfinder');
 const map = require('./sortMap');
+const { withSafeMovements } = require('./safeWalk');
 const { zhName, resolveItemName } = require('../core/itemNames');
 const { ensureShard } = require('../core/shard');
 const { blinkTravel } = require('../core/blink');
@@ -71,8 +72,11 @@ async function walkTo(bot, pos, isActive) {
     const goal = new goals.GoalBlock(pos.x, pos.y, pos.z);
     try {
         haltBot(bot);
-        const blink = await blinkTravel(bot, goal, { isActive, label: '取物瞬移' });
-        if (!blink.arrived && isActive()) await withTimeout(bot.pathfinder.goto(goal), FETCH_CONFIG.walkTimeoutMs, '走路逾時');
+        // 倉儲區不挖不墊（地板是主人鋪的）
+        await withSafeMovements(bot, async (movements) => {
+            const blink = await blinkTravel(bot, goal, { movements, isActive, label: '取物瞬移' });
+            if (!blink.arrived && isActive()) await withTimeout(bot.pathfinder.goto(goal), FETCH_CONFIG.walkTimeoutMs, '走路逾時');
+        });
     } catch (err) {
         if (isActive()) console.log(`⚠️ [取物] 走到 (${pos.x}, ${pos.y}, ${pos.z}) 失敗：${errorMessage(err)}`);
     } finally {
