@@ -140,7 +140,23 @@ function createBotInstance() {
   deathLog = installDeathLog(bot, { getMode: currentMode });
   lagMonitor = installLagMonitor(bot);
   installBotEventHandlers(bot);
+  installConfigListenerCleanup(bot);
   return bot;
+}
+
+// minecraft-protocol 每次重新進入設定階段（廢土切分流、換伺服器）都掛一次等 select_known_packs／code_of_conduct 的監聽器，
+// 這兩種封包 1.20.5 以後才有，1.20.4 的伺服器不會送：監聽器永遠留著，切 10 次以上就跳 MaxListenersExceededWarning。
+// 每次重生（切完分流）把這兩個清掉；連線版本 1.20.5 以上就不清（那時是真的要用）。
+const UNUSED_CONFIG_PACKETS = ['select_known_packs', 'code_of_conduct'];
+function installConfigListenerCleanup(bot) {
+  bot.on('spawn', () => {
+    try {
+      if (bot.registry && bot.registry.version && bot.registry.version['>='] && bot.registry.version['>=']('1.20.5')) return;
+      for (const name of UNUSED_CONFIG_PACKETS) bot._client.removeAllListeners(name);
+    } catch {
+      // 清不掉就算了，只是警告
+    }
+  });
 }
 
 /**
