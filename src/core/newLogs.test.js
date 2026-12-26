@@ -140,3 +140,32 @@ test('每日摘要：從記錄檔數出任務、收入、死亡…；啟動時�
     assert.deepStrictEqual(summarizePastDays({ dir, today: '2026-12-27' }), ['2026-12-26']); // 摘要過的不重複
     assert.strictEqual(fs.readFileSync(path.join(dir, '每日摘要.txt'), 'utf8').trim().split('\n').length, 3);
 });
+
+test('精簡舊記錄檔：拉霸動畫每抽留一行、Chunk size 粒子刪掉、爆炸 10 秒內留一行；收入和其他行一行都不動；再跑一次不變', () => {
+    const { slimLogText } = require('./logSlim');
+    const spin = [];
+    for (let i = 0; i < 20; i++) {
+        spin.push('[01:00:00.000] 🎰 [抽獎] 標題(subtitle)：§f§k88§f§k88§f§k88', '[01:00:00.050] 🎰 [抽獎] 標題(title)：§a拉霸中 (1/5)');
+    }
+    spin.push('[01:00:02.000] 🎰 [抽獎] 標題(subtitle)：§8§l✖ (x0.2) §8§l✖', '[01:00:02.050] 🎰 [抽獎] 標題(title)：§8§l煤炭級');
+    const text = [
+        '[01:00:00.000] 📋 [任務] 開始執行：【農場 IV】／收成',
+        ...spin,
+        '[01:00:03.000] Chunk size is 82 but only 46 was read ; partial packet : {"name":"world_particles"}',
+        '[01:00:04.000] Chunk size is 99 but only 50 was read ; partial packet : {"name":"explosion","params":{"x":10.5,"y":64,"z":-3.2}}',
+        '[01:00:05.000] Chunk size is 99 but only 50 was read ; partial packet : {"name":"explosion","params":{"x":10.5,"y":64,"z":-3.2}}',
+        '    槽  1 ｜ Diamond Shovel x1（diamond_shovel）',
+        '[01:00:06.000] 💵 [收入] 【農場 IV】 +5592 餘額 3139528',
+        ''
+    ].join('\n');
+    const r = slimLogText(text);
+    assert.deepStrictEqual(r.text.split('\n'), [
+        '[01:00:00.000] 📋 [任務] 開始執行：【農場 IV】／收成',
+        '[01:00:02.050] 🎰 [抽獎] 第 1/5 抽：煤炭級（✖ (x0.2) ✖）',
+        '[01:00:04.000] 💥 [爆炸] 偵測到附近有爆炸（10, 64, -4）',
+        '    槽  1 ｜ Diamond Shovel x1（diamond_shovel）',
+        '[01:00:06.000] 💵 [收入] 【農場 IV】 +5592 餘額 3139528',
+        ''
+    ]);
+    assert.strictEqual(slimLogText(r.text).text, r.text);
+});
