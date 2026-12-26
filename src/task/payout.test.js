@@ -45,3 +45,16 @@ test('抽獎 LOG：拉霸轉動中不印，開出結果印一行（第幾抽、�
         '🎰 [抽獎] 任務連擊 x5（啟用 5 次冷卻斬擊！）'
     ]);
 });
+
+test('抽獎標題是 NBT 物件（有顏色、分段）時轉成文字，不會變成 [object Object]', () => {
+    const nbt = require('prismarine-nbt');
+    const { createLotteryLogger, titleText } = require('./payout');
+    const bot = { registry: require('prismarine-registry')('1.20.4') };
+    const comp = nbt.comp({ text: nbt.string(''), extra: nbt.list(nbt.comp([{ text: nbt.string('任務連擊 '), color: nbt.string('gold') }, { text: nbt.string('x5') }])) });
+    assert.strictEqual(titleText(bot, comp.value), '任務連擊 x5');
+    assert.strictEqual(titleText(bot, '§a拉霸中 (1/5)'), '§a拉霸中 (1/5)');
+    const out = [];
+    const lottery = createLotteryLogger((line) => out.push(line), (raw) => titleText(bot, raw));
+    lottery.onTitle(comp.value, 'title');
+    assert.deepStrictEqual(out, ['🎰 [抽獎] 任務連擊 x5']);
+});

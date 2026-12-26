@@ -1,6 +1,6 @@
 // 任務收尾：等進度滿 → 等獎金與抽獎加碼入帳 → 私訊主人賺了多少。
 const { notifyMaster } = require('../core/utils');
-const { logWindow } = require('../core/windowText');
+const { logWindow, chatToText } = require('../core/windowText');
 const { isSameTask, describeTask } = require('./taskInfo');
 const { TASK_CONFIG, pause, readTask } = require('./shared');
 
@@ -45,9 +45,10 @@ const SPINNING_PATTERN = /拉霸中\s*\(?(\d+\s*\/\s*\d+)\)?/;
  * 抽獎標題的 LOG：伺服器每 50 毫秒送一次標題、副標題（拉霸轉動的動畫），以前每一則都印，一次任務上千行。
  * 現在轉動中（標題「拉霸中 (n/5)」）不印，開出結果（標題換成別的字，例如「煤炭級」）才印一行，附上副標題（倍率）；
  * 同一個結果連送好幾次只印一次。不是拉霸的標題照舊印，但連續重複的不印。格式碼拿掉比較好讀。
- * @returns {{onTitle: (text: string, type: string) => void}}
+ * @param {(raw: any) => string} [toText] 標題轉成文字（有顏色、分段的標題 mineflayer 給的是 NBT 物件，不是字串）
+ * @returns {{onTitle: (text: any, type: string) => void}}
  */
-function createLotteryLogger(log = console.log) {
+function createLotteryLogger(log = console.log, toText = (raw) => String(raw ?? '')) {
     let spin = null;
     let subtitle = '';
     let lastContent = '';
@@ -59,7 +60,7 @@ function createLotteryLogger(log = console.log) {
     };
     return {
         onTitle(raw, type) {
-            const text = String(raw ?? '').replace(FORMAT_CODES, '').trim();
+            const text = toText(raw).replace(FORMAT_CODES, '').trim();
             if (type === 'subtitle') {
                 subtitle = text;
                 return;
@@ -81,6 +82,22 @@ function createLotteryLogger(log = console.log) {
 }
 
 /**
+ * 標題轉成文字：純文字標題是字串；有顏色、分段的標題，mineflayer 給的是 NBT compound 的內層（{ text: {type, value}, extra: … }），
+ * 直接轉字串會變成「[object Object]」，要包回 compound 交給 prismarine-chat 轉。
+ */
+function titleText(bot, raw) {
+    if (raw === null || raw === undefined) return '';
+    if (typeof raw === 'string') return raw;
+    try {
+        const isNbtFields = typeof raw === 'object' && !('type' in raw && 'value' in raw)
+            && Object.values(raw).every((v) => v && typeof v === 'object' && 'type' in v);
+        return chatToText(bot, isNbtFields ? { type: 'compound', value: raw } : raw);
+    } catch {
+        return JSON.stringify(raw);
+    }
+}
+
+/**
  * 等綠寶石餘額和抽獎訊息都安靜下來，回傳最後的餘額。
  * 期間把聊天裡的抽獎訊息、標題、開啟的視窗印出來，方便之後確認抽獎格式。
  */
@@ -93,7 +110,7 @@ async function waitForPayout(bot, isActive) {
     const onMessage = (message) => {
         if (PAYOUT_ACTIVITY_PATTERN.test(message)) lastActivityAt = Date.now();
     };
-    const lottery = createLotteryLogger();
+    const lottery = createLotteryLogger(console.log, (raw) => titleText(bot, raw));
     const onTitle = (text, type) => {
         lottery.onTitle(text, type);
         lastActivityAt = Date.now();
@@ -157,4 +174,4 @@ function reportResult(bot, lastInfo, startEmeralds, endEmeralds) {
     notifyMaster(bot, describeResult(lastInfo, startEmeralds, endEmeralds));
 }
 
-module.exports = { waitForTaskEnd, waitForPayout, reportResult, describeResult, createLotteryLogger };
+module.exports = { waitForTaskEnd, waitForPayout, reportResult, describeResult, createLotteryLogger, titleText };
