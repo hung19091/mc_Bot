@@ -202,8 +202,7 @@ test('blinkTo：一 tick 最多 8 格分段到；伺服器拉回就失敗、記�
     const pulled = await blink.blinkTo(bad, new Vec3(116.5, 40, 199.5));
     assert.ok(!pulled.ok && pulled.rejected);
     blink.markRejected('測試', '拉回');
-    assert.ok(blink.blinkState.rejected && !blink.blinkState.disabled); // 被拉回一次：暫停，還沒關掉
-    assert.strictEqual(await blink.tryBlink(bad, new Vec3(110, 40, 199), true), false); // 暫停中不試
+    assert.ok(!blink.blinkState.rejected && !blink.blinkState.disabled); // 被拉回一次：不暫停，照樣瞬移
     bad.stop();
     blink.blinkState.rejected = false;
 });
@@ -222,18 +221,23 @@ test('blinkAlongPoints：沿路線跳到最遠能直接到的點；遇到牆角�
     assert.deepStrictEqual(bot.entity.position, new Vec3(106.5, 40, 205.5));
 });
 
-test('markRejected：被拉回一次只暫停（可能是 LAG），時間到又能瞬移；短時間被拉回 3 次才關掉', () => {
+test('markRejected：被拉回不暫停（多半是 LAG）；10 分鐘內 10 次印提醒照樣瞬移，20 次才這次開機關掉', () => {
     blink.blinkState.rejected = false;
-    blink.markRejected('測試', '拉回');
-    assert.ok(blink.blinkState.rejected);
-    blink.blinkState.pausedUntil = 0; // 暫停時間到
-    assert.ok(!blink.blinkState.rejected);
-    blink.markRejected('測試', '拉回');
-    blink.blinkState.pausedUntil = 0;
+    const logs = [];
+    const log = console.log;
+    console.log = (...args) => logs.push(args.join(' '));
     let told = '';
+    try {
+        for (let i = 1; i <= 19; i++) blink.markRejected('測試', '拉回', (text) => { told = text; });
+    } finally {
+        console.log = log;
+    }
+    assert.ok(!blink.blinkState.rejected && !blink.blinkState.disabled); // 19 次還是照樣瞬移
+    assert.strictEqual(logs.filter((t) => /被拉回 10 次，可能是 LAG/.test(t)).length, 1);
+    assert.strictEqual(told, '');
     blink.markRejected('測試', '拉回', (text) => { told = text; });
     assert.ok(blink.blinkState.disabled && blink.blinkState.rejected);
-    assert.match(told, /3 次/);
+    assert.match(told, /20 次/);
     blink.blinkState.rejected = false;
     assert.ok(!blink.blinkState.rejected && blink.blinkState.pulls.length === 0);
 });

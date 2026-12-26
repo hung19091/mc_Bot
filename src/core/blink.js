@@ -3,8 +3,8 @@
 //   1. 預設關閉；先私訊 tptest 測試，伺服器沒把 BOT 拉回來，才到 config.local.js 寫 BLINK: true 打開
 //   2. 走路：先用 pathfinder 算好路線，路線上同一個高度、直線沒方塊擋、終點腳下實心的那一段才瞬移，
 //      上下樓梯那幾步照常走（不穿牆、不懸空）。建築飛行：航道每一段直線檢查身體塞得下才瞬移
-//   3. 被拉回去可能只是伺服器 LAG：先暫停 pullPauseMs 改用走的／照原版速度飛，時間到再試；
-//      pullWindowMs 內被拉回 maxPulls 次才當作伺服器不准，這次開機不再瞬移，也私訊主人
+//   3. 被拉回去多半只是伺服器 LAG（實測廢土沒禁止瞬移）：照樣繼續瞬移（pullPauseMs 0 = 不暫停）；
+//      pullWindowMs 內被拉回 warnPulls 次印一行提醒（可能 LAG），maxPulls 次才當作伺服器不准，這次開機不再瞬移，也私訊主人
 const { Vec3 } = require('vec3');
 const { goals } = require('mineflayer-pathfinder');
 const config = require('../../config');
@@ -23,8 +23,9 @@ const BLINK_CONFIG = {
     maxLift: 6,          // 從上面越過去時最多抬高幾格
     maxRounds: 12,       // 瞬移一段 → 走一小段（上下樓梯）→ 重算路線，最多幾輪
     walkStepTimeoutMs: 10000,
-    pullPauseMs: 30 * 1000,      // 被拉回一次：暫停這麼久不瞬移（可能只是 LAG）
-    maxPulls: 3,                 // pullWindowMs 內被拉回這麼多次 → 這次開機關掉瞬移
+    pullPauseMs: 0,              // 被拉回一次：暫停這麼久不瞬移（0 = 不暫停，照樣瞬移）
+    warnPulls: 10,               // pullWindowMs 內被拉回這麼多次：印 LOG 提醒可能 LAG（還是照樣瞬移）
+    maxPulls: 20,                // pullWindowMs 內被拉回這麼多次 → 這次開機關掉瞬移
     pullWindowMs: 10 * 60 * 1000
 };
 
@@ -71,8 +72,14 @@ function markRejected(where, reason, notify) {
         state.disabled = true;
         return;
     }
-    state.pausedUntil = now + BLINK_CONFIG.pullPauseMs;
-    console.log(`⚠️ [瞬移] ${where}：${reason}（第 ${state.pulls.length} 次，可能是 LAG），先暫停 ${BLINK_CONFIG.pullPauseMs / 1000} 秒改用走的`);
+    if (BLINK_CONFIG.pullPauseMs > 0) state.pausedUntil = now + BLINK_CONFIG.pullPauseMs;
+    const minutes = Math.round(BLINK_CONFIG.pullWindowMs / 60000);
+    const pause = BLINK_CONFIG.pullPauseMs > 0 ? `，先暫停 ${BLINK_CONFIG.pullPauseMs / 1000} 秒改用走的` : '，照樣瞬移';
+    if (state.pulls.length === BLINK_CONFIG.warnPulls) {
+        console.log(`⚠️ [瞬移] ${where}：${reason}。${minutes} 分鐘內被拉回 ${state.pulls.length} 次，可能是 LAG${pause}（${BLINK_CONFIG.maxPulls} 次才改用走的）`);
+    } else {
+        console.log(`⚠️ [瞬移] ${where}：${reason}（${minutes} 分鐘內第 ${state.pulls.length} 次${pause}）`);
+    }
 }
 
 
