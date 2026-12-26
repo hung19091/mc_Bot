@@ -154,14 +154,6 @@ input {
 }
 input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(91, 140, 255, 0.18); }
 input.short { flex: 0 0 72px; }
-#fetch-select {
-  flex: 1; min-width: 0; padding: 9px 10px; border-radius: 10px;
-  border: 1px solid var(--line); background: #12151b; color: var(--text); font: inherit; font-size: 13px;
-}
-#fetch-select:focus { outline: none; border-color: var(--accent); }
-#fetch-form { flex-wrap: wrap; }
-#fetch-select { flex: 1 1 calc(100% - 96px); }
-#fetch-input { flex: 1; margin-left: 88px; }
 
 /* 記錄 */
 .log-card { flex: 1; min-height: 0; display: flex; flex-direction: column; }

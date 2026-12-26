@@ -1026,27 +1026,48 @@ function syncIncomeChips() {
 syncIncomeChips();
 window.addEventListener("resize", () => { if (activeView === "income") loadIncome(true); });
 
-// 取物：下拉選單列出倉庫裡有的物品（點欄位時重讀，BOT 剛存了新物品也看得到）
+// 取物：輸入框的建議清單列出倉庫裡有的物品，打一個字就只剩名稱（中文或英文 ID）含那個字的；
+// 最近取過的排最前面（記在這個瀏覽器，最多 8 樣）
+const FETCH_RECENT_KEY = "panel.fetchRecent";
+const FETCH_RECENT_MAX = 8;
+let storageItems = [];
+function fetchRecent() {
+  try { return JSON.parse(localStorage.getItem(FETCH_RECENT_KEY)) || []; } catch { return []; }
+}
+function rememberFetch(text) {
+  const key = String(text || "").trim();
+  if (!key) return;
+  const found = storageItems.find((item) => item.zh === key || item.id === key.toLowerCase());
+  const name = found ? found.zh : key;
+  const list = [name, ...fetchRecent().filter((n) => n !== name)].slice(0, FETCH_RECENT_MAX);
+  localStorage.setItem(FETCH_RECENT_KEY, JSON.stringify(list));
+  renderFetchItems();
+}
+function renderFetchItems() {
+  const recent = fetchRecent().map((n) => storageItems.find((item) => item.zh === n)).filter(Boolean);
+  const rest = storageItems.filter((item) => !recent.includes(item));
+  const option = (item, mark) => {
+    const el = document.createElement("option");
+    el.value = item.zh;
+    el.label = mark ? `${mark} ${item.id}` : item.id;
+    return el;
+  };
+  $("fetch-items").replaceChildren(...recent.map((item) => option(item, "🕘 最近取過")), ...rest.map((item) => option(item)));
+  $("fetch-input").title = storageItems.length ? `倉庫有 ${storageItems.length} 種物品，打字縮小清單` : "倉庫還沒有物品";
+}
 function loadStorageItems() {
   fetch("/api/storage-items").then((res) => (res.ok ? res.json() : [])).then((list) => {
-    const select = $("fetch-select");
-    const placeholder = document.createElement("option");
-    placeholder.value = "";
-    placeholder.textContent = list.length ? `倉庫物品（${list.length} 種）…` : "倉庫還沒有物品";
-    select.replaceChildren(placeholder, ...list.map((item) => {
-      const option = document.createElement("option");
-      option.value = item.zh;
-      option.textContent = `${item.zh}（${item.id}）`;
-      return option;
-    }));
+    storageItems = Array.isArray(list) ? list : [];
+    renderFetchItems();
   }).catch(() => {});
 }
 loadStorageItems();
-// 選單打開前重讀（BOT 剛存了新物品也看得到），選了就填進輸入框
-$("fetch-select").addEventListener("focus", loadStorageItems);
-$("fetch-select").addEventListener("change", () => {
-  if ($("fetch-select").value) $("fetch-input").value = $("fetch-select").value;
-});
+// 點輸入框時重讀（BOT 剛存了新物品也看得到）；送出就記進「最近取過」
+// （用捕獲階段，在通用的送出處理清空輸入框之前讀到值）
+$("fetch-input").addEventListener("focus", loadStorageItems);
+document.addEventListener("submit", (e) => {
+  if (e.target.id === "fetch-form") rememberFetch($("fetch-input").value);
+}, true);
 
 fetch("/api/item-names").then((res) => res.json()).then((names) => {
   Object.assign(itemNames, names);

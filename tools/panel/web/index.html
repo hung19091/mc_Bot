@@ -215,8 +215,8 @@
         </form>
         <form class="param" data-template="fetch {0}" id="fetch-form">
           <label title="這個分頁的 BOT 到倉儲區那種物品的箱子前面，/tpahere 把另一個帳號（你正在玩的）拉過去（要按 /tpaccept），到了 BOT 回基地">取物</label>
-          <select id="fetch-select" title="倉庫裡有的物品"><option value="">倉庫物品…</option></select>
-          <input name="0" id="fetch-input" placeholder="或打中文／英文 ID" required>
+          <input name="0" id="fetch-input" list="fetch-items" autocomplete="off" placeholder="打一個字找倉庫物品（中文／英文 ID）" required>
+          <datalist id="fetch-items"></datalist>
           <button class="btn">fetch</button>
         </form>
         <form class="param" data-template="sethome {0}">
