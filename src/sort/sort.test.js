@@ -891,3 +891,53 @@ test('pickUp：敲掉的界伏盒沒自己撿到 → 只追界伏盒掉落物（
         Object.assign(sorter.SORT_TIMING, saved);
     }
 });
+
+test('廢土堆疊：原版不能疊的（空界伏盒、馬鞍）2 疊以上才試，拿數量最少的那疊；工具、裝東西的界伏盒、內容不同的藥水不算同一種', async () => {
+    const registry = { itemsByName: {
+        saddle: { stackSize: 1 }, shulker_box: { stackSize: 1 }, potion: { stackSize: 1 },
+        totem_of_undying: { stackSize: 1 }, diamond_sword: { stackSize: 1, maxDurability: 1561 }, dirt: { stackSize: 64 }
+    } };
+    const bag = [
+        { name: 'saddle', count: 5 }, { name: 'saddle', count: 2 }, { name: 'saddle', count: 1 },
+        shulkerItem([]), shulkerItem([]), shulkerItem([['dirt', 64]]),
+        { name: 'potion', count: 1, nbt: { a: 1 } }, { name: 'potion', count: 1, nbt: { a: 2 } },
+        { name: 'totem_of_undying', count: 1 }, { name: 'totem_of_undying', count: 1 },
+        { name: 'diamond_sword', count: 1 }, { name: 'diamond_sword', count: 1 },
+        { name: 'dirt', count: 64 }, { name: 'dirt', count: 64 }
+    ];
+    const bot = { registry, inventory: { items: () => bag } };
+    const names = sorter.stackCandidates(bot, ['totem_of_undying']).map((g) => `${g.name}×${g.stacks.length}`);
+    assert.deepStrictEqual(names, ['saddle×3', 'shulker_box×2']); // 圖騰標過不能疊、劍有耐久、藥水內容不同、泥土本來就能疊
+
+    // 馬鞍：拿數量最少（1 個）那疊點地板 → 全部合併；空界伏盒點了沒反應 → 試 2 次後記成不能疊
+    const clicked = [];
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'stack-')), 'map.json');
+    const ctx = { bot, isActive: () => true, file, map: { items: {}, blocked: [], noStack: ['totem_of_undying'] } };
+    const logs = [];
+    const log = console.log;
+    console.log = (...a) => logs.push(a.join(' '));
+    const saved = { ...sorter.SORT_TIMING };
+    Object.assign(sorter.SORT_TIMING, { stackWaitMs: 10 });
+    try {
+        await sorter.stackUnstackables(ctx, {
+            syncInventory: async () => {},
+            sneakClickFloor: async (b, item) => {
+                clicked.push(`${item.name}:${item.count}`);
+                if (item.name === 'saddle') {
+                    const total = bag.filter((it) => it.name === 'saddle').reduce((n, it) => n + it.count, 0);
+                    for (let i = bag.length - 1; i >= 0; i--) if (bag[i].name === 'saddle') bag.splice(i, 1);
+                    bag.push({ name: 'saddle', count: total });
+                }
+                return true;
+            }
+        });
+    } finally {
+        console.log = log;
+        Object.assign(sorter.SORT_TIMING, saved);
+    }
+    assert.deepStrictEqual(clicked, ['saddle:1', 'shulker_box:1', 'shulker_box:1']);
+    assert.deepStrictEqual(bag.filter((it) => it.name === 'saddle').map((it) => it.count), [8]);
+    assert.deepStrictEqual(ctx.map.noStack, ['totem_of_undying', 'shulker_box']);
+    assert.ok(logs.some((t) => /廢土堆疊：.* 3 疊 → 1 疊/.test(t)));
+    assert.deepStrictEqual(sortMap.loadMap(file).noStack, ['totem_of_undying', 'shulker_box']); // 存進清單，下次不試
+});

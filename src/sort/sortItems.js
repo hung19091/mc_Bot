@@ -72,7 +72,9 @@ const SORT_TIMING = {
     digTimeoutMs: 8000,
     pickupWaitMs: 3000,
     pickupTotalMs: 15000,
-    reopenWaitMs: 1000,        // 箱子打不開時等這麼久再開一次      // 敲掉界伏盒後最多追掉落物這麼久（會走過去好幾次）
+    reopenWaitMs: 1000,        // 箱子打不開時等這麼久再開一次
+    stackTries: 2,             // 廢土堆疊：同一種物品試幾次沒反應就標成不能堆疊
+    stackWaitMs: 1500,         // 堆疊後等這麼久看背包有沒有合併      // 敲掉界伏盒後最多追掉落物這麼久（會走過去好幾次）
     maxShulkersPerTrip: 4,
     maxRoundsPerItem: 80,      // 一種物品最多來回幾次（防止卡在迴圈）
     pickaxeMinDurability: 20,  // 鎬子剩下耐久少於這個就先去裝備區換一把（敲一次界伏盒用 1）
@@ -1796,10 +1798,86 @@ async function arriveAtStorage(ctx) {
     return isActive() ? null : 'cancelled';
 }
 
+// ── 廢土物品堆疊 ───────────────────────────────────────────────────
+// 廢土可以把原版不能疊的東西（空界伏盒、馬鞍、不死圖騰、藥水…）疊成一疊：手拿數量最少的那疊，蹲下左鍵點地板，
+// 身上同種的全部合併。哪些能疊不確定：原版不能疊的都試，試 stackTries 次沒反應就記進倉儲清單的 noStack，下次不試。
+
+/** 堆疊用的分組：ID 和內容（NBT，例如藥水種類、附魔）都一樣才算同一種，內容不同本來就疊不起來。 */
+const stackKey = (it) => `${it.name}|${it.nbt ? JSON.stringify(it.nbt) : ''}`;
+
+/**
+ * 身上可以試著堆疊的：原版一疊只能 1 個、同一種（ID＋內容一樣）有 2 疊以上、不是工具（有耐久的不碰）、
+ * 不是 BOT 自己要用的、界伏盒只算空的、沒標過不能疊。回傳 [{ name, key, stacks }]。
+ */
+function stackCandidates(bot, noStack = []) {
+    const skip = new Set(noStack);
+    const groups = new Map();
+    for (const it of items(bot)) {
+        const info = bot.registry.itemsByName[it.name];
+        if (!info || info.stackSize !== 1 || info.maxDurability || isProtectedItem(it.name) || skip.has(it.name)) continue;
+        if (isShulker(it.name) && !isEmptyShulker(it)) continue;
+        const key = stackKey(it);
+        if (!groups.has(key)) groups.set(key, { name: it.name, key, stacks: [] });
+        groups.get(key).stacks.push(it);
+    }
+    return [...groups.values()].filter((g) => g.stacks.length >= 2);
+}
+
+/** 手拿 item，蹲下左鍵點腳下地板（送「開始挖掘」再馬上「取消」，地板不會被挖掉）。 */
+async function sneakClickFloor(bot, item) {
+    const floor = bot.blockAt(bot.entity.position.offset(0, -0.5, 0).floored());
+    if (!floor || floor.boundingBox !== 'block') return false;
+    if (!(await equipToHand(bot, item))) return false;
+    bot.setControlState('sneak', true);
+    try {
+        await sleep(100);
+        await bot.lookAt(floor.position.offset(0.5, 1, 0.5), true);
+        bot._client.write('block_dig', { status: 0, location: floor.position, face: 1 });
+        bot.swingArm();
+        bot._client.write('block_dig', { status: 1, location: floor.position, face: 1 });
+        await sleep(250);
+    } finally {
+        bot.setControlState('sneak', false);
+    }
+    return true;
+}
+
+/**
+ * 身上原版不能疊的東西試著用廢土堆疊合併（騰出背包格子）。同一種（ID＋內容一樣）試 stackTries 次都沒合併，
+ * 這種物品記進 noStack，下次不試。
+ */
+async function stackUnstackables(ctx, deps = {}) {
+    const { bot } = ctx;
+    const click = deps.sneakClickFloor || sneakClickFloor;
+    const sync = deps.syncInventory || syncInventory;
+    for (const { name, key } of stackCandidates(bot, ctx.map.noStack)) {
+        if (!ctx.isActive()) return;
+        const same = () => items(bot).filter((it) => stackKey(it) === key);
+        const before = same().length;
+        let merged = false;
+        for (let attempt = 0; attempt < SORT_TIMING.stackTries && !merged && ctx.isActive(); attempt++) {
+            // 要拿數量最少的那疊（有好幾疊時拿別疊沒反應）
+            const smallest = same().sort((a, b) => a.count - b.count)[0];
+            if (!smallest || !(await click(bot, smallest))) break;
+            await waitForCondition(() => same().length < before, SORT_TIMING.stackWaitMs, () => !ctx.isActive(), 200);
+            await sync(bot);
+            merged = same().length < before;
+        }
+        if (merged) {
+            console.log(`🧱 [分類] 廢土堆疊：${zhName(name)} ${before} 疊 → ${same().length} 疊`);
+        } else if (ctx.isActive()) {
+            ctx.map.noStack = [...new Set([...(ctx.map.noStack || []), name])];
+            save(ctx);
+            console.log(`🧱 [分類] ${zhName(name)} 試了 ${SORT_TIMING.stackTries} 次廢土堆疊都沒反應，記成不能堆疊，下次不試`);
+        }
+    }
+}
+
 /** 分類身上帶的：丟垃圾 → 背包太滿先暫放 → 一種一種存（含只裝一種的界伏盒）→ 暫放的拿回來再存。停下來回傳原因。 */
 async function sortCarried(ctx) {
     const { bot, isActive } = ctx;
     await throwJunk(ctx);
+    await stackUnstackables(ctx); // 原版不能疊的先疊起來，省背包格子
     const stashed = await stashForRoom(ctx);
     if (!isActive()) return 'cancelled';
 
@@ -2289,4 +2367,4 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 
 module.exports = {
     setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, rebuildFromSigns, syncWithSigns, autoSetup, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
-    woodNeed, woodNames, pickStash, drainStash, takeFromStorage, itemsDelta, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
+    woodNeed, woodNames, pickStash, drainStash, takeFromStorage, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
