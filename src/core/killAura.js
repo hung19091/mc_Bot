@@ -180,9 +180,10 @@ function installKillAura(bot, hooks = {}, options = {}) {
     return { remove: () => { removed = true; } };
 }
 
-/** 手上在忙、現在打會打斷它：開著箱子、正在吃東西或拉弓、觀察者模式。 */
+/** 手上在忙、現在打會打斷它：自動吃飯中、開著箱子、正在吃東西或拉弓、觀察者模式。 */
 function busy(bot) {
-    return Boolean(bot.currentWindow) || Boolean(bot.usingHeldItem) || (bot.game && bot.game.gameMode === 'spectator');
+    const eating = require('./autoEat').isEatingNow();
+    return eating || Boolean(bot.currentWindow) || Boolean(bot.usingHeldItem) || (bot.game && bot.game.gameMode === 'spectator');
 }
 
 module.exports = {

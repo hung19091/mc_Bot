@@ -6,6 +6,7 @@
 const { sleep, errorMessage, haltBot } = require('../core/utils');
 const { stepOnto, isOnBlock } = require('./movement');
 const { eyeDistance, strike, targetsInReach, currentReach, currentMaxTargets } = require('../core/killAura');
+const { isEatingNow } = require('../core/autoEat');
 
 const ATTACK_CONFIG = {
     // 攻擊距離、一次打幾隻照 config.KILL_AURA（預設 3.5 格、3 隻；伺服器不接受會自動退回 2.9 格、1 隻，見 core/killAura.js）。
@@ -136,6 +137,11 @@ async function attackLoop(bot, { names, radius, standAt }, isActive) {
             continue;
         }
 
+        // 自動吃飯吃到一半：先別換劍、別攻擊（會打斷吃東西，飽食度一直沒漲）
+        if (isEatingNow()) {
+            await sleep(200);
+            continue;
+        }
         try {
             await equipWeapon(bot);
             // 同一類（目標或雜怪）打得到的一起打，最近的那隻先、轉頭看它

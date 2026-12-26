@@ -114,3 +114,24 @@ test('吃失敗等冷卻再試；掉血事件也會觸發檢查', async () => {
         eater.remove();
     }
 });
+
+test('吃到一半被打斷（飽食度沒漲）當成失敗，不印「吃了」，冷卻後再試；吃的時候 isEatingNow 是 true（定點擊殺、光環會等）', async () => {
+    const { isEatingNow } = require('./autoEat');
+    const bot = createBot({ food: 10 });
+    let seenEating = false;
+    bot.consume = async () => { seenEating = isEatingNow(); }; // 被換掉武器打斷：牛排沒吃下去
+    const logs = [];
+    const log = console.log;
+    console.log = (...a) => logs.push(a.join(' '));
+    const eater = installAutoEat(bot, {}, { settings: SETTINGS, timing: TIMING });
+    try {
+        assert.strictEqual(await eater.check(), false);
+    } finally {
+        console.log = log;
+        eater.remove();
+    }
+    assert.ok(seenEating);
+    assert.ok(!isEatingNow());
+    assert.ok(!logs.some((t) => t.includes('吃了')));
+    assert.ok(logs.some((t) => /吃完飽食度沒變/.test(t)));
+});

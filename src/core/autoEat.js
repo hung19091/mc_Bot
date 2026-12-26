@@ -2,7 +2,7 @@
 // 任務、建築、合成、待命都會吃；挖土模式有自己的吃飯步驟、受傷撤退時由撤退流程吃，那時候 canEat() 回 false 讓給它們。
 // 正在開箱子時等關了再吃；正在挖方塊時先等它挖完，太餓（≤ urgentFood）就不等了。
 const config = require('../../config');
-const { notifyMaster, errorMessage } = require('./utils');
+const { notifyMaster, errorMessage, waitForCondition } = require('./utils');
 const { findFood } = require('./damageRetreat');
 
 const AUTO_EAT_DEFAULTS = {
@@ -19,6 +19,10 @@ const AUTO_EAT_TIMING = {
     fullHealth: 20,
     restockTarget: 64
 };
+
+// 正在吃（模組層，給定點擊殺、殺戮光環看：吃的時候別換武器、別攻擊，不然會打斷吃東西）
+let eatingNow = false;
+const isEatingNow = () => eatingNow;
 
 function autoEatSettings() {
     return { ...AUTO_EAT_DEFAULTS, ...(config.AUTO_EAT || {}) };
@@ -45,6 +49,9 @@ async function eatOnce(bot, food, label = '自動吃飯') {
     const before = bot.food;
     await bot.equip(food, 'hand');
     await bot.consume();
+    // 吃到一半被打斷（手上的東西被換掉、攻擊）時 consume 照樣結束，但飽食度沒漲：當成失敗
+    await waitForCondition(() => bot.food > before, 1000, () => false, 100);
+    if (!(bot.food > before)) throw new Error(`吃完飽食度沒變（${before}），可能被打斷了`);
     console.log(`🍖 [${label}] 吃了 ${food.name}（飽食度 ${before} → ${bot.food}、血量 ${Math.round(bot.health)}）`);
     if (held && held.name !== food.name) {
         const back = bot.inventory.items().find((item) => item.type === held.type && item.name === held.name);
@@ -90,6 +97,7 @@ function installAutoEat(bot, hooks = {}, options = {}) {
         }
         noFoodNotified = false;
         eating = true;
+        eatingNow = true;
         try {
             return await eatOnce(bot, food);
         } catch (err) {
@@ -98,6 +106,7 @@ function installAutoEat(bot, hooks = {}, options = {}) {
             return false;
         } finally {
             eating = false;
+            eatingNow = false;
         }
     }
 
@@ -161,4 +170,4 @@ async function restockFood(bot, isActive = () => Boolean(bot.entity), settings =
     return steakCount(bot) >= settings.restockBelow;
 }
 
-module.exports = { installAutoEat, restockFood, needsFood, busyReason, autoEatSettings, steakCount, AUTO_EAT_TIMING };
+module.exports = { installAutoEat, restockFood, isEatingNow, needsFood, busyReason, autoEatSettings, steakCount, AUTO_EAT_TIMING };
