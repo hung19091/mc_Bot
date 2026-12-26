@@ -6,7 +6,9 @@ const { logWindow } = require('../core/windowText');
 
 const SIGN_CHEST_CONFIG = {
     signSearchDistance: 16,
-    signSearchCount: 20,
+    // 要夠多：findBlocks 一圈一圈（16×16×16 一區）往外找，找到這麼多塊就停在那一圈。
+    // 以前寫 20：飼料箱在 BOT 斜對角那區，正下方的分類倉儲告示牌一多，還沒找到斜對角就停了（實測找不到「釣竿飼料區」）
+    signSearchCount: 1024,
     navigationTimeoutMs: 15000,
     // 開箱後先等一下再點擊；太快點擊可能被伺服器忽略，物品不會真的移動
     afterOpenWaitMs: 500,

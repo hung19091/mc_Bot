@@ -61,7 +61,7 @@ const SORT_DEFAULTS = {
 
 const SORT_TIMING = {
     signSearchDistance: 24,
-    signSearchCount: 256,      // 倉儲區告示牌很多（每格一塊），要多找一些才找得到門口的
+    signSearchCount: 1024,     // 倉儲區告示牌很多（每格一塊，16×17 格就超過 256），要多找一些才找得到門口的
     walkTimeoutMs: 20000,
     clickPauseMs: 250,
     openTimeoutMs: 5000,
