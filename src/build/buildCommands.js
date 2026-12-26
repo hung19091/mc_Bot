@@ -2,6 +2,7 @@
 //   bp load [關鍵字]  重新讀 Litematica 投影（沒關鍵字就用開著的那個），回報原點、範圍、方塊數
 //   bp check          只看不動（不在工地就先照 SITE_COMMANDS 傳送過去）：現場跟藍圖比對（吻合度、每種方塊還缺幾個＝還沒蓋＋蓋錯要換的，方便補貨；音階盒狀況印在小黑窗）
 //   bp wrong          蓋錯的格子（藍圖要 A、現場是別的方塊）：私訊最近的 10 格座標，全部印在小黑窗。BOT 不拆
+//                     （check、wrong 遇到藍圖太大有格子沒載入，會飛過去載入、記下現場再一起比對，見 loadSite.js）
 //   bp test [方塊] [個數] [懸空]  測試模式：只做一種方塊（沒寫是音階盒），做完個數（預設 config.BUILD.TEST_COUNT）就停；
 //                                 加「懸空」只做底下還沒蓋的。例：bp test、bp test 沙子 1、bp test 5 懸空
 //   bp build [方塊…]  全部蓋：一輪一輪拿材料、蓋到藍圖裡這些方塊全部完成。
@@ -14,6 +15,7 @@ const buildMode = require('./buildMode');
 const { describeBlueprint } = require('./blueprint');
 const { reportWrongBlocks, surveyShortage, describeShortage } = require('./wrongBlocks');
 const { errorMessage } = require('../core/utils');
+const { loadWholeSite } = require('./loadSite');
 const { resolveBlockName, supportedText, NOTE_BLOCK, isAllWord } = require('./blockNames');
 
 const USAGE = 'bp 指令：bp load [關鍵字]（讀 Litematica 投影）、bp check（比對現場、列出還缺的材料，不動手）、bp wrong（蓋錯的座標）、bp test [方塊] [個數] [懸空]（只做一種方塊，沒寫是音階盒，例：bp test 沙子 1）、'
@@ -21,6 +23,12 @@ const USAGE = 'bp 指令：bp load [關鍵字]（讀 Litematica 投影）、bp c
 const MAX_TEST_COUNT = 64;
 
 const FLOATING_WORDS = ['懸空', 'air', 'float'];
+
+/** 藍圖有格子還沒載入（離 BOT 超過伺服器視距）。 */
+function hasUnloaded(bot, bp) {
+    for (const target of bp.blocks.values()) if (!bot.blockAt(target.pos)) return true;
+    return false;
+}
 
 /**
  * bp test 後面的參數，順序不拘：數字是個數、「懸空」只做底下還沒蓋的、其他字是方塊名稱。
@@ -120,15 +128,25 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
                     await buildMode.pauseAtSite(buildMode.SITE_CONFIG.chunkWaitMs, isActive); // 等區塊載入
                     if (!isActive()) return;
                 }
+                // 藍圖太大有格子沒載入：飛過去載入，每到一處記下現場，全部記完再比對（建築模式在跑就不飛）
+                let view = bot;
+                if (!buildMode.isBuildRunning() && hasUnloaded(bot, bp)) {
+                    stopOtherModes();
+                    const isActive = () => !buildMode.isBuildRunning();
+                    const loaded = await loadWholeSite(bot, bp, isActive, { say });
+                    if (!isActive()) return;
+                    view = loaded.view;
+                    if (loaded.unloaded > 0 && loaded.reason) say(`⚠️ 還有 ${loaded.unloaded} 格沒載入：${loaded.reason}，先比對看得到的`);
+                }
                 if (sub.toLowerCase() !== 'check') {
-                    say(reportWrongBlocks(bot, bp).text);
+                    say(reportWrongBlocks(view, bp).text);
                     return;
                 }
-                const report = buildMode.inspect(bot, bp);
+                const report = buildMode.inspect(view, bp);
                 console.log(`🔍 [建築] bp check：${buildMode.describeInspect(report)}`);
                 const { alignment, ratio, wrong } = report;
                 say(`🔍 全部方塊吻合 ${alignment.matched}/${alignment.checked}（${Math.round(ratio * 100)}%）${wrong > 0 ? `｜蓋錯 ${wrong} 格（BOT 不拆，bp wrong 看座標）` : ''}`);
-                for (const text of describeShortage(surveyShortage(bot, bp))) say(text);
+                for (const text of describeShortage(surveyShortage(view, bp))) say(text);
                 return;
             }
             case 'test': {

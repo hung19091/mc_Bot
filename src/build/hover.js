@@ -413,4 +413,4 @@ async function hoverNear(bot, cell, isActive, nav = {}) {
     return last || { ok: false, reason: `${cell} 旁邊沒有身體塞得下又搆得到的位置` };
 }
 
-module.exports = { GoalReachCell, beginHover, endHover, isHovering: (bot) => hoverState.has(bot), floorBelow, isOverVoid, landingSpots, hoverNear, getWithinReach, spectateNear, hasFloor, canReachFrom, bodyOverlapsCell, hoverSpots, findBlocking, HOVER_CONFIG };
+module.exports = { GoalReachCell, beginHover, endHover, flyRoute, isHovering: (bot) => hoverState.has(bot), floorBelow, isOverVoid, landingSpots, hoverNear, getWithinReach, spectateNear, hasFloor, canReachFrom, bodyOverlapsCell, hoverSpots, findBlocking, HOVER_CONFIG };
