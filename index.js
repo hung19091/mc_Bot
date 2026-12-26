@@ -35,6 +35,7 @@ const { installAutoEat } = require('./src/core/autoEat');
 const { installKillAura } = require('./src/core/killAura');
 const { installDeathLog } = require('./src/core/deathLog');
 const { installLagMonitor } = require('./src/core/lagMonitor');
+const { installRecipeBook } = require('./src/task/recipeBook');
 const { scheduleDailySummary } = require('./src/core/dailySummary');
 const attack = require('./src/task/attack');
 const makeItem = require('./src/make/makeItem');
@@ -139,6 +140,7 @@ function createBotInstance() {
   killAura = installKillAura(bot, { canAttack: () => !attack.isAttackRunning() });
   deathLog = installDeathLog(bot, { getMode: currentMode });
   lagMonitor = installLagMonitor(bot);
+  installRecipeBook(bot); // 記下合成書已解鎖的配方（登入時伺服器傳來），合成時讓伺服器一鍵擺材料
   installBotEventHandlers(bot);
   installConfigListenerCleanup(bot);
   return bot;

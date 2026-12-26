@@ -9,6 +9,7 @@
 // 擺材料用原版的拖曳平均分配：拿起一疊、按著左鍵劃過要放的格子，伺服器自己把那疊平均分好。
 // 一次做一批：每格放同樣多（最多一組 64），Shift 點結果格就連做那麼多份。
 const { sleep } = require('../core/utils');
+const { placeWithRecipeBook } = require('./recipeBook');
 
 const TABLE_CRAFT_CONFIG = {
     syncWaitMs: 3000,      // 向伺服器要完整視窗內容，最多等這麼久
@@ -244,7 +245,16 @@ async function craftBatch(bot, recipe, layout) {
         lastFailure = describeGrid(bot, layout, placements, '視窗裡的背包材料不夠放一批');
         return 0;
     }
-    for (const [id, slots] of slotsById(placements)) await spreadIngredient(bot, layout, id, slots, size);
+    // 先用合成書讓伺服器自己擺；擺不好就收回材料、照舊用拖曳分
+    trackStateId(bot);
+    const book = await placeWithRecipeBook(bot, recipe, { windowId: window.id, slots: () => window.slots, grid: layout.grid });
+    if (!book.ok) {
+        if (!book.skipped) {
+            await syncWindow(bot, window);
+            await clearGrid(bot, layout);
+        }
+        for (const [id, slots] of slotsById(placements)) await spreadIngredient(bot, layout, id, slots, size);
+    }
 
     // 伺服器擺好、算出結果格了沒（spreadIngredient 最後已經對過一次）
     if (window.slots[0]?.type !== recipe.result.id) await syncWindow(bot, window);

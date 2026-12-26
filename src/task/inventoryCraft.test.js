@@ -41,7 +41,10 @@ function createBot(...basaltStacks) {
         currentWindow: null,
         clickWindow(slot, button, mode) {
             const here = slots[slot];
-            if (bot.loseClickOn === slot && mode === 0 && inventory.selectedItem) {
+            if (bot.cursorSticks > 0 && mode === 0 && slot >= 9 && inventory.selectedItem) {
+                // 模擬伺服器晚到的封包把「放回背包」蓋掉：游標還拿著材料
+                bot.cursorSticks -= 1;
+            } else if (bot.loseClickOn === slot && mode === 0 && inventory.selectedItem) {
                 // 模擬點太快被伺服器重送蓋掉：這下沒放進去，手上的材料回到背包
                 bot.loseClickOn = null;
                 putIntoInventory({ ...inventory.selectedItem });
@@ -176,6 +179,19 @@ test('craftInInventory：有一格材料沒放進去（點太快被蓋掉），�
         bot.loseClickOn = 4;
         assert.strictEqual(await craftInInventory(bot, RECIPE), 64);
         assert.strictEqual(count(bot, POLISHED), 256);
+    } finally {
+        restore();
+    }
+});
+
+test('craftInInventory：材料放回背包被蓋掉、游標還拿著（實測終界石磚），下一格前先放回背包，照樣合成', async () => {
+    const restore = fastClicks();
+    try {
+        const bot = createBot(4);
+        bot.cursorSticks = 2; // 「剩下的放回原位」和「放回背包空格」各被蓋掉一次
+        assert.strictEqual(await craftInInventory(bot, RECIPE), 1);
+        assert.strictEqual(count(bot, POLISHED), 4);
+        assert.strictEqual(bot.inventory.selectedItem, null);
     } finally {
         restore();
     }

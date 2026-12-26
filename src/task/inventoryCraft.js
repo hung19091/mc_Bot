@@ -8,6 +8,7 @@
 // 每放完一格都等伺服器的封包安靜下來、確認那格真的放夠才放下一格（點太快時伺服器會一直重送整個背包，
 // 拿還沒更新的樣子挑材料會點錯格）。
 const { sleep } = require('../core/utils');
+const { placeWithRecipeBook } = require('./recipeBook');
 
 const INVENTORY_CRAFT_CONFIG = {
     clickWaitMs: 150,      // 每點一下最多等伺服器回應這麼久（不等也沒關係，本地狀態已經先改好了）
@@ -202,6 +203,12 @@ async function fillGrid(bot, placements, size) {
     for (const { slot, id } of placements) {
         remaining.set(id, remaining.get(id) - 1);
         for (let attempt = 1; ; attempt++) {
+            // 游標上還拿著東西（伺服器晚到的封包把「拿起來」蓋回去了）先放回背包，不然背包裡找不到材料
+            // （實測：合成格 3 格各 1 個、游標拿著 1～2 個、背包材料 0）
+            if (bot.inventory.selectedItem) {
+                await dropCursorIntoInventory(bot);
+                await settle(bot);
+            }
             const inGrid = await amountInGrid(bot, slot, id);
             if (inGrid >= size) break;
             if (attempt > INVENTORY_CRAFT_CONFIG.slotAttempts) return false;
@@ -274,7 +281,18 @@ async function craftBatch(bot, recipe, packets) {
     await dropCursorIntoInventory(bot);
 
     const size = batchSize(bot, placements);
-    const filled = size >= 1 && await fillGrid(bot, placements, size);
+    // 先用合成書讓伺服器自己擺；擺不好就收回材料、照舊一格一格放
+    let filled = false;
+    if (size >= 1) {
+        const book = await placeWithRecipeBook(bot, recipe, { windowId: 0, slots: () => bot.inventory.slots, grid: GRID_SLOTS });
+        filled = book.ok;
+        if (!filled && !book.skipped) {
+            await clearGrid(bot);
+            await dropCursorIntoInventory(bot);
+            await settle(bot);
+        }
+    }
+    if (!filled) filled = size >= 1 && await fillGrid(bot, placements, size);
     if (!filled) {
         lastFailure = size < 1
             ? `材料不夠一批（每格要 1 個）：${describeInventory(bot, placements)}`
