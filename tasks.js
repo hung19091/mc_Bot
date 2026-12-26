@@ -677,7 +677,6 @@ module.exports = [
     { match: '成熟收穫 棕色蘑菇方塊', skip: true }, // 自動加入：2026/12/18 01:45:43
     { match: '破壞 任何木頭', skip: true }, // 自動加入：2026/12/15 05:43:40
     
-    { match: '紅石', skip: true },
     { match: '樹脂團', skip: true },
     { match: '界伏蚌', skip: true },
     { match: '染料', skip: true },
