@@ -954,3 +954,38 @@ test('廢土堆疊：原版不能疊的（空界伏盒、馬鞍）2 疊以上才
     assert.ok(logs.some((t) => /廢土堆疊：.* 3 疊 → 1 疊/.test(t)));
     assert.deepStrictEqual(sortMap.loadMap(file).noStack, ['totem_of_undying', 'shulker_box']); // 存進清單，下次不試
 });
+
+test('placeSign：伺服器拒絕放告示牌（剛瞬移過來）就等一下再貼一次；貼上了把之前「沒貼上」那筆拿掉', async () => {
+    const base = new Vec3(100, 40, 200); // 正面朝北 → 告示牌在 (100, 40, 199)
+    const world = new Map();
+    const bot = {
+        inventory: { items: () => [{ name: 'cherry_sign', count: 3 }] },
+        blockAt: (pos) => ({ name: world.get(pos.toString()) || 'air', position: pos }),
+        updateSign: (block, text) => { bot.written = text; }
+    };
+    let tries = 0;
+    const saved = { ...sorter.deps };
+    const savedTiming = { ...sorter.SORT_TIMING };
+    Object.assign(sorter.SORT_TIMING, { signRetryWaitMs: 1, signEditWaitMs: 1 });
+    Object.assign(sorter.deps, {
+        syncInventory: async () => {},
+        placeItem: async () => {
+            tries += 1;
+            if (tries === 1) throw new Error('Server refused to place cherry_sign: the block is still air');
+            world.set(new Vec3(100, 40, 199).toString(), 'cherry_wall_sign');
+        }
+    });
+    const ctx = { bot, s: LAYOUT, isActive: () => true, notes: ['平滑玄武岩 的箱子 (100, 40, 200) 沒貼上告示牌', '別的狀況'] };
+    const log = console.log;
+    console.log = () => {};
+    try {
+        assert.strictEqual(await sorter.placeSign(ctx, base, 'smooth_basalt'), true);
+    } finally {
+        console.log = log;
+        Object.assign(sorter.deps, saved);
+        Object.assign(sorter.SORT_TIMING, savedTiming);
+    }
+    assert.strictEqual(tries, 2);
+    assert.match(bot.written, /smooth_basalt/);
+    assert.deepStrictEqual(ctx.notes, ['別的狀況']);
+});

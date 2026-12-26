@@ -73,6 +73,8 @@ const SORT_TIMING = {
     pickupWaitMs: 3000,
     pickupTotalMs: 15000,
     reopenWaitMs: 1000,        // 箱子打不開時等這麼久再開一次
+    signTries: 2,              // 貼告示牌被伺服器拒絕時最多試幾次
+    signRetryWaitMs: 1000,     // 貼失敗後等這麼久再貼
     batchSpareSlots: 2,        // 一次做一組儲物箱時，背包至少留幾格（木板、成品要放）
     stackTries: 2,             // 廢土堆疊：同一種物品試幾次沒反應就標成不能堆疊
     stackWaitMs: 1500,         // 堆疊後等這麼久看背包有沒有合併      // 敲掉界伏盒後最多追掉落物這麼久（會走過去好幾次）
@@ -816,25 +818,47 @@ async function createSlot(ctx, name) {
     }
 }
 
-/** 箱子正面貼告示牌寫物品名稱。貼不上只記一筆（清單有座標就找得到）。 */
+/**
+ * 箱子正面貼告示牌寫物品名稱。伺服器拒絕（剛瞬移過來，伺服器那邊位置還沒跟上）就等一下再貼一次；
+ * 還是貼不上只記一筆（清單有座標就找得到，收尾 fixMissingSigns 會再補）。貼上了就把之前那筆拿掉。
+ */
 async function placeSign(ctx, base, name) {
     const { bot, s } = ctx;
-    const signItem = items(bot).find((it) => isSignItem(it.name));
     const front = map.frontOf(s, base);
-    try {
-        if (!signItem) throw new Error('身上沒有告示牌');
-        await placeItem(bot, signItem, bot.blockAt(base), map.dirVec(s.FACING));
-        await sleep(SORT_TIMING.signEditWaitMs);
-        const sign = bot.blockAt(front);
-        if (!sign || !sign.name.includes('sign')) throw new Error(`放完那格是 ${sign ? sign.name : '?'}`);
-        const lines = [zhName(name).slice(0, 15), name.slice(0, 30), '自動分類'];
-        if (lines[0] === lines[1]) lines.splice(1, 1);
-        bot.updateSign(sign, lines.join('\n'));
-        console.log(`🪧 [分類] 告示牌寫上：${lines.join(' / ')}`);
-    } catch (err) {
-        console.log(`⚠️ [分類] ${posText(base)} 貼告示牌失敗：${errorMessage(err)}（清單有記座標，不影響存放）`);
-        ctx.notes.push(`${zhName(name)} 的箱子 ${posText(base)} 沒貼上告示牌`);
+    const note = `${zhName(name)} 的箱子 ${posText(base)} 沒貼上告示牌`;
+    let lastError = null;
+    for (let attempt = 1; attempt <= SORT_TIMING.signTries && ctx.isActive(); attempt++) {
+        try {
+            if (attempt > 1) {
+                await sleep(SORT_TIMING.signRetryWaitMs);
+                await deps.syncInventory(bot);
+            }
+            const existing = bot.blockAt(front);
+            // 上一次其實貼上了（伺服器回應慢）：直接寫字
+            const already = existing && existing.name.includes('sign');
+            if (!already) {
+                const signItem = items(bot).find((it) => isSignItem(it.name));
+                if (!signItem) throw new Error('身上沒有告示牌');
+                await deps.placeItem(bot, signItem, bot.blockAt(base), map.dirVec(s.FACING));
+                await sleep(SORT_TIMING.signEditWaitMs);
+            }
+            const sign = bot.blockAt(front);
+            if (!sign || !sign.name.includes('sign')) throw new Error(`放完那格是 ${sign ? sign.name : '?'}`);
+            const lines = [zhName(name).slice(0, 15), name.slice(0, 30), '自動分類'];
+            if (lines[0] === lines[1]) lines.splice(1, 1);
+            bot.updateSign(sign, lines.join('\n'));
+            console.log(`🪧 [分類] 告示牌寫上：${lines.join(' / ')}${attempt > 1 ? `（第 ${attempt} 次才貼上）` : ''}`);
+            ctx.notes = ctx.notes.filter((n) => n !== note); // 之前貼失敗、這次補上了：不要再報
+            return true;
+        } catch (err) {
+            lastError = err;
+            if (attempt < SORT_TIMING.signTries) console.log(`⚠️ [分類] ${posText(base)} 貼告示牌失敗：${errorMessage(err)}，等一下再貼一次`);
+        }
     }
+    if (!ctx.isActive()) return false;
+    console.log(`⚠️ [分類] ${posText(base)} 貼告示牌失敗：${errorMessage(lastError)}（清單有記座標，不影響存放，收尾會再補）`);
+    if (!ctx.notes.includes(note)) ctx.notes.push(note);
+    return false;
 }
 
 function save(ctx) {
@@ -2389,4 +2413,4 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 
 module.exports = {
     setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, rebuildFromSigns, syncWithSigns, autoSetup, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
-    woodNeed, woodNames, batchSize, pickStash, drainStash, takeFromStorage, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
+    woodNeed, woodNames, batchSize, placeSign, pickStash, drainStash, takeFromStorage, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
