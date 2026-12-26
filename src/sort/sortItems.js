@@ -34,7 +34,7 @@ const { sleep, withTimeout, haltBot, errorMessage, notifyMaster, waitForConditio
 const { appendDailyLog } = require('../core/logFile');
 const map = require('./sortMap');
 const corner = require('./corner');
-const { SHULKER_SLOTS, isShulker, shulkerContents, isEmptyShulker, shulkerRoom, holdsOnly } = require('./shulker');
+const { SHULKER_SLOTS, isShulker, shulkerContents, isEmptyShulker, shulkerRoom, holdsOnly, describeItem, describeItems } = require('./shulker');
 
 const SORT_DEFAULTS = {
     COMMAND: '/homes storage',
@@ -327,6 +327,7 @@ async function takeFromBox(ctx, pos, boxName, predicate, amount, label) {
     const { bot } = ctx;
     if (amount <= 0 || !pos) return 0;
     const before = countWhere(bot, predicate);
+    const start = snapshot(bot);
     let expected = 0;
     const result = await runChestTransaction(bot, bot.blockAt(pos), {
         label: `分類拿${label}`,
@@ -349,6 +350,7 @@ async function takeFromBox(ctx, pos, boxName, predicate, amount, label) {
         }
     });
     const got = countWhere(bot, predicate) - before;
+    ledger(ctx, `「${boxName}」${posText(pos)}`, start);
     if (got > 0) console.log(`📥 [分類] 從門口「${boxName}」箱子拿${label} ${got} 個`);
     else if (result.reason && !['none', 'cancelled'].includes(result.reason)) console.log(`⚠️ [分類] 從「${boxName}」箱子拿${label}失敗：${result.reason}`);
     return got;
@@ -478,11 +480,70 @@ async function ensureSupply(ctx, need) {
     return null;
 }
 
+// ── 倉儲進出帳（logs/倉儲進出/日期.txt）──────────────────────────────
+// 每一趟記：帶來什麼、每一步放進／拿出哪裡什麼（界伏盒列出裡面裝的前 5 種）、帶走什麼。懷疑少東西時查得到去哪了。
+
+/** 身上物品的快照（之後拿來比較多了／少了什麼）。 */
+const snapshot = (bot) => items(bot).map((it) => ({ name: it.name, count: it.count, nbt: it.nbt }));
+
+/**
+ * 兩次快照差在哪：一般物品同種合併算數量差，界伏盒照內容一個一個比。
+ * @returns {{gone: string, got: string}} 少了的、多了的（LOG 寫法，沒有是 ''）
+ */
+function itemsDelta(before, after) {
+    const totals = (list) => {
+        const map = new Map();
+        for (const it of list) if (!isShulker(it.name)) map.set(it.name, (map.get(it.name) || 0) + it.count);
+        return map;
+    };
+    const boxes = (list) => list.filter((it) => isShulker(it.name)).map((it) => describeItem(it));
+    const a = totals(before);
+    const b = totals(after);
+    const gone = [];
+    const got = [];
+    for (const name of new Set([...a.keys(), ...b.keys()])) {
+        const diff = (b.get(name) || 0) - (a.get(name) || 0);
+        if (diff < 0) gone.push(`${zhName(name)}×${-diff}`);
+        if (diff > 0) got.push(`${zhName(name)}×${diff}`);
+    }
+    const left = boxes(after);
+    for (const text of boxes(before)) {
+        const i = left.indexOf(text);
+        if (i >= 0) left.splice(i, 1);
+        else gone.push(text);
+    }
+    got.push(...left);
+    return { gone: gone.join('、'), got: got.join('、') };
+}
+
+/** 記一筆帳：比較 before 和現在身上，少了的寫「放進 where」、多了的寫「從 where 拿」。 */
+function ledger(ctx, where, before) {
+    if (!ctx.ledger) return;
+    const { gone, got } = itemsDelta(before, snapshot(ctx.bot));
+    if (gone) ctx.ledger.push(`📥 放進${where}：${gone}`);
+    if (got) ctx.ledger.push(`📤 從${where}拿：${got}`);
+}
+
+/** 這一趟寫進倉儲進出帳（有到倉庫、而且有動到東西才寫）。 */
+function writeLedger(ctx, label) {
+    if (!ctx.arrived || !ctx.ledger) return;
+    const end = snapshot(ctx.bot);
+    const { gone, got } = itemsDelta(ctx.startItems, end);
+    if (ctx.ledger.length === 0 && !gone && !got) return;
+    appendDailyLog('倉儲進出', [
+        `===== ${label} =====`,
+        `🎒 帶來：${describeItems(ctx.startItems)}`,
+        ...ctx.ledger,
+        `🎒 帶走：${describeItems(end)}`
+    ]);
+}
+
 /** 把 predicate 符合的東西全部 Shift 點進 pos 的容器。回傳放進去幾疊。 */
 async function putAllInto(ctx, pos, predicate, label) {
     const { bot } = ctx;
     const before = items(bot).filter(predicate).length;
     if (before === 0 || !pos) return 0;
+    const start = snapshot(bot);
     await runChestTransaction(bot, bot.blockAt(pos), {
         label,
         isCancelled: () => !ctx.isActive(),
@@ -492,6 +553,7 @@ async function putAllInto(ctx, pos, predicate, label) {
             return undefined;
         }
     });
+    ledger(ctx, `「${String(label).replace(/^分類/, '')}」${posText(pos)}`, start);
     return before - items(bot).filter(predicate).length;
 }
 
@@ -961,8 +1023,10 @@ async function recoverPlacedShulkers(ctx) {
             continue;
         }
         console.log(`🧹 [分類] ${posText(pos)} 有之前沒敲回來的界伏盒，去撿回來`);
+        const start = snapshot(bot);
         try {
             const failed = await breakAndCollectShulker(ctx, pos);
+            ledger(ctx, `地上 ${posText(pos)}（之前留下的界伏盒）`, start);
             if (failed) ctx.notes.push(`之前留下的界伏盒${failed}`);
         } catch (err) {
             ctx.notes.push(`${posText(pos)} 有之前留下的界伏盒，撿不回來：${errorMessage(err)}`);
@@ -1265,7 +1329,11 @@ async function sortOne(ctx, name) {
         return await sortOneRounds(ctx, name);
     } finally {
         const stored = startCount - countOf(ctx.bot, name) - ctx.heldBack(name);
-        if (stored > 0) ctx.stored.push(`${zhName(name)}×${stored}`);
+        if (stored > 0) {
+            ctx.stored.push(`${zhName(name)}×${stored}`);
+            const entry = ctx.map.items[name];
+            if (ctx.ledger) ctx.ledger.push(`📥 存進${zhName(name)}的箱子${entry ? ` ${posText(layerPos(entry, 0))}` : ''}：${zhName(name)}×${stored}`);
+        }
     }
 }
 
@@ -1448,8 +1516,10 @@ async function takeFromBoxInLayer(ctx, entry, layer, name, left, keepFree) {
 async function takeFromStorage(bot, name, amount, isActive, { keepFree = 3 } = {}) {
     if (!sortEnabled() && !(await autoSetup(bot, isActive))) return { ok: false, got: 0, reason: '沒有設定地下倉儲' };
     return withTrip(bot, isActive, async (ctx) => {
+        ctx.tripLabel = `任務拿${zhName(name)}`;
         const arrived = await arriveAtStorage(ctx);
         if (arrived) return { ok: false, got: 0, reason: arrived };
+        const start = snapshot(bot);
         const before = countOf(bot, name);
         const got = () => countOf(bot, name) - before;
         const left = () => amount - got();
@@ -1475,6 +1545,8 @@ async function takeFromStorage(bot, name, amount, isActive, { keepFree = 3 } = {
             }
         }
         const n = got();
+        const entry = ctx.map.items[name];
+        ledger(ctx, `${zhName(name)}的箱子${entry ? ` ${posText(layerPos(entry, 0))}` : ''}`, start);
         if (n > 0) console.log(`📥 [分類] 從地下倉儲拿了 ${zhName(name)}×${n}`);
         return n > 0 ? { ok: true, got: n } : { ok: false, got: 0, reason: reason || `倉庫的${zhName(name)}箱子裡沒有了` };
     });
@@ -1512,6 +1584,7 @@ async function sortInventory(bot, isActive) {
  */
 async function sortQueue(bot, isActive) {
     return withTrip(bot, isActive, async (ctx) => {
+        ctx.tripLabel = '分類佇列區';
         await moveOffhandToInventory(bot);
         const arrived = await arriveAtStorage(ctx);
         if (arrived) return { ok: false, reason: arrived };
@@ -1555,6 +1628,7 @@ async function sortQueue(bot, isActive) {
  */
 async function sortCheck(bot, isActive) {
     return withTrip(bot, isActive, async (ctx) => {
+        ctx.tripLabel = '倉庫檢查';
         const arrived = await arriveAtStorage(ctx);
         if (arrived) return { ok: false, reason: arrived };
         const done = [];
@@ -1627,7 +1701,7 @@ function unblockSlots(ctx) {
 }
 
 /** 建 ctx、讀倉儲清單，跑 work；同時記下伺服器「沒有許可」之類的訊息（放方塊失敗時附在錯誤裡）。 */
-async function withTrip(bot, isActive, work) {
+async function withTrip(bot, isActive, work, label = '存倉') {
     const s = settings();
     const problem = map.layoutProblem(s);
     if (problem) return { ok: false, reason: problem };
@@ -1639,6 +1713,7 @@ async function withTrip(bot, isActive, work) {
     };
     const ctx = {
         bot, s, isActive, file: map.mapPath(s), map: null, places: {}, stored: [], skipped: [], notes: [], woodExtra: {},
+        ledger: [], startItems: snapshot(bot), arrived: false,
         // 身上還沒放進箱子的界伏盒裡裝了多少 name（不算存好）
         heldBack: (name) => items(bot).filter((it) => holdsOnly(it, name)).reduce((sum, it) => sum + shulkerContents(it).reduce((n, e) => n + e.count, 0), 0),
         alert: (text) => { console.log(`📣 [分類] ${text}`); notifyMaster(bot, text); },
@@ -1657,6 +1732,11 @@ async function withTrip(bot, isActive, work) {
         return await work(ctx);
     } finally {
         if (typeof bot.removeListener === 'function') bot.removeListener('messagestr', onMessage);
+        try {
+            writeLedger(ctx, ctx.tripLabel || label);
+        } catch (err) {
+            console.log(`⚠️ [分類] 倉儲進出帳寫入失敗：${errorMessage(err)}`);
+        }
     }
 }
 
@@ -1686,6 +1766,7 @@ async function arriveAtStorage(ctx) {
     ctx.places.trash = findOwnerContainer(bot, s.TRASH_SIGN);
     ctx.places.table = findTable(bot);
     ctx.places.queues = findOwnerContainers(bot, s.QUEUE_SIGN);
+    ctx.arrived = true; // 到倉庫了：這趟要寫倉儲進出帳
     if (!ctx.places.shulker) {
         const scene = describeNearbySigns(bot);
         console.log(`🔍 [分類] 找不到門口的「${s.SUPPLY.shulker}」箱子：${scene}`);
@@ -1748,6 +1829,7 @@ async function drainStash(ctx) {
     for (let round = 0; round < SORT_TIMING.stashDrainRounds; round++) {
         if (!ctx.isActive()) return 'cancelled';
         const before = itemTotals(bot);
+        const start = snapshot(bot);
         let left = 0;
         await deps.chestTransaction(bot, bot.blockAt(pos), {
             label: '分類清暫存區',
@@ -1766,6 +1848,7 @@ async function drainStash(ctx) {
             }
         });
         await deps.syncInventory(bot);
+        ledger(ctx, `「${label}」${posText(pos)}`, start);
         // 多出來的：散裝照名稱；多了界伏盒的話，身上只裝一種的界伏盒都一起分類（分不了的混裝留給佇列區）
         const after = itemTotals(bot);
         const gained = (name) => (after.get(name) || 0) > (before.get(name) || 0);
@@ -1836,6 +1919,7 @@ async function leftoversToQueue(ctx) {
     const queues = ctx.places.queues || [];
     if (queues.length === 0 || !items(bot).some(isLeftover)) return [];
     const before = new Map();
+    const beforeItems = snapshot(bot);
     for (const it of items(bot).filter(isLeftover)) before.set(it.name, (before.get(it.name) || 0) + it.count);
     for (const pos of queues) {
         if (!ctx.isActive() || !items(bot).some(isLeftover)) break;
@@ -1844,8 +1928,9 @@ async function leftoversToQueue(ctx) {
     const after = new Map();
     for (const it of items(bot).filter(isLeftover)) after.set(it.name, (after.get(it.name) || 0) + it.count);
     const moved = [...before].map(([name, n]) => [name, n - (after.get(name) || 0)]).filter(([, n]) => n > 0);
-    if (moved.length > 0) console.log(`📦 [分類] 分不完的放進佇列區：${moved.map(([name, n]) => `${zhName(name)}×${n}`).join('、')}`);
-    return moved.map(([name, n]) => `${zhName(name)}×${n}`);
+    const { gone } = itemsDelta(beforeItems, snapshot(bot));
+    if (gone) console.log(`📦 [分類] 分不完的放進佇列區：${gone}`);
+    return gone ? gone.split('、') : moved.map(([name, n]) => `${zhName(name)}×${n}`);
 }
 
 /** 倉儲清單裡的箱子（區塊有載入、箱子還在）正面沒有告示牌的：[{ name, base }]。 */
@@ -1925,6 +2010,7 @@ async function takeFromQueue(ctx, queues) {
     for (const pos of queues) {
         if (!ctx.isActive() || bot.inventory.emptySlotCount() <= SORT_TIMING.workSlots) break;
         const before = items(bot).length;
+        const start = snapshot(bot);
         await runChestTransaction(bot, bot.blockAt(pos), {
             label: '分類拿佇列區',
             isCancelled: () => !ctx.isActive(),
@@ -1942,6 +2028,7 @@ async function takeFromQueue(ctx, queues) {
             }
         });
         await syncInventory(bot);
+        ledger(ctx, `「佇列區」${posText(pos)}`, start);
         took += Math.max(0, items(bot).length - before);
     }
     if (took > 0) console.log(`📥 [分類佇列] 從佇列區搬了 ${took} 疊`);
@@ -2202,4 +2289,4 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 
 module.exports = {
     setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, rebuildFromSigns, syncWithSigns, autoSetup, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
-    woodNeed, woodNames, pickStash, drainStash, takeFromStorage, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
+    woodNeed, woodNames, pickStash, drainStash, takeFromStorage, itemsDelta, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };

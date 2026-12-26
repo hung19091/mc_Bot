@@ -39,4 +39,37 @@ function holdsOnly(item, name) {
     return Array.isArray(contents) && contents.length > 0 && contents.every((entry) => entry.name === name);
 }
 
-module.exports = { SHULKER_SLOTS, isShulker, shulkerContents, isEmptyShulker, shulkerRoom, holdsOnly };
+/**
+ * 一個物品的 LOG 寫法：界伏盒列出裡面裝什麼（同種合併，最多 maxKinds 種，多的寫「…還有 N 種」），空盒寫「（空）」；
+ * 其他物品是「中文名×數量」。
+ * 例：界伏盒（終界石×1728）、紅色界伏盒（鵝卵石×64、泥土×32…還有 3 種）、界伏盒（空）、紅石粉×64
+ */
+function describeItem(item, { maxKinds = 5, zhName = (id) => require('../core/itemNames').zhName(id) } = {}) {
+    if (!item) return '';
+    if (!isShulker(item.name)) return `${zhName(item.name)}×${item.count}`;
+    const contents = shulkerContents(item);
+    const box = zhName(item.name);
+    if (contents === null) return `${box}（讀不到內容）`;
+    if (contents.length === 0) return `${box}（空）`;
+    const totals = new Map();
+    for (const entry of contents) totals.set(entry.name, (totals.get(entry.name) || 0) + entry.count);
+    const kinds = [...totals].sort((a, b) => b[1] - a[1]);
+    const shown = kinds.slice(0, maxKinds).map(([name, count]) => `${zhName(name)}×${count}`).join('、');
+    const more = kinds.length > maxKinds ? `…還有 ${kinds.length - maxKinds} 種` : '';
+    return `${box}（${shown}${more}）`;
+}
+
+/** 一堆物品的 LOG 寫法：一般物品同種合併成「中文名×總數」，界伏盒一個一個列出內容。 */
+function describeItems(items, options = {}) {
+    const zhName = options.zhName || ((id) => require('../core/itemNames').zhName(id));
+    const totals = new Map();
+    const boxes = [];
+    for (const item of items) {
+        if (isShulker(item.name)) boxes.push(describeItem(item, { ...options, zhName }));
+        else totals.set(item.name, (totals.get(item.name) || 0) + item.count);
+    }
+    const parts = [...totals].map(([name, count]) => `${zhName(name)}×${count}`);
+    return [...parts, ...boxes].join('、') || '（沒有）';
+}
+
+module.exports = { SHULKER_SLOTS, isShulker, shulkerContents, isEmptyShulker, shulkerRoom, holdsOnly, describeItem, describeItems };

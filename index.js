@@ -33,6 +33,9 @@ const testRun = require('./src/task/testRun');
 const { installDamageRetreat } = require('./src/core/damageRetreat');
 const { installAutoEat } = require('./src/core/autoEat');
 const { installKillAura } = require('./src/core/killAura');
+const { installDeathLog } = require('./src/core/deathLog');
+const { installLagMonitor } = require('./src/core/lagMonitor');
+const { scheduleDailySummary } = require('./src/core/dailySummary');
 const attack = require('./src/task/attack');
 const makeItem = require('./src/make/makeItem');
 const { handleAuthError } = require('./src/core/authHelp');
@@ -76,6 +79,9 @@ let damageRetreat = null;
 let autoEat = null;
 // 常駐殺戮光環（config.KILL_AURA）；每個 bot 實例各裝一個
 let killAura = null;
+// 死亡記錄（logs/死亡/）、LAG 偵測；每個 bot 實例各裝一個
+let deathLog = null;
+let lagMonitor = null;
 
 /**
  * 受傷撤退用：停下目前在做的事，回傳原本的模式和恢復它的函式（補滿血後呼叫）。
@@ -131,6 +137,8 @@ function createBotInstance() {
   });
   // 一邊做事一邊打身邊的敵對生物；任務的定點擊殺在跑時讓給它
   killAura = installKillAura(bot, { canAttack: () => !attack.isAttackRunning() });
+  deathLog = installDeathLog(bot, { getMode: currentMode });
+  lagMonitor = installLagMonitor(bot);
   installBotEventHandlers(bot);
   return bot;
 }
@@ -216,6 +224,8 @@ function installBotEventHandlers(bot) {
     }
     if (autoEat) autoEat.remove();
     if (killAura) killAura.remove();
+    if (deathLog) deathLog.remove();
+    if (lagMonitor) lagMonitor.remove();
     // 任務循環綁著舊的 bot，重連後會在新 bot 的 spawn 重新啟動
     if (taskManager.isTaskLoopRunning()) {
       resumeTaskAfterReconnect = true;
@@ -283,5 +293,8 @@ const hasPanel = installPanelBridge({
 // 任務規則：啟動時讀一次，之後存檔自動更新（不用重開 BOT）
 announceTaskReload(null, reloadTaskRules());
 watchTaskRules((result) => announceTaskReload(currentBot, result));
+
+// 每日摘要（logs/每日摘要.txt）：補上還沒摘要的舊日子，之後每天過午夜摘要前一天
+scheduleDailySummary();
 
 createBotInstance();
