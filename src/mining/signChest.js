@@ -9,6 +9,8 @@ const SIGN_CHEST_CONFIG = {
     // 要夠多：findBlocks 一圈一圈（16×16×16 一區）往外找，找到這麼多塊就停在那一圈。
     // 以前寫 20：飼料箱在 BOT 斜對角那區，正下方的分類倉儲告示牌一多，還沒找到斜對角就停了（實測找不到「釣竿飼料區」）
     signSearchCount: 1024,
+    // 只印 LOG 不改行為：用到比 BOT 腳低超過這麼多格的告示牌（多半在樓下，走不到）就提醒
+    farBelowWarnBlocks: 5,
     navigationTimeoutMs: 15000,
     // 開箱後先等一下再點擊；太快點擊可能被伺服器忽略，物品不會真的移動
     afterOpenWaitMs: 500,
@@ -67,6 +69,15 @@ function findAdjacentChest(bot, pos) {
  * @param {{requireOwner?: boolean}} [options] requireOwner：false 時告示牌只要有關鍵字就算（合成區的材料箱用）
  * @returns {{chest: any|null, reason?: string}}
  */
+/** 找到的告示牌比 BOT 腳低超過 farBelowWarnBlocks 格：印 LOG 提醒（可能在樓下走不到），行為照舊。 */
+function warnIfFarBelow(bot, pos, keyword) {
+    const feet = bot.entity && bot.entity.position;
+    if (!feet) return;
+    const below = Math.floor(feet.y) - pos.y;
+    if (below <= SIGN_CHEST_CONFIG.farBelowWarnBlocks) return;
+    console.log(`⚠️ [告示牌] 「${keyword}」告示牌 ${pos} 比 BOT 腳下低 ${below} 格（BOT 在 (${Math.floor(feet.x)}, ${Math.floor(feet.y)}, ${Math.floor(feet.z)})），可能在樓下走不到，照樣使用；如果拿錯箱子請看這裡`);
+}
+
 // 每個關鍵字上次找到的告示牌座標：找不到時拿來對照，看是不是 BOT 沒站在平常的位置
 const lastFoundSigns = new Map();
 
@@ -82,7 +93,10 @@ function findSignChests(bot, keyword, { requireOwner = true } = {}) {
         const text = getSignText(bot.blockAt(pos));
         if ((requireOwner && !text.includes(SIGN_OWNER)) || !text.includes(keyword)) continue;
         const chest = findAdjacentChest(bot, pos);
-        if (chest) chests.set(chest.position.toString(), chest);
+        if (chest) {
+            chests.set(chest.position.toString(), chest);
+            warnIfFarBelow(bot, pos, keyword);
+        }
     }
     const here = bot.entity.position;
     return [...chests.values()].sort((a, b) => a.position.distanceTo(here) - b.position.distanceTo(here));
@@ -110,6 +124,7 @@ function findSignChest(bot, keyword, { requireOwner = true } = {}) {
         const chest = findAdjacentChest(bot, pos);
         if (chest) {
             console.log(`🎯 [告示牌] 找到「${keyword}」箱子，告示牌座標: ${pos}`);
+            warnIfFarBelow(bot, pos, keyword);
             lastFoundSigns.set(keyword, pos.clone ? pos.clone() : pos);
             return { chest };
         }

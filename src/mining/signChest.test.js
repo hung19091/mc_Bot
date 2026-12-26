@@ -30,3 +30,20 @@ test('findSignChest：正下方倉儲區告示牌很多，也找得到斜對角�
     assert.ok(chest, reason);
     assert.deepStrictEqual(chest.position, new Vec3(-2000, 36, 4574));
 });
+
+test('findSignChest：用到比腳低超過 5 格的告示牌只印 LOG 提醒，照樣使用；低 1 格（箱子嵌地板）不印', () => {
+    const logged = [];
+    const log = console.log;
+    console.log = (...args) => logged.push(args.join(' '));
+    try {
+        const deep = botWithSigns([[new Vec3(-2001, 28, 4577), `${SIGN_OWNER} 釣竿飼料區`]], new Vec3(-2001, 28, 4578));
+        assert.ok(findSignChest(deep, '釣竿飼料區').chest);
+        const floor = botWithSigns([[new Vec3(-2001, 35, 4577), `${SIGN_OWNER} 裝備區`]], new Vec3(-2001, 35, 4578));
+        assert.ok(findSignChest(floor, '裝備區').chest);
+    } finally {
+        console.log = log;
+    }
+    const warns = logged.filter((text) => text.includes('比 BOT 腳下低'));
+    assert.strictEqual(warns.length, 1);
+    assert.match(warns[0], /釣竿飼料區.*低 8 格/);
+});
