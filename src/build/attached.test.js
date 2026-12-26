@@ -8,6 +8,7 @@ const redstone = require('./redstoneBlock');
 const wrongBlocks = require('./wrongBlocks');
 const { planJob } = require('./jobs');
 const { resolveBlockName, itemForBlock, displayName, isBuildable } = require('./blockNames');
+require('../core/itemNames').setItemNames({}); // 方塊中文名稱不讀這台電腦的遊戲檔，測試結果跟有沒有裝遊戲無關
 
 const key = (p) => `${p.x},${p.y},${p.z}`;
 const STONE = { name: 'stone', boundingBox: 'block' };
@@ -215,7 +216,16 @@ test('其他沒有方向的完整方塊（紅色羊毛）照簡單方塊放', ()
         const bp = fakeBlueprint([{ pos: new Vec3(0, 1, 0), name: 'red_wool' }]);
         const job = planJob(bot, bp, { block: 'red_wool' });
         assert.strictEqual(job.placeLeft, 1);
-        assert.match(job.label(job.pool[0]), /red_wool/);
+        // 自己的名稱表沒有的方塊用遊戲的繁中名稱（測試固定名稱表，跟這台電腦有沒有裝遊戲無關）
+        const itemNames = require('../core/itemNames');
+        itemNames.setItemNames({ red_wool: '紅色羊毛' });
+        try {
+            assert.match(job.label(job.pool[0]), /紅色羊毛/);
+            itemNames.setItemNames({});
+            assert.match(job.label(job.pool[0]), /red_wool/); // 沒有中文名稱就是英文 ID
+        } finally {
+            itemNames.setItemNames({});
+        }
     } finally {
         bot.close();
     }

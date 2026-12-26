@@ -85,7 +85,9 @@ function displayName(id) {
     if (id === NOTE_BLOCK) return '音階盒';
     if (REDSTONE_BLOCKS[id]) return REDSTONE_BLOCKS[id].names[0];
     if (ATTACHED_BLOCKS[id]) return ATTACHED_BLOCKS[id].names[0];
-    return SIMPLE_BLOCKS[id] ? SIMPLE_BLOCKS[id][0] : id;
+    if (SIMPLE_BLOCKS[id]) return SIMPLE_BLOCKS[id][0];
+    // 自己的名稱表沒有（例如牆上的告示牌）：用遊戲的繁中名稱，沒有才是英文 ID
+    return require('../core/itemNames').zhName(id);
 }
 
 let registry = null;

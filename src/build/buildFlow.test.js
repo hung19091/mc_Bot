@@ -14,6 +14,7 @@ const safeMode = require('./safeMode');
 const jobs = require('./jobs');
 const buildMode = require('./buildMode');
 const { handleBuildCommand } = require('./buildCommands');
+require('../core/itemNames').setItemNames({}); // 方塊中文名稱不讀這台電腦的遊戲檔，測試結果跟有沒有裝遊戲無關
 
 const key = (p) => `${p.x},${p.y},${p.z}`;
 

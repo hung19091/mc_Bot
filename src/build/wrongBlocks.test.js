@@ -6,6 +6,7 @@ const wrongBlocks = require('./wrongBlocks');
 const site = require('./site');
 const buildMode = require('./buildMode');
 const { handleBuildCommand } = require('./buildCommands');
+require('../core/itemNames').setItemNames({}); // 方塊中文名稱不讀這台電腦的遊戲檔，測試結果跟有沒有裝遊戲無關
 
 const key = (p) => `${p.x},${p.y},${p.z}`;
 
@@ -146,7 +147,13 @@ test('describeShortage：多的排前面、BOT 不會放的後面寫「要你蓋
             { block: 'cobblestone', missing: 10, wrong: 2, buildable: true },
             { block: 'oak_wall_sign', missing: 3, wrong: 0, buildable: false }
         ];
-        assert.deepStrictEqual(wrongBlocks.describeShortage({ list, unloaded: 0 }), ['📋 還缺 2 種、共 15 個：鵝卵石 12（蓋錯 2）、oak_wall_sign 3（要你蓋）']);
+        const itemNames = require('../core/itemNames');
+        itemNames.setItemNames({ oak_wall_sign: '牆上的橡木告示牌' }); // 自己的名稱表沒有的用遊戲的繁中名稱
+        try {
+            assert.deepStrictEqual(wrongBlocks.describeShortage({ list, unloaded: 0 }), ['📋 還缺 2 種、共 15 個：鵝卵石 12（蓋錯 2）、牆上的橡木告示牌 3（要你蓋）']);
+        } finally {
+            itemNames.setItemNames({});
+        }
         assert.deepStrictEqual(wrongBlocks.describeShortage({ list: [], unloaded: 4 }), ['📋 藍圖的方塊都蓋好了，不用補貨（另有 4 格沒載入，沒算到）。']);
 
         const many = Array.from({ length: 30 }, (_, i) => ({ block: `block_number_${i}`, missing: 30 - i, wrong: 0, buildable: false }));
