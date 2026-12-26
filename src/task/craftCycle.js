@@ -1,7 +1,7 @@
 // 合成循環（craftCycle 步驟）：「合成物品時消耗 紅石粉」這種任務，材料合成後還能拆回來，就一直來回合成刷進度：
 //   切分流 → 到合成區 → 從告示牌寫「紅石」的箱子拿 9 組紅石粉 → 點合成區的工作台合成 1 組紅石方塊（576 個紅石粉）
 //   → 紅石方塊在背包拆回 9 組紅石粉 → 重複，直到任務系統叫停（任務完成）。
-// 拿的紅石粉記進任務的借用紀錄：任務結束（抽獎發完）自動放回同一個箱子；中途停下身上剩的紅石方塊也一起放回去。
+// 拿的紅石粉記進任務的借用紀錄：任務結束（抽獎發完）自動放回同一個箱子；中途停下身上剩的紅石方塊先拆回紅石粉再放（箱子只放紅石粉）。
 // 紅石粉不夠一次合成：去地下倉儲拿（sortItems.takeFromStorage），再回合成區；連倉儲都沒有，就發出 GIVE_UP_EVENT，
 // 任務模式寫一筆「卡住」記錄（logs/卡住/）並 /qskip 跳過任務。
 const { sleep, errorMessage, haltBot } = require('../core/utils');
@@ -139,7 +139,7 @@ async function cycleLoop(bot, options, isActive, deps) {
                 const taken = await takeFromSign(bot, sign, from, want, isActive);
                 if (!isActive()) return;
                 if (taken.chest && !record) {
-                    record = { chest: taken.chest, sign, names: [from, item], warp: options.station || null };
+                    record = { chest: taken.chest, sign, names: [from], uncraft: { item, into: from }, warp: options.station || null };
                     borrowed.push(record); // 任務結束（抽獎發完）放回這個箱子
                 }
             }
@@ -164,7 +164,7 @@ async function cycleLoop(bot, options, isActive, deps) {
                 const [chestBlock] = signChests(bot, sign, { requireOwner: false });
                 if (chestBlock) {
                     const { x, y, z } = chestBlock.position;
-                    record = { chest: [x, y, z], sign, names: [from, item], warp: options.station || null };
+                    record = { chest: [x, y, z], sign, names: [from], uncraft: { item, into: from }, warp: options.station || null };
                     borrowed.push(record);
                 }
             }

@@ -280,3 +280,27 @@ test('take 防呆：告示牌找不到（被擋、沒載入）就翻伸手可得
     inventory.length = 0;
     await assert.rejects(takeFromChest(bot, { names: ['wheat'], count: 128 }, () => true), /伸手可得的箱子也沒有 wheat/);
 });
+
+test('歸還 uncraft：身上剩的紅石方塊先拆回紅石粉再放，箱子只放紅石粉', async () => {
+    const { bot, inventory, chestItems } = createBot({
+        inventory: [{ name: 'redstone', type: 7, count: 30 }, { name: 'redstone_block', type: 8, count: 2 }]
+    });
+    const harvest = require('./harvest');
+    const saved = harvest.craftAll;
+    harvest.craftAll = async (b, item) => {
+        assert.strictEqual(item, 'redstone');
+        const block = inventory.find((it) => it.name === 'redstone_block');
+        const n = block ? block.count : 0;
+        if (block) inventory.splice(inventory.indexOf(block), 1);
+        inventory.find((it) => it.name === 'redstone').count += n * 9;
+        return n * 9;
+    };
+    try {
+        const record = { chest: [3, 64, 0], names: ['redstone'], uncraft: { item: 'redstone_block', into: 'redstone' }, warp: null };
+        assert.deepStrictEqual(await returnToChests(bot, [record], () => true), []);
+        assert.deepStrictEqual(chestItems.map((it) => `${it.name}x${it.count}`), ['redstonex48']);
+        assert.deepStrictEqual(inventory, []);
+    } finally {
+        harvest.craftAll = saved;
+    }
+});

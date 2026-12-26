@@ -79,7 +79,7 @@ test('合成循環：拿 9 組紅石粉，合成紅石方塊再拆回來，一�
     assert.strictEqual(d.log.rounds, 3);
     assert.strictEqual(d.log.taken, 576); // 只拿一次 9 組，之後拆回來的一直用
     assert.strictEqual(bot.bag.redstone, 576);
-    assert.deepStrictEqual(borrowed, [{ chest: [1, 2, 3], sign: '紅石', names: ['redstone', 'redstone_block'], warp: '/homes craft' }]);
+    assert.deepStrictEqual(borrowed, [{ chest: [1, 2, 3], sign: '紅石', names: ['redstone'], uncraft: { item: 'redstone_block', into: 'redstone' }, warp: '/homes craft' }]);
 });
 
 test('合成循環：合成區紅石箱子沒了，去地下倉儲拿再回合成區接著做', async () => {

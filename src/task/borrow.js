@@ -178,7 +178,8 @@ async function withdrawFrom(bot, chestBlock, { names, count, first }, isActive) 
 /**
  * 把借來的東西放回原本的箱子。失敗只印出來，不影響任務流程。
  * @param {import('mineflayer').Bot} bot
- * @param {{chest: number[], names: string[], warp?: string|null}[]} records
+ * @param {{chest: number[], names: string[], warp?: string|null, uncraft?: {item: string, into: string}}[]} records
+ *   uncraft：歸還前先把身上的 item 拆回 into 再還（例如合成循環剩下的紅石方塊拆回紅石粉，箱子只放紅石粉）
  * @param {() => boolean} isActive
  * @returns {Promise<string[]>} 沒能放回去的說明（全部成功為空陣列）
  */
@@ -186,8 +187,11 @@ async function returnToChests(bot, records, isActive) {
     const problems = [];
     for (const record of records) {
         if (!isActive()) return problems;
-        const names = record.names.filter((name) => countItems(bot, name) > 0);
-        if (names.length === 0) continue; // 全部用完了（例如釣竿釣到壞）
+        const toReturn = () => record.names.filter((name) => countItems(bot, name) > 0);
+        const leftover = () => (record.uncraft ? countItems(bot, record.uncraft.item) : 0);
+        let names = toReturn();
+        if (names.length === 0 && leftover() === 0) continue; // 全部用完了（例如釣竿釣到壞）
+        if (names.length === 0) names = [...record.names];
 
         let chestPos = record.chest;
         const where = () => (chestPos ? `箱子 (${chestPos.join(', ')})` : `「${record.sign || TASK_SUPPLY_SIGN_KEYWORD}」箱子`);
@@ -218,19 +222,40 @@ async function returnToChests(bot, records, isActive) {
             continue;
         }
 
-        try {
-            const result = await runChestTransaction(bot, chestBlock, {
-                label: '歸還',
-                isCancelled: () => !isActive(),
-                isDone: () => names.every((name) => countItems(bot, name) === 0),
-                work: async (container) => {
-                    for (const item of bot.inventory.items().filter((entry) => names.includes(entry.name))) {
-                        await container.deposit(item.type, null, item.count);
-                        await sleep(BORROW_CONFIG.actionPauseMs);
-                    }
-                    return undefined;
+        const deposit = () => runChestTransaction(bot, chestBlock, {
+            label: '歸還',
+            isCancelled: () => !isActive(),
+            isDone: () => record.names.every((name) => countItems(bot, name) === 0),
+            work: async (container) => {
+                for (const item of bot.inventory.items().filter((entry) => record.names.includes(entry.name))) {
+                    await container.deposit(item.type, null, item.count);
+                    await sleep(BORROW_CONFIG.actionPauseMs);
                 }
-            });
+                return undefined;
+            }
+        });
+
+        try {
+            if (leftover() > 0) {
+                // 先拆回材料再還（箱子只放材料）；背包放不下就先把拆好的放進去騰空間，再接著拆
+                const { item, into } = record.uncraft;
+                const { craftAll } = require('./harvest'); // 用到才載入
+                console.log(`🔨 [歸還] 身上還有 ${item}×${leftover()}，先拆回 ${into} 再放回去`);
+                for (let round = 0; round < 10 && leftover() > 0 && isActive(); round++) {
+                    const before = leftover();
+                    await craftAll(bot, into, { logLabel: '歸還' });
+                    if (leftover() < before) continue;
+                    if (countItems(bot, into) === 0) break; // 拆不動，也沒東西可以先放進去騰空間
+                    await deposit();
+                }
+                if (leftover() > 0) problems.push(`${item}×${leftover()} 沒拆完（背包太滿？），留在身上`);
+                if (!isActive()) return problems;
+            }
+            if (toReturn().length === 0) {
+                console.log(`📤 [歸還] 已放回：${label}`);
+                continue;
+            }
+            const result = await deposit();
             if (result.ok) console.log(`📤 [歸還] 已放回：${label}`);
             else if (result.reason !== 'cancelled') problems.push(`${label}：${result.reason}（箱子可能滿了）`);
         } catch (err) {
