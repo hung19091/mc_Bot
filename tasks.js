@@ -40,6 +40,11 @@
 //                                                 whenFull: true 背包撿滿、或材料夠任務還差的量才合成；away: '/back' 合成前送這個指令離開出料口、合成完再送一次回來
 //                                                 去、回不同指令再加 back：away: BASE, back: '/back'（回基地合成，合成完 /back 回出料口）
 //                                                 （前面用 stay 站好位置；不用工作台的配方才行）
+//   { craftCycle: 'redstone_block', from: 'redstone', sign: '紅石', stacks: 9, shard: 37, station: '/homes craft' }
+//                                                 合成循環：材料合成後還能拆回來的（紅石粉 ↔ 紅石方塊），一直來回合成直到任務結束。
+//                                                 切到 shard 分流、送 station 到合成區，從告示牌有 sign 字的箱子拿 stacks 組材料，
+//                                                 點合成區的工作台合成、背包拆回來；拿的材料任務結束放回同一個箱子。
+//                                                 材料不夠去地下倉儲拿再回來；倉儲也沒有就寫卡住記錄、/qskip 跳過
 //   { store: true }                               回基地把身上雜物存進倉儲箱（工具、牛排、釣竿留在身上）
 //                                                 只適合放在最前面（出發前清背包）。任務完成後存倉請在規則寫 storeAfter: true，
 //                                                 放在 dig／harvest 這類背景工作後面會剛開始做就回基地（重新讀取時會警告）
@@ -118,6 +123,16 @@ module.exports = [
         match: '合成物品時消耗 石英製物品',
         steps: [
             { cmd: '/warp MikeDaGiGi_4', wait: 5 }
+        ]
+    },
+    {
+        // 紅石粉合成紅石方塊、再拆回紅石粉，一直循環刷進度（紅石粉不會用掉）
+        match: '合成物品時消耗 紅石粉',
+        steps: [
+            // 切到 37 分流 → /homes craft 到合成區 → 從告示牌有「紅石」的箱子拿 9 組紅石粉 → 點合成區工作台合成 1 組紅石方塊
+            // → 背包拆回 9 組紅石粉 → 重複到任務完成；抽獎發完紅石粉放回紅石箱子。
+            // 紅石粉不夠：去地下倉儲拿再回來；倉儲也沒有就寫一筆卡住記錄、/qskip 跳過
+            { craftCycle: 'redstone_block', from: 'redstone', sign: '紅石', stacks: 9, shard: 37, station: '/homes craft' }
         ]
     },
     {

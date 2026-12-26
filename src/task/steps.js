@@ -1,4 +1,4 @@
-// 依 tasks.js 的 steps 逐步執行：cmd、wait、goto、face、click、farm、harvest、dig、craft、bonemeal、attack、fish、breed、take、stay、store。
+// 依 tasks.js 的 steps 逐步執行：cmd、wait、goto、face、click、farm、harvest、dig、craft、craftCycle、bonemeal、attack、fish、breed、take、stay、store。
 const farming = require('./farming');
 const harvest = require('./harvest');
 const dig = require('./dig');
@@ -8,6 +8,7 @@ const attack = require('./attack');
 const fishing = require('./fishing');
 const breeding = require('./breeding');
 const stand = require('./stand');
+const craftCycle = require('./craftCycle');
 const { waitForCondition } = require('../core/utils');
 const { windowTitle, listWindowItems, logWindow } = require('../core/windowText');
 const { TASK_CONFIG, pause, positionText, readTask } = require('./shared');
@@ -15,12 +16,13 @@ const { goToBlock, face } = require('./movement');
 const { takeFromChest } = require('./borrow');
 const { storeAtBase } = require('./store');
 
-/** 停掉所有背景工作（定點採收、範圍採收、破壞方塊、原地合成、骨粉催熟、定點擊殺、釣魚、繁殖）。 */
+/** 停掉所有背景工作（定點採收、範圍採收、破壞方塊、原地合成、合成循環、骨粉催熟、定點擊殺、釣魚、繁殖）。 */
 function stopWorkers() {
     farming.stopFarmingLoop();
     harvest.stopHarvestLoop();
     dig.stopDigLoop();
     craft.stopCraftLoop();
+    craftCycle.stopCraftCycle();
     bonemeal.stopBonemealLoop();
     attack.stopAttackLoop();
     fishing.stopFishingLoop();
@@ -106,6 +108,10 @@ async function runStepList(bot, steps, isActive, borrowed, { test = false } = {}
             if (!attack.startAttackLoop(bot, { mobs: step.attack, radius: step.radius, standAt })) {
                 throw new Error(`attack 步驟設定錯誤：${JSON.stringify(step)}`);
             }
+        } else if (step.craftCycle) {
+            // 合成循環（例如紅石粉 → 紅石方塊 → 拆回紅石粉）：拿的材料記進 borrowed，任務結束放回材料箱
+            const options = { item: step.craftCycle, from: step.from, sign: step.sign, stacks: step.stacks, shard: step.shard, station: step.station, borrowed };
+            if (!craftCycle.startCraftCycle(bot, options)) throw new Error(`craftCycle 步驟設定錯誤：${JSON.stringify(step)}`);
         } else if (step.take) {
             let count = step.count;
             if (count === 'task') {

@@ -4,7 +4,7 @@ const path = require('path');
 const { resolveBreedingAnimals, BREEDING_FOODS } = require('./breeding');
 
 const TASKS_PATH = path.resolve(__dirname, '../../tasks.js');
-const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via', 'per', 'stay', 'fixed', 'maxDepth', 'craft', 'store', 'rtp', 'dig', 'path', 'rightClick', 'tool', 'whenFull', 'away', 'back']);
+const STEP_KEYS = new Set(['cmd', 'wait', 'goto', 'face', 'farm', 'at', 'click', 'harvest', 'radius', 'mature', 'notOn', 'bonemeal', 'attack', 'fish', 'breed', 'take', 'chest', 'sign', 'count', 'first', 'optional', 'skipIfHave', 'via', 'per', 'stay', 'fixed', 'maxDepth', 'craft', 'store', 'rtp', 'dig', 'path', 'rightClick', 'tool', 'whenFull', 'away', 'back', 'craftCycle', 'from', 'stacks', 'shard', 'station']);
 const WATCH_DEBOUNCE_MS = 500; // 編輯器存檔常連發好幾個事件，等安靜下來再讀
 
 let currentRules = [];
@@ -19,7 +19,7 @@ function getRegistry() {
 }
 
 // 這些步驟只是「在背景開始做」，一開始就算完成，馬上接著跑下一步
-const BACKGROUND_STEPS = ['farm', 'harvest', 'dig', 'craft', 'bonemeal', 'attack', 'fish', 'breed', 'stay'];
+const BACKGROUND_STEPS = ['farm', 'harvest', 'dig', 'craft', 'craftCycle', 'bonemeal', 'attack', 'fish', 'breed', 'stay'];
 
 /**
  * 格式正確但邏輯可能不對的寫法，只提醒、照樣套用。
@@ -179,6 +179,17 @@ function validateTaskRules(rules, blockRegistry = getRegistry()) {
                     if (step.count !== 'task') errors.push(`${stepLabel} per 要搭配 count: 'task'`);
                     if (!(typeof step.per === 'number' && step.per > 0)) errors.push(`${stepLabel} per 要是大於 0 的數字（任務每 1 個進度要用幾個）`);
                 }
+            }
+            if (step.craftCycle !== undefined) {
+                if (!blockRegistry.itemsByName[step.craftCycle]) errors.push(`${stepLabel} 沒有這種物品：${step.craftCycle}`);
+                if (!blockRegistry.itemsByName[step.from]) errors.push(`${stepLabel} craftCycle 要寫 from（材料，例如 'redstone'）`);
+                if (!(typeof step.sign === 'string' && step.sign.trim())) errors.push(`${stepLabel} craftCycle 要寫 sign（材料箱告示牌上的字，例如 '紅石'）`);
+                if (step.stacks !== undefined && !(Number.isInteger(step.stacks) && step.stacks > 0 && step.stacks <= 30)) errors.push(`${stepLabel} stacks 要是 1～30 的整數（一次拿幾組材料）`);
+                if (step.shard !== undefined && !(Number.isInteger(step.shard) && step.shard > 0)) errors.push(`${stepLabel} shard 要是分流號碼，例如 37`);
+                if (step.station !== undefined && !(typeof step.station === 'string' && step.station.startsWith('/'))) errors.push(`${stepLabel} station 要寫傳送指令，例如 '/homes craft'`);
+            }
+            for (const key of ['from', 'stacks', 'shard', 'station']) {
+                if (step[key] !== undefined && step.craftCycle === undefined) errors.push(`${stepLabel} ${key} 只能用在 craftCycle（合成循環）`);
             }
             if (step.store !== undefined && step.store !== true) errors.push(`${stepLabel} store 要寫 true`);
             if (step.fish !== undefined && step.fish !== true) errors.push(`${stepLabel} fish 要寫 true`);

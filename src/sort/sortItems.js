@@ -1224,6 +1224,154 @@ async function ensurePickaxe(bot, isActive) {
     return `沒有鎬子（敲界伏盒要用）：${result.reason === 'cancelled' ? 'cancelled' : result.reason}`;
 }
 
+// ── 從倉庫拿東西（任務用）──────────────────────────────────────────
+
+/** 第 layer 層箱子裡的散裝 name 拿出來（Shift 點），拿到 left() 不用再拿、或背包只剩 keepFree 格就停。 */
+async function takeLooseFrom(ctx, entry, layer, name, left, keepFree) {
+    const { bot } = ctx;
+    await runChestTransaction(bot, bot.blockAt(layerPos(entry, layer)), {
+        label: '倉庫拿散裝',
+        navigate: false,
+        isCancelled: () => !ctx.isActive(),
+        isDone: () => true,
+        work: async (chest) => {
+            const slots = chest.slots.slice(0, chest.inventoryStart).map((it, slot) => (it && it.name === name ? slot : -1)).filter((slot) => slot >= 0);
+            for (const slot of slots) {
+                if (left() <= 0 || windowFree(chest) <= keepFree || !ctx.isActive()) break;
+                await shiftClick(bot, slot);
+            }
+            return undefined;
+        }
+    });
+    await syncInventory(bot);
+}
+
+/**
+ * 第 layer 層箱子裡拿一個只裝 name 的界伏盒出來，放地上打開拿到夠、敲回來，還有剩就放回同一層（拿空的當補給，收尾放回門口）。
+ * @returns {Promise<boolean>} 有拿到界伏盒（箱子裡沒有了、背包放不下回傳 false）
+ */
+async function takeFromBoxInLayer(ctx, entry, layer, name, left, keepFree) {
+    const { bot, s } = ctx;
+    const total = shulkerTotal(bot) + 1; // 拿出來、敲回來之後身上應該有幾個界伏盒
+    let took = false;
+    await runChestTransaction(bot, bot.blockAt(layerPos(entry, layer)), {
+        label: '倉庫拿界伏盒',
+        navigate: false,
+        isCancelled: () => !ctx.isActive(),
+        isDone: () => true,
+        work: async (chest) => {
+            const slot = chest.slots.slice(0, chest.inventoryStart).findIndex((it) => it && holdsOnly(it, name));
+            if (slot < 0 || windowFree(chest) <= keepFree) return undefined;
+            await shiftClick(bot, slot);
+            took = true;
+            return undefined;
+        }
+    });
+    await syncInventory(bot);
+    const box = items(bot).find((it) => holdsOnly(it, name));
+    if (!took || !box) return false;
+
+    const tried = [];
+    let spot = null;
+    for (let attempt = 0; attempt < 3 && ctx.isActive(); attempt++) {
+        const candidate = openSpot(bot, tried);
+        if (!candidate) break;
+        const failed = await placeShulker(ctx, box, candidate);
+        if (!failed) {
+            spot = candidate;
+            break;
+        }
+        tried.push(candidate);
+        console.log(`⚠️ [分類] ${failed}，換一塊空地`);
+    }
+    if (!spot) {
+        ctx.alert(`⚠️ 從倉庫拿${zhName(name)}：界伏盒放不到地上打開（BOT 旁邊沒有空地），界伏盒先帶在身上`);
+        return false;
+    }
+    try {
+        const window = await withTimeout(bot.openContainer(bot.blockAt(spot)), SORT_TIMING.openTimeoutMs, '界伏盒打不開');
+        await sleep(SORT_TIMING.afterOpenMs);
+        try {
+            for (let slot = 0; slot < SHULKER_SLOTS; slot++) {
+                const it = window.slots[slot];
+                // 留一格給等一下撿回來的界伏盒
+                if (!it || it.name !== name || left() <= 0 || windowFree(window) <= keepFree + 1 || !ctx.isActive()) continue;
+                await shiftClick(bot, slot);
+            }
+        } finally {
+            window.close();
+        }
+    } catch (err) {
+        console.log(`⚠️ [分類] 開界伏盒拿${zhName(name)}失敗：${errorMessage(err)}`);
+    }
+    await sleep(SORT_TIMING.clickPauseMs);
+    const pickaxe = items(bot).filter((it) => it.name.includes('pickaxe')).sort((a, b) => durabilityLeft(bot, b) - durabilityLeft(bot, a))[0];
+    try {
+        if (pickaxe) await equipToHand(bot, pickaxe);
+        await withTimeout(bot.dig(bot.blockAt(spot), true), SORT_TIMING.digTimeoutMs, '敲界伏盒逾時');
+    } catch (err) {
+        ctx.alert(`⚠️ 從倉庫拿${zhName(name)}：界伏盒放在 ${posText(spot)} 敲不回來：${errorMessage(err)}`);
+        return false;
+    }
+    forgetShulker(ctx, spot);
+    if (!(await pickUp(ctx, total))) {
+        ctx.alert(`⚠️ 從倉庫拿${zhName(name)}：界伏盒掉在 ${posText(spot)} 附近沒撿回來，請去看一下`);
+        return false;
+    }
+    await syncInventory(bot);
+    // 還有剩：放回原本那層（裝到一半）；拿空了：當補給，收尾放回門口
+    if (shulkersWith(bot, name) > 0) {
+        if (!(await walkTo(ctx, map.frontOf(s, layerPos(entry, 0))))) return false;
+        const deposited = await depositShulker(ctx, entry, layer, name);
+        if (deposited !== true) ctx.alert(`⚠️ 從倉庫拿${zhName(name)}：剩下的界伏盒放不回箱子（${deposited}），先帶在身上`);
+        else {
+            entry.partial = true;
+            save(ctx);
+        }
+    }
+    return true;
+}
+
+/**
+ * 從地下倉儲拿 name 最多 amount 個（任務用，例如合成循環缺紅石粉）：先拿散裝，不夠就把只裝這種物品的界伏盒
+ * 拿出來放地上打開拿、敲回來放回原本那層。拿到的帶在身上（不會當成雜物存回去），背包留 keepFree 格。
+ * @returns {Promise<{ok: boolean, got: number, reason?: string}>}
+ */
+async function takeFromStorage(bot, name, amount, isActive, { keepFree = 3 } = {}) {
+    if (!sortEnabled() && !(await autoSetup(bot, isActive))) return { ok: false, got: 0, reason: '沒有設定地下倉儲' };
+    return withTrip(bot, isActive, async (ctx) => {
+        const arrived = await arriveAtStorage(ctx);
+        if (arrived) return { ok: false, got: 0, reason: arrived };
+        const before = countOf(bot, name);
+        const got = () => countOf(bot, name) - before;
+        const left = () => amount - got();
+        let reason = null;
+        try {
+            const entry = ctx.map.items[name];
+            if (!entry) {
+                reason = `倉庫沒有${zhName(name)}的箱子`;
+            } else if (!(await walkTo(ctx, map.frontOf(ctx.s, layerPos(entry, 0))))) {
+                reason = `走不到${zhName(name)}的箱子 ${posText(layerPos(entry, 0))} 前面`;
+            } else {
+                for (let layer = entry.layers - 1; layer >= 0 && left() > 0 && ctx.isActive(); layer--) {
+                    await takeLooseFrom(ctx, entry, layer, name, left, keepFree);
+                    for (let k = 0; k < SHULKER_SLOTS && left() > 0 && ctx.isActive(); k++) {
+                        if (!(await takeFromBoxInLayer(ctx, entry, layer, name, left, keepFree))) break;
+                    }
+                }
+            }
+        } finally {
+            if (ctx.isActive()) {
+                await recoverPlacedShulkers(ctx);
+                await returnSupplies(ctx);
+            }
+        }
+        const n = got();
+        if (n > 0) console.log(`📥 [分類] 從地下倉儲拿了 ${zhName(name)}×${n}`);
+        return n > 0 ? { ok: true, got: n } : { ok: false, got: 0, reason: reason || `倉庫的${zhName(name)}箱子裡沒有了` };
+    });
+}
+
 // ── 進入點 ─────────────────────────────────────────────────────────
 
 /**
@@ -1954,4 +2102,4 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 
 module.exports = {
     setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, rebuildFromSigns, syncWithSigns, autoSetup, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
-    woodNeed, woodNames, pickStash, drainStash, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
+    woodNeed, woodNames, pickStash, drainStash, takeFromStorage, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };

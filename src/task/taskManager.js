@@ -17,6 +17,7 @@ const { returnToChests } = require('./borrow');
 const { waitForTaskEnd, waitForPayout, reportResult } = require('./payout');
 const { storeAtBase } = require('./store');
 const { NEED_TOOL_EVENT } = require('./harvest');
+const { GIVE_UP_EVENT } = require('./craftCycle');
 const { checkAndSupply } = require('../mining/supplies');
 const { recentLines, recentLogLines, writeEventLog } = require('../core/logFile');
 
@@ -35,7 +36,8 @@ const state = {
     removeDeathRecovery: null,
     removeSkipWatcher: null,
     removeStuckWatcher: null,
-    stuck: null,        // 卡住了：{ key, label, progress, total, minutes, logFile }，由 handleActiveTask 跳過任務
+    removeGiveUpWatcher: null,
+    stuck: null,        // 卡住了：{ key, label, progress, total, minutes, logFile, reason? }，由 handleActiveTask 跳過任務
     abandonedKey: null  // 卡住但跳不掉的任務：任務換掉之前不再重跑步驟
 };
 
@@ -76,6 +78,7 @@ function startTaskLoop(bot) {
     state.removeSkipWatcher = installSkipWatcher(bot, isActive);
     state.removeToolWatcher = installToolWatcher(bot, isActive);
     state.removeStuckWatcher = installStuckWatcher(bot, isActive);
+    state.removeGiveUpWatcher = installGiveUpWatcher(bot, isActive);
     state.stuck = null;
     state.abandonedKey = null;
     runLoop(bot, isActive, state.notices).catch((err) => console.error('❌ [任務] 循環意外結束：', err));
@@ -96,6 +99,8 @@ function stopTaskLoop() {
     state.removeToolWatcher = null;
     if (state.removeStuckWatcher) state.removeStuckWatcher();
     state.removeStuckWatcher = null;
+    if (state.removeGiveUpWatcher) state.removeGiveUpWatcher();
+    state.removeGiveUpWatcher = null;
     state.bot = null;
     state.notices = null;
     console.log('🛑 [任務] 任務模式已停止。');
@@ -222,6 +227,31 @@ function installStuckWatcher(bot, isActive) {
     return () => clearInterval(timer);
 }
 
+/**
+ * 監聽步驟發出的「做不下去」（例如合成循環的材料合成區、倉儲都沒有了）：不用等 20 分鐘，
+ * 馬上寫一筆卡住記錄（logs/卡住/），中斷這次嘗試，交給 handleActiveTask 跳過任務。回傳移除監聽的函式。
+ */
+function installGiveUpWatcher(bot, isActive) {
+    const onGiveUp = ({ reason }) => {
+        if (!isActive() || state.stuck) return;
+        const info = readTask(bot);
+        if (!info || info.status !== 'active') return;
+        const rule = findTaskRule(getTaskRules(), info) || {};
+        state.stuck = { key: taskKey(info), label: describeTask(info), progress: info.progress, total: info.total, minutes: stuckTracker.minutes(), reason };
+        console.log(`🧊 [任務] ${state.stuck.label} 做不下去（${reason}），準備跳過`);
+        state.stuck.logFile = writeStuckLog(bot, state.stuck, rule);
+        state.restartRequested = true;
+        stopWorkers();
+    };
+    bot.on(GIVE_UP_EVENT, onGiveUp);
+    return () => bot.removeListener(GIVE_UP_EVENT, onGiveUp);
+}
+
+/** 卡住的說明：做不下去就寫原因，不然寫幾分鐘沒動。 */
+function stuckText(stuck, progress) {
+    return stuck.reason ? `做不下去（${stuck.reason}，進度 ${progress}）` : `卡住 ${stuck.minutes} 分鐘（進度停在 ${progress}）`;
+}
+
 /** 小黑窗最近的警告/錯誤（去掉重複），附在卡住回報裡。 */
 function recentProblems(limit = 2) {
     const lines = recentLines((line) => /⚠️|❌|🔍/.test(line), 20).map((line) => line.trim());
@@ -258,7 +288,7 @@ function writeStuckLog(bot, stuck, rule) {
         .join('、') || '無');
     const content = [
         `🧊 任務卡住：${stuck.label}`,
-        `進度停在 ${progress}，${stuck.minutes} 分鐘沒動`,
+        stuck.reason ? `做不下去：${stuck.reason}（進度 ${progress}）` : `進度停在 ${progress}，${stuck.minutes} 分鐘沒動`,
         `時間：${new Date().toLocaleString()}`,
         `BOT 位置：${position}　手上：${held}　${health}`,
         `身上物品：${items}`,
@@ -294,7 +324,7 @@ async function handleStuck(bot, borrowed, isActive, notices) {
     state.abandonedKey = stuck.key; // 跳過成功就換任務了；跳不掉也不再重跑
 
     if (Date.now() < state.skipBlockedUntil) {
-        notifyMaster(bot, `🧊 ${stuck.label} 卡住 ${stuck.minutes} 分鐘（進度停在 ${progress}），跳過次數用完，回家待命到任務換掉。${detail}`);
+        notifyMaster(bot, `🧊 ${stuck.label} ${stuckText(stuck, progress)}，跳過次數用完，回家待命到任務換掉。${detail}`);
     } else {
         console.log(`⏭️ [任務] 卡住，執行 /qskip：${stuck.label}`);
         bot.chat('/qskip');
@@ -303,9 +333,9 @@ async function handleStuck(bot, borrowed, isActive, notices) {
         if (!isActive()) return;
         const after = readTask(bot);
         if (after && after.status === 'active' && taskKey(after) === stuck.key) {
-            notifyMaster(bot, `🧊 ${stuck.label} 卡住 ${stuck.minutes} 分鐘（進度停在 ${progress}），/qskip 沒跳掉（次數用完？），回家待命到任務換掉。${detail}`);
+            notifyMaster(bot, `🧊 ${stuck.label} ${stuckText(stuck, progress)}，/qskip 沒跳掉（次數用完？），回家待命到任務換掉。${detail}`);
         } else {
-            notifyMaster(bot, `🧊 ${stuck.label} 卡住 ${stuck.minutes} 分鐘（進度停在 ${progress}），已 /qskip 跳過，繼續下一個任務。${detail}`);
+            notifyMaster(bot, `🧊 ${stuck.label} ${stuckText(stuck, progress)}，已 /qskip 跳過，繼續下一個任務。${detail}`);
             return;
         }
     }
