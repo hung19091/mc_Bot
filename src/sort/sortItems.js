@@ -71,7 +71,8 @@ const SORT_TIMING = {
     signEditWaitMs: 600,       // 放完告示牌等編輯畫面打開再寫字
     digTimeoutMs: 8000,
     pickupWaitMs: 3000,
-    pickupTotalMs: 15000,      // 敲掉界伏盒後最多追掉落物這麼久（會走過去好幾次）
+    pickupTotalMs: 15000,
+    reopenWaitMs: 1000,        // 箱子打不開時等這麼久再開一次      // 敲掉界伏盒後最多追掉落物這麼久（會走過去好幾次）
     maxShulkersPerTrip: 4,
     maxRoundsPerItem: 80,      // 一種物品最多來回幾次（防止卡在迴圈）
     pickaxeMinDurability: 20,  // 鎬子剩下耐久少於這個就先去裝備區換一把（敲一次界伏盒用 1）
@@ -234,9 +235,22 @@ async function walkTo(ctx, pos) {
     return bot.entity.position.distanceTo(center) <= 1.5;
 }
 
+/** 兩個物品內容一樣（界伏盒比裡面裝的東西，其他物品只看種類）。 */
+function sameContents(a, b) {
+    if (!isShulker(a.name)) return true;
+    return JSON.stringify(shulkerContents(a)) === JSON.stringify(shulkerContents(b));
+}
+
 /** 拿著 item 蹲下右鍵 ref 的 face 面放方塊（蹲著才不會打開箱子）。 */
 async function placeItem(bot, item, ref, face) {
-    if (!(await equipToHand(bot, item))) throw new Error(`沒辦法把 ${item.name} 拿到手上`);
+    let held = await equipToHand(bot, item);
+    if (!held) {
+        // 剛從箱子拿出來的東西：背包跟伺服器還沒對上（格子位置不對），對一次再找同一樣東西重拿
+        await syncInventory(bot);
+        const same = items(bot).find((it) => it.type === item.type && sameContents(it, item));
+        if (same) held = await equipToHand(bot, same);
+    }
+    if (!held) throw new Error(`沒辦法把 ${item.name} 拿到手上`);
     bot.setControlState('sneak', true);
     try {
         await sleep(150);
@@ -762,7 +776,12 @@ async function scanLayers(ctx, entry, name) {
             const broken = doubleProblem(bot, layerPos(entry, layer), partnerOf(ctx.s, layerPos(entry, layer)));
             if (broken) return { skip: `${zhName(name)} 第 ${layer + 1} 層大箱子壞了：${broken}` };
         }
-        const chest = await openChestNearby(bot, block, () => !ctx.isActive(), { navigate: false });
+        let chest = await openChestNearby(bot, block, () => !ctx.isActive(), { navigate: false });
+        if (!chest && ctx.isActive()) {
+            // 剛瞬移到箱子前，伺服器那邊的位置可能還沒跟上就點了：等一下、重新走到箱子旁邊再開一次
+            await sleep(SORT_TIMING.reopenWaitMs);
+            chest = await openChestNearby(bot, block, () => !ctx.isActive(), { navigate: true });
+        }
         if (!chest) return { skip: `${zhName(name)} 的箱子 ${posText(block.position)} 打不開` };
         try {
             const slots = chest.slots.slice(0, chest.inventoryStart);
@@ -1054,6 +1073,31 @@ async function breakAndCollectShulker(ctx, spot) {
     return null;
 }
 
+/** 身上只裝 name 的界伏盒放回 name 的箱子（有空格的那層）。放回去回傳 true。 */
+async function returnPackedBox(ctx, entry, name) {
+    if (!(await walkTo(ctx, map.frontOf(ctx.s, layerPos(entry, 0))))) return false;
+    const scan = await scanLayers(ctx, entry, name);
+    if (scan.skip) return false;
+    const layer = scan.layers.findIndex((l) => l.empty > 0);
+    if (layer < 0) return false;
+    const done = (await depositShulker(ctx, entry, layer, name)) === true;
+    if (done) console.log(`📦 [分類] ${zhName(name)} 的界伏盒放回第 ${layer + 1} 層（沒丟進佇列區）`);
+    return done;
+}
+
+/** 收尾：身上只裝一種東西的界伏盒，那種東西有箱子的就放回去（佇列區只收真的分不了的）。 */
+async function returnPackedBoxes(ctx) {
+    const { bot } = ctx;
+    const names = [...new Set(items(bot).map(packedName).filter(Boolean))];
+    for (const name of names) {
+        const entry = ctx.map.items[name];
+        if (!entry) continue;
+        for (let i = 0; i < SORT_TIMING.workSlots && shulkersWith(bot, name) > 0 && ctx.isActive(); i++) {
+            if (!(await returnPackedBox(ctx, entry, name))) break;
+        }
+    }
+}
+
 /** 把身上裝了 name 的界伏盒放進第 layer 層箱子。 */
 async function depositShulker(ctx, entry, layer, name) {
     const { bot } = ctx;
@@ -1182,7 +1226,11 @@ async function storeOneBox(ctx, entry, name) {
     if (!box) box = items(bot).find(isEmptyShulker);
     if (!box) return { need: 'shulker' };
     const filled = await fillShulker(ctx, entry, name, box);
-    if (filled.skip || filled.stop) return filled;
+    if (filled.skip || filled.stop) {
+        // 裝盒失敗：從箱子拿出來的（或身上裝好的）界伏盒放回這種物品的箱子，不要被當成雜物丟進佇列區
+        if (shulkersWith(bot, name) > 0 && ctx.isActive()) await returnPackedBox(ctx, entry, name);
+        return filled;
+    }
     return { ok: true }; // 下一步把裝好的界伏盒放回去
 }
 
@@ -1765,6 +1813,8 @@ async function finishTrip(ctx, stop) {
     await returnSupplies(ctx);
 
     console.log(`✅ [分類] 存好：${ctx.stored.join('、') || '（沒有）'}`);
+    await returnPackedBoxes(ctx);
+    if (!isActive()) return { ok: false, reason: 'cancelled' };
     const problems = [...(stop ? [stop] : []), ...ctx.skipped, ...ctx.notes];
     const queued = await leftoversToQueue(ctx);
     if (problems.length > 0 || queued.length > 0) {
