@@ -1031,6 +1031,7 @@ window.addEventListener("resize", () => { if (activeView === "income") loadIncom
 const FETCH_RECENT_KEY = "panel.fetchRecent";
 const FETCH_RECENT_MAX = 8;
 let storageItems = [];
+let fetchItemsKey = ""; // 建議清單目前的內容；沒變就不重建（清單開著時重建，Chrome 會把它關掉）
 function fetchRecent() {
   try { return JSON.parse(localStorage.getItem(FETCH_RECENT_KEY)) || []; } catch { return []; }
 }
@@ -1052,6 +1053,9 @@ function renderFetchItems() {
     el.label = mark ? `${mark} ${item.id}` : item.id;
     return el;
   };
+  const key = JSON.stringify([recent.map((item) => item.id), storageItems.map((item) => item.id + item.zh)]);
+  if (key === fetchItemsKey) return;
+  fetchItemsKey = key;
   $("fetch-items").replaceChildren(...recent.map((item) => option(item, "🕘 最近取過")), ...rest.map((item) => option(item)));
   $("fetch-input").title = storageItems.length ? `倉庫有 ${storageItems.length} 種物品，打字縮小清單` : "倉庫還沒有物品";
 }
