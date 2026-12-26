@@ -1059,16 +1059,27 @@ function renderFetchItems() {
   $("fetch-items").replaceChildren(...recent.map((item) => option(item, "🕘 最近取過")), ...rest.map((item) => option(item)));
   $("fetch-input").title = storageItems.length ? `倉庫有 ${storageItems.length} 種物品，打字縮小清單` : "倉庫還沒有物品";
 }
+let storageItemsLoadedAt = 0;
 function loadStorageItems() {
+  storageItemsLoadedAt = Date.now();
   fetch("/api/storage-items").then((res) => (res.ok ? res.json() : [])).then((list) => {
     storageItems = Array.isArray(list) ? list : [];
     renderFetchItems();
   }).catch(() => {});
 }
 loadStorageItems();
-// 點輸入框時重讀（BOT 剛存了新物品也看得到）；送出就記進「最近取過」
-// （用捕獲階段，在通用的送出處理清空輸入框之前讀到值）
-$("fetch-input").addEventListener("focus", loadStorageItems);
+// 什麼時候重讀（BOT 剛存了新物品也看得到）：清單開著時換內容 Chrome 會把它關掉，所以要在打開「之前」讀好
+// - 滑鼠移到輸入框上就讀（移過去到按下去通常有幾百毫秒，按下去時已經是新的）
+// - 用 Tab 鍵進來、而且超過 10 秒沒讀過才讀（鍵盤進來清單不會自己打開）
+// - 分頁開著、輸入框沒在用時，每分鐘在背景讀一次
+const STORAGE_ITEMS_FRESH_MS = 10000;
+const storageItemsStale = (ms) => Date.now() - storageItemsLoadedAt > ms;
+$("fetch-input").addEventListener("pointerenter", () => { if (storageItemsStale(2000)) loadStorageItems(); });
+$("fetch-input").addEventListener("focus", () => { if (storageItemsStale(STORAGE_ITEMS_FRESH_MS)) loadStorageItems(); });
+setInterval(() => {
+  if (document.visibilityState === "visible" && document.activeElement !== $("fetch-input")) loadStorageItems();
+}, 60000);
+// 送出就記進「最近取過」（用捕獲階段，在通用的送出處理清空輸入框之前讀到值）
 document.addEventListener("submit", (e) => {
   if (e.target.id === "fetch-form") rememberFetch($("fetch-input").value);
 }, true);
