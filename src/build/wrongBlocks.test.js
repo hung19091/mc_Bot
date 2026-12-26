@@ -73,7 +73,7 @@ test('reportWrongBlocks：由近到遠、私訊只列前 10 格、中文名稱',
         console.log = origLog;
     }
     assert.strictEqual(report.count, 12);
-    assert.match(report.text, /^🧱 蓋錯 12 格（全部印在小黑窗），最近的：\(11,0,0\)要音階盒是石頭、\(10,0,0\)要音階盒是石頭、/);
+    assert.match(report.text, /^🧱 蓋錯 12 格（全部印在小黑窗），最近的：\(11,0,0\)藍圖是音階盒（現在是石頭）、\(10,0,0\)藍圖是音階盒（現在是石頭）、/);
     assert.doesNotMatch(report.text, /\(1,0,0\)/); // 最遠的兩格沒列在私訊
     assert.strictEqual(logs.filter((l) => l.includes('🧱 (')).length, 12); // 小黑窗全部印
 });
@@ -85,7 +85,7 @@ test('reportWrongBlocks：沒有蓋錯；中繼器方向的格式', () => {
     try {
         assert.strictEqual(wrongBlocks.reportWrongBlocks(fakeBot({}), bp).text, '🧱 沒有蓋錯的格子。');
         const text = wrongBlocks.reportWrongBlocks(fakeBot({ '1,0,0': repeater('west') }), bp).text;
-        assert.match(text, /\(1,0,0\)中繼器朝西要朝東/);
+        assert.match(text, /\(1,0,0\)藍圖是中繼器朝東（現在朝西）/);
     } finally {
         console.log = origLog;
     }
@@ -109,7 +109,7 @@ test('bp wrong／bp 錯：在工地回座標；不在工地、建築模式又在
         const replies = [];
         const hooks = { reply: (t) => replies.push(t), stopOtherModes: () => { throw new Error('不該停其他模式'); } };
         await handleBuildCommand(fakeBot({ '1,0,0': { name: 'dirt' } }), 'wrong', hooks);
-        assert.match(replies.pop(), /蓋錯 1 格，最近的：\(1,0,0\)要玻璃是泥土/);
+        assert.match(replies.pop(), /蓋錯 1 格，最近的：\(1,0,0\)藍圖是玻璃（現在是泥土）/);
         buildMode.isBuildRunning = () => true;
         await handleBuildCommand(fakeBot({}, { position: new Vec3(900, 64, 0) }), '錯', hooks);
         assert.match(replies.pop(), /離藍圖 \d+ 格.*建築模式進行中/);
@@ -137,7 +137,7 @@ test('surveyShortage：每種方塊還缺幾個（還沒蓋＋蓋錯），不限
     ]);
 });
 
-test('describeShortage：多的排前面、BOT 不會放的加 🙋；太長分成好幾則，超過則數就說還有幾種；全部小黑窗都印', () => {
+test('describeShortage：多的排前面、BOT 不會放的後面寫「要你蓋」；太長分成好幾則，超過則數就說還有幾種；全部小黑窗都印', () => {
     const logs = [];
     const origLog = console.log;
     console.log = (text) => logs.push(text);
@@ -146,7 +146,7 @@ test('describeShortage：多的排前面、BOT 不會放的加 🙋；太長分�
             { block: 'cobblestone', missing: 10, wrong: 2, buildable: true },
             { block: 'oak_wall_sign', missing: 3, wrong: 0, buildable: false }
         ];
-        assert.deepStrictEqual(wrongBlocks.describeShortage({ list, unloaded: 0 }), ['📋 還缺 2 種、共 15 個（🙋 BOT 不會放）：鵝卵石 12（蓋錯 2）、🙋oak_wall_sign 3']);
+        assert.deepStrictEqual(wrongBlocks.describeShortage({ list, unloaded: 0 }), ['📋 還缺 2 種、共 15 個：鵝卵石 12（蓋錯 2）、oak_wall_sign 3（要你蓋）']);
         assert.deepStrictEqual(wrongBlocks.describeShortage({ list: [], unloaded: 4 }), ['📋 藍圖的方塊都蓋好了，不用補貨（另有 4 格沒載入，沒算到）。']);
 
         const many = Array.from({ length: 30 }, (_, i) => ({ block: `block_number_${i}`, missing: 30 - i, wrong: 0, buildable: false }));
@@ -156,7 +156,7 @@ test('describeShortage：多的排前面、BOT 不會放的加 🙋；太長分�
         assert.ok(messages.every((m) => m.length <= 140));
         assert.match(messages[1], /^📋 （續）/);
         assert.match(messages[1], /…還有 \d+ 種（看小黑窗）$/);
-        assert.strictEqual(logs.filter((l) => l.includes('📋 🙋')).length, 30);
+        assert.strictEqual(logs.filter((l) => l.includes('🙋 BOT 不會放')).length, 30);
     } finally {
         console.log = origLog;
     }

@@ -63,18 +63,18 @@ function sortByDistance(bot, wrong) {
 
 const posText = (pos) => `(${pos.x},${pos.y},${pos.z})`;
 
-/** 私訊用的短格式：(1,2,3)要音階盒是石頭、(4,5,6)中繼器朝北要朝東 */
+/** 私訊用的短格式：(1,2,3)藍圖是音階盒（現在是石頭）、(4,5,6)藍圖是中繼器朝東（現在朝北） */
 function shortText(w) {
-    if (w.state) return `${posText(w.pos)}${displayName(w.want)} ${w.state.key} 是 ${w.state.now} 要 ${w.state.want}`;
-    if (w.facing) return `${posText(w.pos)}${displayName(w.want)}朝${FACING_NAMES[w.facing.now] || w.facing.now}要朝${FACING_NAMES[w.facing.want] || w.facing.want}`;
-    return `${posText(w.pos)}要${displayName(w.want)}是${displayName(w.current)}`;
+    if (w.state) return `${posText(w.pos)}藍圖是${displayName(w.want)} ${w.state.key}=${w.state.want}（現在是 ${w.state.now}）`;
+    if (w.facing) return `${posText(w.pos)}藍圖是${displayName(w.want)}朝${FACING_NAMES[w.facing.want] || w.facing.want}（現在朝${FACING_NAMES[w.facing.now] || w.facing.now}）`;
+    return `${posText(w.pos)}藍圖是${displayName(w.want)}（現在是${displayName(w.current)}）`;
 }
 
 /** 小黑窗用的完整格式。 */
 function longText(w) {
-    if (w.state) return `${posText(w.pos)}：${displayName(w.want)} ${w.state.key} 是 ${w.state.now}，要 ${w.state.want}`;
-    if (w.facing) return `${posText(w.pos)}：${displayName(w.want)}方向是 ${w.facing.now}，要 ${w.facing.want}`;
-    return `${posText(w.pos)}：要 ${displayName(w.want)}（${w.want}），現在是 ${displayName(w.current)}（${w.current}）`;
+    if (w.state) return `${posText(w.pos)}：藍圖是 ${displayName(w.want)} ${w.state.key}=${w.state.want}（現在是 ${w.state.now}）`;
+    if (w.facing) return `${posText(w.pos)}：藍圖是 ${displayName(w.want)} 朝 ${w.facing.want}（現在朝 ${w.facing.now}）`;
+    return `${posText(w.pos)}：藍圖是 ${displayName(w.want)} ${w.want}（現在是 ${displayName(w.current)} ${w.current}）`;
 }
 
 /**
@@ -123,10 +123,10 @@ function surveyShortage(bot, bp) {
     return { list, unloaded };
 }
 
-/** 一種方塊的短格式：鵝卵石 12、音階盒 7（蓋錯 6）；BOT 不會放的加 🙋 */
+/** 一種方塊的短格式：鵝卵石 12、音階盒 7（蓋錯 6）；BOT 不會放的後面寫「要你蓋」（遊戲聊天顯示不出 emoji，也不會被看成整串都不會放） */
 function shortageItemText(e) {
-    const wrongText = e.wrong > 0 ? `（蓋錯 ${e.wrong}）` : '';
-    return `${e.buildable ? '' : '🙋'}${displayName(e.block)} ${e.missing + e.wrong}${wrongText}`;
+    const notes = [e.wrong > 0 ? `蓋錯 ${e.wrong}` : '', e.buildable ? '' : '要你蓋'].filter(Boolean);
+    return `${displayName(e.block)} ${e.missing + e.wrong}${notes.length ? `（${notes.join('，')}）` : ''}`;
 }
 
 /**
@@ -140,13 +140,12 @@ function describeShortage({ list, unloaded }, { maxChars = 200, maxMessages = 3 
         return [`📋 藍圖的方塊都蓋好了，不用補貨${unloadedText}。`];
     }
     const count = list.reduce((sum, e) => sum + e.missing + e.wrong, 0);
-    console.log(`📋 [建築] bp check：還缺 ${list.length} 種、共 ${count} 個${unloadedText}（🙋 = BOT 不會放，要你蓋）：`);
+    console.log(`📋 [建築] bp check：還缺 ${list.length} 種、共 ${count} 個${unloadedText}：`);
     for (const e of list) {
-        console.log(`  📋 ${e.buildable ? '' : '🙋 '}${displayName(e.block)}（${e.block}）：缺 ${e.missing + e.wrong}｜還沒蓋 ${e.missing}、蓋錯 ${e.wrong}`);
+        console.log(`  📋 ${displayName(e.block)}（${e.block}）：缺 ${e.missing + e.wrong}｜還沒蓋 ${e.missing}、蓋錯 ${e.wrong}${e.buildable ? '' : '｜🙋 BOT 不會放，要你蓋'}`);
     }
     const messages = [];
-    const legend = list.some((e) => !e.buildable) ? '（🙋 BOT 不會放）' : '';
-    let current = `📋 還缺 ${list.length} 種、共 ${count} 個${unloadedText}${legend}：`;
+    let current = `📋 還缺 ${list.length} 種、共 ${count} 個${unloadedText}：`;
     let rest = list.length;
     for (const e of list) {
         const item = shortageItemText(e);

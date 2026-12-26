@@ -99,7 +99,7 @@ test('現場比對：對的、方向／形狀不對、可以放、撐它的方�
         // bp wrong 也會列出形狀不對的
         const wrong = wrongBlocks.surveyWrongBlocks(bot, bp).wrong;
         assert.strictEqual(wrong.length, 2);
-        assert.match(wrongBlocks.shortText(wrong.find((w) => w.state)), /\(1,1,0\)鐵軌 shape 是 north_south 要 east_west/);
+        assert.match(wrongBlocks.shortText(wrong.find((w) => w.state)), /\(1,1,0\)藍圖是鐵軌 shape=east_west（現在是 north_south）/);
     } finally {
         bot.close();
     }
