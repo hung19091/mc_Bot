@@ -802,3 +802,46 @@ test('syncWithSigns：兩台電腦各自加了箱子——照告示牌對齊清�
     assert.strictEqual(result.duplicates.length, 1);
     assert.match(result.duplicates[0], /鵝卵石 有兩個箱子：第 0 格和第 3 格/);
 });
+
+test('drainStash：存完再看暫存區，還有東西就一批一批拿出來分類（背包留 4 格），BOT 自己的牛排不拿；空的話這趟不再開', async () => {
+    const stashItems = [...Array.from({ length: 10 }, (_, i) => ({ name: i < 6 ? 'cobblestone' : 'dirt', count: 64, type: i < 6 ? 1 : 2 })), { name: 'cooked_beef', count: 20, type: 3 }];
+    const bag = [];
+    const BAG_SIZE = 11; // 背包空格 11：一次拿 7 疊，留 4 格
+    const bot = { inventory: { items: () => bag, emptySlotCount: () => BAG_SIZE - bag.length }, blockAt: (pos) => ({ name: 'chest', position: pos }) };
+    const sorted = [];
+    let opened = 0;
+    const saved = { ...sorter.deps };
+    Object.assign(sorter.deps, {
+        chestTransaction: async (b, block, { work }) => {
+            opened += 1;
+            const chest = {
+                inventoryStart: 27,
+                inventoryEnd: 27 + BAG_SIZE,
+                get slots() { return [...Array.from({ length: 27 }, (_, i) => stashItems[i] || null), ...Array.from({ length: BAG_SIZE }, (_, i) => bag[i] || null)]; }
+            };
+            await work(chest);
+            return { ok: true };
+        },
+        shiftClick: async (b, slot) => { bag.push(stashItems.splice(slot, 1, null)[0]); },
+        syncInventory: async () => {},
+        sortNames: async (ctx, names) => { sorted.push(names); bag.splice(0, bag.length); return null; }
+    });
+    // shiftClick 拿走後留 null，下一批重新整理
+    const realTransaction = sorter.deps.chestTransaction;
+    sorter.deps.chestTransaction = async (...args) => { for (let i = stashItems.length - 1; i >= 0; i--) if (!stashItems[i]) stashItems.splice(i, 1); return realTransaction(...args); };
+    const ctx = { bot, s: { SUPPLY: { stash: '暫存區' } }, places: { stash: new Vec3(1, 2, 3) }, isActive: () => true };
+    try {
+        assert.strictEqual(await sorter.drainStash(ctx), null);
+        assert.strictEqual(sorted.length, 2);
+        assert.deepStrictEqual(sorted[0], ['cobblestone', 'dirt']);
+        assert.deepStrictEqual(sorted[1], ['dirt']);
+        assert.deepStrictEqual(stashItems.filter(Boolean).map((it) => it.name), ['cooked_beef']);
+        assert.strictEqual(ctx.stashEmpty, true);
+        const before = opened;
+        assert.strictEqual(await sorter.drainStash(ctx), null);
+        assert.strictEqual(opened, before); // 這趟已經清空過，不再開
+        assert.strictEqual(await sorter.drainStash({ ...ctx, stashEmpty: false, places: {} }), null); // 沒有暫存區（只有原木箱）不清
+    } finally {
+        Object.assign(sorter.deps, saved);
+    }
+});

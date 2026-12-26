@@ -61,6 +61,7 @@ const SORT_DEFAULTS = {
 
 const SORT_TIMING = {
     signSearchDistance: 24,
+    stashDrainRounds: 20,      // 暫存區箱子還有東西時，最多拿幾批出來分類
     signSearchCount: 1024,     // 倉儲區告示牌很多（每格一塊，16×17 格就超過 256），要多找一些才找得到門口的
     walkTimeoutMs: 20000,
     clickPauseMs: 250,
@@ -400,7 +401,8 @@ async function craftFromPlanks(ctx, product, crafts, planksEach) {
 }
 
 // 測試換得掉的部分（開箱、開工作台）
-const deps = { takeFromWoodBox, craftAtTable, returnWood: (ctx) => returnWood(ctx), placeItem: (...args) => placeItem(...args), syncInventory: (bot) => syncInventory(bot), lagCheckMs: 1500 };
+const deps = { takeFromWoodBox, craftAtTable, returnWood: (ctx) => returnWood(ctx), placeItem: (...args) => placeItem(...args), syncInventory: (bot) => syncInventory(bot), lagCheckMs: 1500,
+    chestTransaction: (...args) => runChestTransaction(...args), shiftClick: (...args) => shiftClick(...args), sortNames: (...args) => sortNames(...args) };
 
 /** 記下補給過程中木頭材料多了多少（拿的、做的），做完只把這些放回原木箱，身上本來要分類的不動。 */
 async function trackWood(ctx, work) {
@@ -526,10 +528,18 @@ async function stashForRoom(ctx) {
     if (picked.length === 0) return [];
     const names = new Set(picked.map((g) => g.name));
     const put = await putAllInto(ctx, target, (it) => names.has(it.name), '分類暫放');
+    if (put > 0) ctx.stashEmpty = false;
     const stashed = picked.filter((g) => countOf(bot, g.name) < g.count).map((g) => ({ name: g.name, count: g.count - countOf(bot, g.name) }));
     if (put > 0) console.log(`📦 [分類] 背包太滿，先把 ${stashed.map((g) => `${zhName(g.name)}×${g.count}`).join('、')} 暫放進「${stashLabel(ctx)}」箱子，其他分類完再拿回來`);
     if (bot.inventory.emptySlotCount() < SORT_TIMING.workSlots) console.log(`⚠️ [分類] 「${stashLabel(ctx)}」箱子放不下了，背包還是只有 ${bot.inventory.emptySlotCount()} 格空的`);
     return stashed;
+}
+
+/** 身上每種物品幾個：Map(name → count)。 */
+function itemTotals(bot) {
+    const totals = new Map();
+    for (const it of items(bot)) totals.set(it.name, (totals.get(it.name) || 0) + it.count);
+    return totals;
 }
 
 /** 暫放到哪：有「暫存區」箱子放那裡，沒有放原木箱。 */
@@ -1464,7 +1474,68 @@ async function sortCarried(ctx) {
         // 分類停下來了：暫放的還是拿回身上（之後照舊回基地存倉）
         await takeBackStash(ctx, stashed);
     }
+    if (!stop && isActive()) stop = await drainStash(ctx);
     return isActive() ? stop : 'cancelled';
+}
+
+/**
+ * 存完身上的再看一次「暫存區」箱子：還有東西（以前分類停在半路、背包太滿沒拿回來）就一批一批拿出來分類
+ * （背包留 workSlots 格），直到拿空或分類停下。只看專用的暫存區（原木箱本來就放木頭，不清）。
+ * BOT 自己要用的（工具、牛排）不拿；拿出來分不了的（混裝界伏盒）收尾時放進佇列區。
+ * @returns {Promise<string|null>} 停下來的原因
+ */
+async function drainStash(ctx) {
+    const { bot } = ctx;
+    const pos = ctx.places.stash;
+    if (!pos || ctx.stashEmpty) return null;
+    const label = ctx.s.SUPPLY.stash;
+    for (let round = 0; round < SORT_TIMING.stashDrainRounds; round++) {
+        if (!ctx.isActive()) return 'cancelled';
+        const before = itemTotals(bot);
+        let left = 0;
+        await deps.chestTransaction(bot, bot.blockAt(pos), {
+            label: '分類清暫存區',
+            isCancelled: () => !ctx.isActive(),
+            isDone: () => true,
+            work: async (chest) => {
+                const slots = chest.slots.slice(0, chest.inventoryStart)
+                    .map((it, slot) => (it && !isProtectedItem(it.name) ? slot : -1)).filter((slot) => slot >= 0);
+                left = slots.length;
+                for (const slot of slots) {
+                    if (windowFree(chest) <= SORT_TIMING.workSlots || !ctx.isActive()) break;
+                    await deps.shiftClick(bot, slot);
+                    left -= 1;
+                }
+                return undefined;
+            }
+        });
+        await deps.syncInventory(bot);
+        // 多出來的：散裝照名稱；多了界伏盒的話，身上只裝一種的界伏盒都一起分類（分不了的混裝留給佇列區）
+        const after = itemTotals(bot);
+        const gained = (name) => (after.get(name) || 0) > (before.get(name) || 0);
+        const took = new Map();
+        for (const it of items(bot)) {
+            if (isSortable(it) && gained(it.name)) took.set(it.name, true);
+            const packed = packedName(it);
+            if (packed && gained(it.name)) took.set(packed, true);
+        }
+        if (round === 0 && left === 0 && took.size === 0) {
+            ctx.stashEmpty = true;
+            return null;
+        }
+        if (took.size === 0) {
+            if (left > 0) console.log(`⚠️ [分類] 「${label}」箱子還有 ${left} 格拿不出來（背包只剩 ${bot.inventory.emptySlotCount()} 格空的）`);
+            return null;
+        }
+        console.log(`🧹 [分類] 「${label}」箱子還有東西，拿出來分類：${[...took.keys()].map(zhName).join('、')}${left > 0 ? `（還剩 ${left} 格，下一批）` : ''}`);
+        const stop = await deps.sortNames(ctx, [...took.keys()]);
+        if (stop) return stop;
+        if (left === 0) {
+            ctx.stashEmpty = true;
+            return null;
+        }
+    }
+    return null;
 }
 
 /** 分不完要送去佇列區的：要分類的散裝、只裝一種的界伏盒、混裝的界伏盒（BOT 自己要用的、借來的不算）。 */
@@ -1883,4 +1954,4 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 
 module.exports = {
     setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, rebuildFromSigns, syncWithSigns, autoSetup, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
-    woodNeed, woodNames, pickStash, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
+    woodNeed, woodNames, pickStash, drainStash, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
