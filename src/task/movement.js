@@ -3,7 +3,7 @@ const { Vec3 } = require('vec3');
 const { goals: { GoalBlock, GoalNear }, Movements } = require('mineflayer-pathfinder');
 const { withTimeout, haltBot, errorMessage, fromMinecraftAngles } = require('../core/utils');
 const { TASK_CONFIG, positionText } = require('./shared');
-const { TaskMovements, jumpBoostLevel } = require('./pathMoves');
+const { TaskMovements, jumpBoostLevel, JUMP_CONFIG } = require('./pathMoves');
 const { canFly, flyTo, FLIGHT_CONFIG } = require('./flight');
 
 async function goToBlock(bot, [x, y, z], isActive) {
@@ -28,13 +28,22 @@ async function goToBlock(bot, [x, y, z], isActive) {
 
     // ① 先把整條路線算完再走。pathfinder 預設「邊算邊走」：還沒算出路線時會先往
     //    「直線距離最接近目標的點」走，目標其實到不了的話，那個點就是牆邊，於是一直撞牆。
-    const exact = await planAndWalk(bot, new GoalBlock(x, y, z), isActive);
+    let exact = await planAndWalk(bot, new GoalBlock(x, y, z), isActive);
     if (!isActive()) return;
+    // 有跳躍提升 II 時路線會用「往上跳 2 格」的捷徑（走到一半才拿到效果也會改走捷徑），實際跳不上去就卡住：
+    // 改用一般走法（不跳 2 格）重算一次，通常繞一下就到了
+    let noJump2 = false;
+    if (!exact.ok && exact.planned && jumpBoostLevel(bot) >= JUMP_CONFIG.minLevelForTwoBlocks) {
+        noJump2 = true;
+        console.log(`🚶 [任務步驟] 照路線走卡住了（${exact.reason}），可能是「跳 2 格」的捷徑跳不上去，改用不跳 2 格的路線重算`);
+        exact = await planAndWalk(bot, new GoalBlock(x, y, z), isActive, { noJump2 });
+        if (!isActive()) return;
+    }
 
     if (!exact.ok) {
         // ② 目標格本身算不出來（例如踏板、裝置旁邊、樓梯上有天花板）：先走到旁邊 2 格內，最後一小段直走
         console.log(`🚶 [任務步驟] 算不出站到那一格的路線（${exact.reason}），改走到旁邊 ${TASK_CONFIG.nearRange} 格內`);
-        const near = await planAndWalk(bot, new GoalNear(x, y, z, TASK_CONFIG.nearRange), isActive);
+        const near = await planAndWalk(bot, new GoalNear(x, y, z, TASK_CONFIG.nearRange), isActive, { noJump2 });
         if (!isActive()) return;
         // 照路線走卻卡住了，但人已經在目標附近：交給下面的直走（被擋會按住跳躍，有跳躍提升就跳得上 2 格）
         const closeEnough = !near.ok && horizontalDistance(bot, x, z) <= TASK_CONFIG.straightWalkMaxDistance;
@@ -107,8 +116,9 @@ function movementInfo(bot, x, y, z) {
         + `；目標這排 (${x}, ${z})：${column(x, z)}`;
 }
 
-function createMovements(bot) {
-    const movements = new TaskMovements(bot); // 有跳躍提升 II 時會規劃往上跳 2 格
+function createMovements(bot, { noJump2 = false } = {}) {
+    const movements = new TaskMovements(bot); // 有跳躍提升 II 時會規劃往上跳 2 格（noJump2 就不跳）
+    movements.allowJumpUp2 = !noJump2;
     movements.canDig = false;
     movements.allow1by1towers = false;
     movements.scafoldingBlocks = [];
@@ -119,12 +129,13 @@ function createMovements(bot) {
 /**
  * 先算出完整路線（不移動），算得出來才交給 pathfinder 走。
  * 計算分很多小段，每段之間讓出事件迴圈，避免卡住連線（保持連線的封包要能照常收送）。
- * @param {{thinkTimeoutMs?: number}} [options] thinkTimeoutMs：最多算多久（預設 gotoThinkTimeoutMs）
+ * @param {{thinkTimeoutMs?: number, noJump2?: boolean}} [options] thinkTimeoutMs：最多算多久（預設 gotoThinkTimeoutMs）；
+ *   noJump2：不規劃「往上跳 2 格」
  * @returns {Promise<{ok: boolean, planned?: boolean, reason?: string, closest?: string}>}
  *   planned：路線有算出來（false 代表連路線都沒有，還沒開始走）
  */
-async function planAndWalk(bot, goal, isActive, { thinkTimeoutMs = TASK_CONFIG.gotoThinkTimeoutMs } = {}) {
-    const movements = createMovements(bot);
+async function planAndWalk(bot, goal, isActive, { thinkTimeoutMs = TASK_CONFIG.gotoThinkTimeoutMs, noJump2 = false } = {}) {
+    const movements = createMovements(bot, { noJump2 });
     bot.pathfinder.setMovements(movements);
     const previousThinkTimeout = bot.pathfinder.thinkTimeout;
     try {

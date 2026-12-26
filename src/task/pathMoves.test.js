@@ -46,3 +46,19 @@ test('1 格高的台階不用新的跳法（交給原本的跳 1 格）', () => 
     movementsWith([[1, 0, 0]], 2).getMoveJumpUp2({ x: 0, y: 0, z: 0, remainingBlocks: 0 }, { x: 1, z: 0 }, neighbors);
     assert.deepStrictEqual(neighbors, []);
 });
+
+test('allowJumpUp2 = false：就算有跳躍提升 II 也不規劃跳 2 格（照那種路線走卡住時改用一般走法重算）', () => {
+    const { Movements } = require('mineflayer-pathfinder');
+    const saved = Movements.prototype.getNeighbors;
+    Movements.prototype.getNeighbors = () => [];
+    try {
+        const on = movementsWith(WALL, 2);
+        on.allowJumpUp2 = true;
+        assert.strictEqual(on.getNeighbors({ x: 0, y: 0, z: 0, remainingBlocks: 0 }).length, 1);
+        const off = movementsWith(WALL, 2);
+        off.allowJumpUp2 = false;
+        assert.strictEqual(off.getNeighbors({ x: 0, y: 0, z: 0, remainingBlocks: 0 }).length, 0);
+    } finally {
+        Movements.prototype.getNeighbors = saved;
+    }
+});

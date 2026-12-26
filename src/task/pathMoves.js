@@ -21,9 +21,15 @@ function jumpBoostLevel(bot) {
 }
 
 class TaskMovements extends Movements {
+    constructor(bot, ...rest) {
+        super(bot, ...rest);
+        // false：不規劃「往上跳 2 格」（照那種路線走卻卡住時，改用一般走法重算）
+        this.allowJumpUp2 = true;
+    }
+
     getNeighbors(node) {
         const neighbors = super.getNeighbors(node);
-        if (jumpBoostLevel(this.bot) >= JUMP_CONFIG.minLevelForTwoBlocks) {
+        if (this.allowJumpUp2 && jumpBoostLevel(this.bot) >= JUMP_CONFIG.minLevelForTwoBlocks) {
             for (const dir of CARDINAL_DIRECTIONS) this.getMoveJumpUp2(node, dir, neighbors);
         }
         return neighbors;
