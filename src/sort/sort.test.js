@@ -1043,3 +1043,8 @@ test('placeSign：伺服器拒絕放告示牌（剛瞬移過來）就等一下�
     assert.match(bot.written, /smooth_basalt/);
     assert.deepStrictEqual(ctx.notes, ['別的狀況']);
 });
+
+test('isSortable：伺服器換過的新版物品（張開的擬目花顯示成火把花）不分類，真的火把花照常', () => {
+    assert.strictEqual(sorter.isSortable({ name: 'torchflower', count: 22, customName: '{"text":"1.21.4 Open Eyeblossom"}' }), false);
+    assert.strictEqual(sorter.isSortable({ name: 'torchflower', count: 28 }), true);
+});

@@ -20,6 +20,7 @@ const config = require('../../config');
 const { goals } = require('mineflayer-pathfinder');
 const { Vec3 } = require('vec3');
 const { getSignText, findSignChest, openChestNearby, runChestTransaction } = require('../mining/signChest');
+const { isViaItem, viaLabel } = require('../core/viaItems');
 const { moveOffhandToInventory } = require('../mining/storage');
 const { isProtectedItem } = require('../core/items');
 const { zhName } = require('../core/itemNames');
@@ -129,8 +130,13 @@ const isSignItem = (name) => /_sign$/.test(name) && !/hanging/.test(name);
 const isJunk = (item) => JUNK_PATTERN.test(item.name) && !isProtectedItem(item.name);
 /** 補給品：儲物箱、告示牌、空界伏盒（做完放回門口，不分類）。 */
 const supplyKind = (item) => (item.name === 'chest' ? 'chest' : isSignItem(item.name) ? 'sign' : isEmptyShulker(item) ? 'shulker' : null);
-/** 要分類的：不是 BOT 自己要用的、不是廢裝、不是補給品、不是界伏盒。 */
-const isSortable = (item) => !isProtectedItem(item.name) && !isJunk(item) && !supplyKind(item) && !isShulker(item.name);
+/**
+ * 要分類的：不是 BOT 自己要用的、不是廢裝、不是補給品、不是界伏盒，也不是伺服器換過的新版物品
+ * （例如張開的擬目花，BOT 看到的是火把花，分不出來，放進佇列區不分類）。
+ */
+const isSortable = (item) => !isProtectedItem(item.name) && !isJunk(item) && !supplyKind(item) && !isShulker(item.name) && !isViaItem(item);
+/** 背包裡真的是 name 這種物品（伺服器換過、只是長得像 name 的新物品不算）。 */
+const sameItem = (it, name) => Boolean(it) && it.name === name && !isViaItem(it);
 
 const items = (bot) => bot.inventory.items();
 const countOf = (bot, name) => items(bot).filter((it) => it.name === name).reduce((sum, it) => sum + it.count, 0);
@@ -991,7 +997,7 @@ async function fillShulker(ctx, entry, name, shulkerItem) {
             const size = stackSize(bot, name);
             const inBox = box.slots.slice(0, SHULKER_SLOTS);
             let room = inBox.reduce((sum, it) => sum + (!it ? size : it.name === name ? size - it.count : 0), 0);
-            for (const slot of windowInventorySlots(box, (it) => it.name === name)) {
+            for (const slot of windowInventorySlots(box, (it) => sameItem(it, name))) {
                 if (room <= 0 || !ctx.isActive()) break;
                 const count = box.slots[slot].count;
                 await shiftClick(bot, slot);
@@ -1402,7 +1408,7 @@ async function depositLoose(ctx, entry, layer, name, keepFree) {
         isCancelled: () => !ctx.isActive(),
         isDone: () => true,
         work: async (chest) => {
-            for (const slot of windowInventorySlots(chest, (it) => it.name === name)) {
+            for (const slot of windowInventorySlots(chest, (it) => sameItem(it, name))) {
                 if (chestFree(chest) <= keepFree || !ctx.isActive()) break;
                 await shiftClick(bot, slot);
             }
@@ -1727,7 +1733,7 @@ async function craftFromStorage(bot, product, count, isActive, { keepFree = 3 } 
 async function sortInventory(bot, isActive) {
     return withTrip(bot, isActive, async (ctx) => {
         await moveOffhandToInventory(bot);
-        if (!items(bot).some((it) => isSortable(it) || isJunk(it) || packedName(it) || isMixedShulker(it))) {
+        if (!items(bot).some((it) => isSortable(it) || isJunk(it) || packedName(it) || isMixedShulker(it) || isViaItem(it))) {
             console.log('ℹ️ [分類] 身上沒有要分類的東西');
             return { ok: true };
         }
@@ -2126,7 +2132,7 @@ async function drainStash(ctx) {
 }
 
 /** 分不完要送去佇列區的：要分類的散裝、只裝一種的界伏盒、混裝的界伏盒（BOT 自己要用的、借來的不算）。 */
-const isLeftover = (it) => isSortable(it) || Boolean(packedName(it)) || isMixedShulker(it);
+const isLeftover = (it) => isSortable(it) || Boolean(packedName(it)) || isMixedShulker(it) || isViaItem(it);
 
 /**
  * 收尾：補給放回門口；分不完的（混裝界伏盒、箱子滿了存不下、任何失敗留下的）放進佇列區，不回基地；
@@ -2168,6 +2174,8 @@ async function leftoversToQueue(ctx) {
     if (queues.length === 0 || !items(bot).some(isLeftover)) return [];
     const before = new Map();
     const beforeItems = snapshot(bot);
+    const via = items(bot).filter(isViaItem);
+    if (via.length > 0) console.log(`❓ [分類] 伺服器換過的新版物品分不出來，放進佇列區不分類：${via.map((it) => `${viaLabel(it)}×${it.count}`).join('、')}`);
     for (const it of items(bot).filter(isLeftover)) before.set(it.name, (before.get(it.name) || 0) + it.count);
     for (const pos of queues) {
         if (!ctx.isActive() || !items(bot).some(isLeftover)) break;
@@ -2268,8 +2276,9 @@ async function takeFromQueue(ctx, queues) {
             work: async (chest) => {
                 const inChest = chest.slots.slice(0, chest.inventoryStart);
                 ctx.queueKept = ctx.queueKept || new Set();
-                inChest.forEach((it) => { if (it && isProtectedItem(it.name)) ctx.queueKept.add(it.name); });
-                const slots = inChest.map((it, slot) => (it && !isProtectedItem(it.name) ? slot : -1)).filter((slot) => slot >= 0);
+                // 伺服器換過的新版物品也留在佇列區：拿出來也分不了，只會來回搬
+                inChest.forEach((it) => { if (it && isProtectedItem(it.name)) ctx.queueKept.add(it.name); else if (it && isViaItem(it)) ctx.queueKept.add(viaLabel(it)); });
+                const slots = inChest.map((it, slot) => (it && !isProtectedItem(it.name) && !isViaItem(it) ? slot : -1)).filter((slot) => slot >= 0);
                 for (const slot of slots) {
                     if (windowFree(chest) <= SORT_TIMING.workSlots || !ctx.isActive()) break;
                     await shiftClick(bot, slot);
