@@ -207,6 +207,26 @@ test('blinkTo：一 tick 最多 8 格分段到；伺服器拉回就失敗、記�
     blink.blinkState.rejected = false;
 });
 
+test('blinkTo：伺服器有送位置校正才算拉回（說第幾步、被放到哪）；伺服器沒說話、只是沒停在目標不算拉回', async () => {
+    const bad = blinkBot({}, 2);
+    const pulled = await blink.blinkTo(bad, new Vec3(116.5, 40, 199.5));
+    bad.stop();
+    assert.ok(pulled.rejected);
+    assert.match(pulled.reason, /第 2\/2 步伺服器把位置改成 \(100\.5, 40\.0, 199\.5\)/);
+
+    const pushed = blinkBot();
+    const target = new Vec3(116.5, 40, 199.5);
+    const setter = Object.getOwnPropertyDescriptor(pushed.entity, 'position').set;
+    Object.defineProperty(pushed.entity, 'position', {
+        get: Object.getOwnPropertyDescriptor(pushed.entity, 'position').get,
+        set: (value) => setter(value.equals(target) ? new Vec3(116.5, 40, 198.5) : value) // 到了被推開一格
+    });
+    const result = await blink.blinkTo(pushed, target);
+    pushed.stop();
+    assert.ok(!result.ok && !result.rejected);
+    assert.match(result.reason, /沒停在目標（伺服器沒拉回）.*差 1\.0 格/);
+});
+
 test('blinkAlongPoints：沿路線跳到最遠能直接到的點；遇到牆角轉彎分兩段跳', async () => {
     blink.blinkState.rejected = false;
     // 從 (100.5, 40, 199.5) 往東 6 格再往南 6 格；(106,*,199) 東邊是牆，轉角那格 (106,40,199) 本身是空的

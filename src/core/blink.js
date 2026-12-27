@@ -140,22 +140,32 @@ async function blinkTo(bot, to) {
     const from = bot.entity.position.clone();
     const problem = blinkProblem(bot, from, to);
     if (problem) return { ok: false, reason: problem };
-    let pulledBack = false;
-    const onForcedMove = () => { pulledBack = true; };
+    // 伺服器送來位置校正（forcedMove）才是真的被拉回；記下是第幾步、被放到哪裡
+    let pulledBack = null;
+    let step = 0;
+    const steps = Math.max(1, Math.ceil(from.distanceTo(to) / BLINK_CONFIG.stepBlocks));
+    const onForcedMove = () => { if (!pulledBack) pulledBack = { at: bot.entity.position.clone(), step }; };
     bot.on('forcedMove', onForcedMove);
     try {
-        const steps = Math.max(1, Math.ceil(from.distanceTo(to) / BLINK_CONFIG.stepBlocks));
         for (let i = 1; i <= steps && !pulledBack; i++) {
+            step = i;
             bot.entity.velocity.set(0, 0, 0);
             bot.entity.position = from.plus(to.minus(from).scaled(i / steps));
             await nextTick(bot);
         }
+        step = steps + 1; // 已經到了、在等伺服器有沒有意見
         for (let i = 0; i < BLINK_CONFIG.settleTicks && !pulledBack; i++) await nextTick(bot);
     } finally {
         bot.removeListener('forcedMove', onForcedMove);
     }
-    if (pulledBack || bot.entity.position.distanceTo(to) > 0.5) {
-        return { ok: false, rejected: true, reason: `伺服器把 BOT 拉回去了（現在在 ${fmt(bot.entity.position)}）` };
+    if (pulledBack) {
+        const when = pulledBack.step > steps ? '到了之後' : `第 ${pulledBack.step}/${steps} 步`;
+        return { ok: false, rejected: true, reason: `伺服器把 BOT 拉回去了：${fmt(from)} 要去 ${fmt(to)}，${when}伺服器把位置改成 ${fmt(pulledBack.at)}` };
+    }
+    const off = bot.entity.position.distanceTo(to);
+    if (off > 0.5) {
+        // 伺服器沒說話，是 BOT 自己沒停在目標（被方塊或實體推開、掉下去、跳起來）：不算被拉回，改用走的
+        return { ok: false, reason: `瞬移後沒停在目標（伺服器沒拉回）：${fmt(from)} 要去 ${fmt(to)}，停在 ${fmt(bot.entity.position)}，差 ${off.toFixed(1)} 格` };
     }
     return { ok: true };
 }
@@ -192,7 +202,7 @@ async function blinkAlongPoints(bot, points) {
     let count = 0;
     for (const hop of chain) {
         const result = await blinkTo(bot, hop.to);
-        if (result.rejected) return { index: hop.j < 0 ? 0 : hop.j, count, rejected: true };
+        if (result.rejected) return { index: hop.j < 0 ? 0 : hop.j, count, rejected: true, reason: result.reason };
         if (!result.ok) return { index: hop.j < 0 ? 0 : hop.j, count, reason: result.reason || '瞬移沒成功' };
         count++;
     }
@@ -294,8 +304,8 @@ async function airBlink(bot, target) {
     const from = bot.entity.position.clone();
     const route = airRoute(bot, from, target);
     if (route.reason) return { ok: false, reason: route.reason };
-    let pulledBack = false;
-    const onForcedMove = () => { pulledBack = true; };
+    let pulledBack = null;
+    const onForcedMove = () => { if (!pulledBack) pulledBack = bot.entity.position.clone(); };
     bot.on('forcedMove', onForcedMove);
     try {
         let cur = from;
@@ -313,8 +323,11 @@ async function airBlink(bot, target) {
     } finally {
         bot.removeListener('forcedMove', onForcedMove);
     }
-    if (pulledBack || bot.entity.position.distanceTo(target) > 0.6) {
-        return { ok: false, rejected: true, reason: `從上面越過去時伺服器把 BOT 拉回去了（現在在 ${fmt(bot.entity.position)}）` };
+    if (pulledBack) {
+        return { ok: false, rejected: true, reason: `從上面越過去時伺服器把 BOT 拉回去了：要去 ${fmt(target)}，伺服器把位置改成 ${fmt(pulledBack)}` };
+    }
+    if (bot.entity.position.distanceTo(target) > 0.6) {
+        return { ok: false, reason: `從上面越過去後沒停在目標（伺服器沒拉回）：要去 ${fmt(target)}，停在 ${fmt(bot.entity.position)}` };
     }
     return { ok: true, lift: route.lift };
 }
@@ -345,7 +358,7 @@ async function blinkTravel(bot, goal, { movements, isActive = () => true, label 
         if (jump.reason) why = why || jump.reason;
         result.blinks += jump.count;
         if (jump.rejected) {
-            markRejected(label, `伺服器把 BOT 拉回去了（現在在 ${fmt(bot.entity.position)}）`, (text) => notifyMaster(bot, text));
+            markRejected(label, jump.reason || `伺服器把 BOT 拉回去了（現在在 ${fmt(bot.entity.position)}）`, (text) => notifyMaster(bot, text));
             break;
         }
         if (jump.index >= points.length) continue; // 整條都跳完了，下一輪看到了沒
