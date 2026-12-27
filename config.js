@@ -21,7 +21,6 @@ module.exports = buildConfig({
     HOME_COMMAND: '/homes',                // 傳送到 home 的指令，回報時組成 tasks.js 可用的 cmd
     // tasks.js 用到的自己的傳送點（寫在 config.local.js）。沒填的地點，用到它的任務會直接 /qskip 跳過
     TASK_PLACES: {
-        digArea: '',                       // 挖方塊的地方（破壞 鵝卵石、破壞 任何方塊、破壞 泥土），例如 '/warp 某處'
         cobbleHome: '',                    // 鵝卵石出料口旁邊的 home（合成物品時消耗 鵝卵石），例如 '/homes stone'
         animalArea: ''                     // 放「釣竿飼料區」箱子的地方（釣魚、繁殖），例如 '/warp 某處'
     },

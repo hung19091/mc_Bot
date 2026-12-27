@@ -9,14 +9,14 @@ import { commandsToText, parseCommandLines, formFromConfig, validateSetup, merge
 const require = createRequire(import.meta.url);
 const DEFAULTS = {
   MY_MASTER_ID: "", WARP_BASE_COMMAND: "", SIGN_OWNER: "",
-  TASK_PLACES: { digArea: "", cobbleHome: "", animalArea: "" },
+  TASK_PLACES: { cobbleHome: "", animalArea: "" },
   BUILD: { LITEMATICA_CONFIG_DIR: "", MATERIAL_STATION: { warp: "", standY: 46 }, SITE_COMMANDS: [] },
   BOT_OPTIONS: { host: "jp.mcfallout.net", username: "" },
   BOTS: [{ id: "main", autoStart: true }]
 };
 const GOOD = {
   master: "Steve_01", botUsername: "MyBot_01", host: "jp.mcfallout.net", base: "/warp base", signOwner: "MyBot_01",
-  digArea: "", cobbleHome: "/homes stone", animalArea: "", tossWarp: "", makeCommands: "", litematicaDir: "", materialWarp: "",
+  cobbleHome: "/homes stone", animalArea: "", tossWarp: "", makeCommands: "", litematicaDir: "", materialWarp: "",
   siteCommands: "", mainAutoStart: true, mainRetreat: false, bot2Enabled: false, bot2Username: "", bot2AutoStart: false, bot2Retreat: false
 };
 const tempDir = () => mkdtempSync(join(tmpdir(), "mcbot-setup-"));
@@ -46,11 +46,11 @@ test("formFromConfig：帳號從 BOTS 第一個拿（舊寫法在 BOT_OPTIONS）
 });
 
 test("validateSetup：必填、帳號格式、/ 開頭、第二個帳號不能重複都會擋下", () => {
-  const { errors } = validateSetup({ ...GOOD, master: "a", base: "warp base", digArea: "home", bot2Enabled: true, bot2Username: "mybot_01" });
+  const { errors } = validateSetup({ ...GOOD, master: "a", base: "warp base", cobbleHome: "home", bot2Enabled: true, bot2Username: "mybot_01" });
   assert.deepStrictEqual(errors, [
     "主人的遊戲 ID 要是 3～16 個英文、數字、底線",
     "回基地的指令要是 / 開頭，例如 /warp 某處",
-    "挖方塊的地方要是 / 開頭的指令（不用就留空）",
+    "鵝卵石出料口的 home要是 / 開頭的指令（不用就留空）",
     "第二個 BOT 的帳號不能跟第一個一樣"
   ]);
   assert.deepStrictEqual(validateSetup("亂寫").errors.length > 0, true);

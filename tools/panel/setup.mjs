@@ -57,7 +57,6 @@ export function formFromConfig(defaults, local) {
     host: value("BOT_OPTIONS", "host"),
     base: value("WARP_BASE_COMMAND"),
     signOwner: pick("SIGN_OWNER") ?? "",
-    digArea: value("TASK_PLACES", "digArea"),
     cobbleHome: value("TASK_PLACES", "cobbleHome"),
     animalArea: value("TASK_PLACES", "animalArea"),
     tossWarp: pick("TOSS_WARP_COMMAND") || "",
@@ -96,7 +95,7 @@ export function validateSetup(form, local = null) {
   if (signOwner.length > 32 || /[\r\n]/.test(signOwner)) errors.push("告示牌擁有者太長");
 
   const places = {};
-  for (const [key, label] of [["digArea", "挖方塊的地方"], ["cobbleHome", "鵝卵石出料口的 home"], ["animalArea", "釣竿飼料區"]]) {
+  for (const [key, label] of [["cobbleHome", "鵝卵石出料口的 home"], ["animalArea", "釣竿飼料區"]]) {
     places[key] = text(f[key]);
     if (places[key] && !isCommand(places[key])) errors.push(`${label}要是 / 開頭的指令（不用就留空）`);
   }
@@ -161,7 +160,6 @@ const COMMENTS = {
   WARP_BASE_COMMAND: "回基地的指令（任務回家、存倉、補裝備、受傷撤退都會用）",
   SIGN_OWNER: "箱子告示牌上要寫的擁有者（'' 代表不用寫）",
   TASK_PLACES: "tasks.js 用到的自己的傳送點；沒填的地點，那幾個任務會直接 /qskip 跳過",
-  "TASK_PLACES.digArea": "挖方塊的地方",
   "TASK_PLACES.cobbleHome": "鵝卵石出料口旁邊的 home",
   "TASK_PLACES.animalArea": "放「釣竿飼料區」箱子的地方",
   TOSS_WARP_COMMAND: "挖土背包滿了去哪裡丟雜物（沒寫就回基地丟）",

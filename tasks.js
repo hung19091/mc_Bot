@@ -80,6 +80,8 @@
 const config = require('./config');
 const BASE = config.WARP_BASE_COMMAND; // 回基地（裝備區、合成）
 const PLACES = config.TASK_PLACES || {};
+// 挖方塊的地方：HIRO_QQX 開放給所有玩家的公共傳送點，旁邊有刷石機，站著就會算破壞方塊次數（誰來都一樣，不用另外設定）
+const DIG_AREA = '/warp HIRO_QQX_3';
 // 用到自己傳送點的任務：config.local.js 沒填這個地點，就改成直接 /qskip 跳過（免得整份 tasks.js 讀不進來）
 const ifPlace = (place, rule) => (place ? rule : { match: rule.match, skip: true });
 
@@ -158,12 +160,12 @@ module.exports = [
             { craft: 'polished_basalt', whenFull: true, away: BASE, back: '/back' }
         ]
     },
-    ifPlace(PLACES.digArea, {
+    {
         match: '破壞 鵝卵石',
         steps: [
-            { cmd: PLACES.digArea, wait: 5 }
+            { cmd: DIG_AREA, wait: 5 }
         ]
-    }),
+    },
     {
         match: '破壞 石頭',
         steps: [
@@ -198,12 +200,12 @@ module.exports = [
             { craft: 'furnace', whenFull: true, away: BASE }
         ]
     }),
-    ifPlace(PLACES.digArea, {
+    {
         match: '破壞 任何方塊',
         steps: [
-            { cmd: PLACES.digArea, wait: 5 }
+            { cmd: DIG_AREA, wait: 5 }
         ]
-    }),
+    },
     {
         match: '破壞 終界石',
         storeAfter: true,  // 任務完成、抽獎發完才回基地存倉
@@ -224,16 +226,16 @@ module.exports = [
             { dig: ['end_stone'], radius: 16, maxDepth: 1, craft: 'end_stone_bricks', rtp: true }  // 每湊滿 4 個就合成終界石磚
         ]
     },
-    ifPlace(PLACES.digArea, {
+    {
         match: '破壞 泥土',
         storeAfter: true,  // 任務完成、抽獎發完才回基地存倉
         steps: [
             { store: true },                       // 先回基地存掉雜物
-            { cmd: PLACES.digArea, wait: 5 },
+            { cmd: DIG_AREA, wait: 5 },
             { cmd: '/rtp', wait: 10 },             // 隨機傳送
             { dig: ['dirt'], radius: 16, maxDepth: 3, rtp: true }
         ]
-    }),
+    },
     {
         match: '破壞 地獄石',
         storeAfter: true,  // 任務完成、抽獎發完才回基地存倉

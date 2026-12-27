@@ -3,7 +3,7 @@ module.exports = {
     MY_MASTER_ID: 'HIRO_QQX',
     WARP_BASE_COMMAND: '/warp HIRO_QQX_2',
     SIGN_OWNER: 'HIRO_NAGA',
-    TASK_PLACES: { digArea: '/warp HIRO_QQX_3', cobbleHome: '/homes stone', animalArea: '/warp HIRO_NAGA' },
+    TASK_PLACES: { cobbleHome: '/homes stone', animalArea: '/warp HIRO_NAGA' },
     TOSS_WARP_COMMAND: '/warp HIRO_QQX',
     MAKE: { STATION_COMMANDS: [{ cmd: '/warp HIRO_QQX_2', wait: 7 }, { cmd: '/homes CRAFT', wait: 7 }] },
     BUILD: {

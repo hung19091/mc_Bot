@@ -23,7 +23,6 @@ module.exports = {
     // ===== 用到才填（不填也能跑） =====
     // tasks.js 裡用到自己傳送點的任務；沒填的地點，那幾個任務會直接 /qskip 跳過
     TASK_PLACES: {
-        digArea: '',                       // 挖方塊的地方，例如 '/warp 某處'
         cobbleHome: '',                    // 鵝卵石出料口旁邊的 home，例如 '/homes stone'
         animalArea: ''                     // 放「釣竿飼料區」箱子的地方
     },
