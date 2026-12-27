@@ -1044,7 +1044,41 @@ test('placeSign：伺服器拒絕放告示牌（剛瞬移過來）就等一下�
     assert.deepStrictEqual(ctx.notes, ['別的狀況']);
 });
 
-test('isSortable：伺服器換過的新版物品（張開的擬目花顯示成火把花）不分類，真的火把花照常', () => {
-    assert.strictEqual(sorter.isSortable({ name: 'torchflower', count: 22, customName: '{"text":"1.21.4 Open Eyeblossom"}' }), false);
-    assert.strictEqual(sorter.isSortable({ name: 'torchflower', count: 28 }), true);
+test('isSortable：伺服器換過的新版物品（張開的擬目花顯示成火把花）照 ID 分類，跟火把花同一箱', () => {
+    assert.strictEqual(sorter.isSortable({ name: 'torchflower', count: 22, customName: '{"text":"1.21.4 Open Eyeblossom"}' }), true);
+});
+
+test('placeSign：箱子記成混裝 → 舊告示牌敲掉重貼，多寫一行「（混裝）」', async () => {
+    const base = new Vec3(100, 40, 200);
+    const front = new Vec3(100, 40, 199).toString();
+    const world = new Map([[front, { name: 'cherry_wall_sign', signText: '火把花 torchflower 自動分類' }]]);
+    const bot = {
+        inventory: { items: () => [{ name: 'cherry_sign', count: 3 }] },
+        blockAt: (pos) => {
+            const b = world.get(pos.toString());
+            return b ? { ...b, entity: {}, position: pos } : { name: 'air', position: pos };
+        },
+        updateSign: (block, text) => { world.set(front, { name: 'cherry_wall_sign', signText: text.replace(/\n/g, ' ') }); }
+    };
+    const calls = [];
+    const saved = { ...sorter.deps };
+    const savedTiming = { ...sorter.SORT_TIMING };
+    Object.assign(sorter.SORT_TIMING, { signRetryWaitMs: 1, signEditWaitMs: 1, signVerifyMs: 50 });
+    Object.assign(sorter.deps, {
+        syncInventory: async () => {},
+        digBlock: async () => { calls.push('dig'); world.delete(front); },
+        placeItem: async () => { calls.push('place'); world.set(front, { name: 'cherry_wall_sign', signText: '' }); }
+    });
+    const ctx = { bot, s: LAYOUT, isActive: () => true, notes: [], map: { items: { torchflower: { pos: [100, 40, 200], mixed: true } } } };
+    const log = console.log;
+    console.log = () => {};
+    try {
+        assert.strictEqual(await sorter.placeSign(ctx, base, 'torchflower', { replace: true }), true);
+    } finally {
+        console.log = log;
+        Object.assign(sorter.deps, saved);
+        Object.assign(sorter.SORT_TIMING, savedTiming);
+    }
+    assert.deepStrictEqual(calls, ['dig', 'place']);
+    assert.match(world.get(front).signText, /torchflower.*（混裝）/);
 });

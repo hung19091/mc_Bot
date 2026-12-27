@@ -131,12 +131,13 @@ const isJunk = (item) => JUNK_PATTERN.test(item.name) && !isProtectedItem(item.n
 /** 補給品：儲物箱、告示牌、空界伏盒（做完放回門口，不分類）。 */
 const supplyKind = (item) => (item.name === 'chest' ? 'chest' : isSignItem(item.name) ? 'sign' : isEmptyShulker(item) ? 'shulker' : null);
 /**
- * 要分類的：不是 BOT 自己要用的、不是廢裝、不是補給品、不是界伏盒，也不是伺服器換過的新版物品
- * （例如張開的擬目花，BOT 看到的是火把花，分不出來，放進佇列區不分類）。
+ * 要分類的：不是 BOT 自己要用的、不是廢裝、不是補給品、不是界伏盒。
+ * 伺服器換過的新版物品（例如張開的擬目花，BOT 看到的是火把花）照 ID 跟替身放同一箱，告示牌加註「（混裝）」。
  */
-const isSortable = (item) => !isProtectedItem(item.name) && !isJunk(item) && !supplyKind(item) && !isShulker(item.name) && !isViaItem(item);
-/** 背包裡真的是 name 這種物品（伺服器換過、只是長得像 name 的新物品不算）。 */
-const sameItem = (it, name) => Boolean(it) && it.name === name && !isViaItem(it);
+const isSortable = (item) => !isProtectedItem(item.name) && !isJunk(item) && !supplyKind(item) && !isShulker(item.name);
+const MIXED_MARK = '（混裝）';
+/** 背包裡 ID 是 name、其實是伺服器換過的新版物品的數量。 */
+const viaCount = (bot, name) => items(bot).filter((it) => it.name === name && isViaItem(it)).reduce((sum, it) => sum + it.count, 0);
 
 const items = (bot) => bot.inventory.items();
 const countOf = (bot, name) => items(bot).filter((it) => it.name === name).reduce((sum, it) => sum + it.count, 0);
@@ -853,8 +854,9 @@ async function waitSignText(bot, pos, name) {
  * 箱子正面貼告示牌寫物品名稱。伺服器拒絕（剛瞬移過來，伺服器那邊位置還沒跟上）就等一下再貼一次；
  * 還是貼不上只記一筆（清單有座標就找得到，收尾 fixMissingSigns 會再補）。貼上了就把之前那筆拿掉。
  */
-async function placeSign(ctx, base, name) {
+async function placeSign(ctx, base, name, { replace = false } = {}) {
     const { bot, s } = ctx;
+    const mixed = Boolean(ctx.map && ctx.map.items[name] && ctx.map.items[name].mixed);
     const front = map.frontOf(s, base);
     const note = `${zhName(name)} 的箱子 ${posText(base)} 沒貼上告示牌`;
     let lastError = null;
@@ -865,7 +867,11 @@ async function placeSign(ctx, base, name) {
                 await deps.syncInventory(bot);
             }
             let existing = bot.blockAt(front);
-            if (isBlankSign(existing)) {
+            if (replace && attempt === 1 && existing && existing.name.includes('sign') && !isBlankSign(existing)) {
+                // 要改字（例如加註混裝）：舊告示牌敲掉重貼，直接改字伺服器不一定讓 BOT 改
+                await deps.digBlock(bot, existing);
+                existing = bot.blockAt(front);
+            } else if (isBlankSign(existing)) {
                 // 沒寫字的告示牌（之前放得太慢冒出來的）：敲掉重貼，直接寫字伺服器不一定讓 BOT 改
                 console.log(`🪧 [分類] ${posText(front)} 的告示牌沒有字，敲掉重貼`);
                 await deps.digBlock(bot, existing);
@@ -883,6 +889,7 @@ async function placeSign(ctx, base, name) {
             if (!sign || !sign.name.includes('sign')) throw new Error(`放完那格是 ${sign ? sign.name : '?'}`);
             const lines = [zhName(name).slice(0, 15), name.slice(0, 30), '自動分類'];
             if (lines[0] === lines[1]) lines.splice(1, 1);
+            if (mixed) lines.push(MIXED_MARK);
             bot.updateSign(sign, lines.join('\n'));
             if (await waitSignText(bot, front, name) === false) throw new Error('寫完字讀回來還是空白');
             console.log(`🪧 [分類] 告示牌寫上：${lines.join(' / ')}${attempt > 1 ? `（第 ${attempt} 次才貼上）` : ''}`);
@@ -997,7 +1004,7 @@ async function fillShulker(ctx, entry, name, shulkerItem) {
             const size = stackSize(bot, name);
             const inBox = box.slots.slice(0, SHULKER_SLOTS);
             let room = inBox.reduce((sum, it) => sum + (!it ? size : it.name === name ? size - it.count : 0), 0);
-            for (const slot of windowInventorySlots(box, (it) => sameItem(it, name))) {
+            for (const slot of windowInventorySlots(box, (it) => it.name === name)) {
                 if (room <= 0 || !ctx.isActive()) break;
                 const count = box.slots[slot].count;
                 await shiftClick(bot, slot);
@@ -1408,7 +1415,7 @@ async function depositLoose(ctx, entry, layer, name, keepFree) {
         isCancelled: () => !ctx.isActive(),
         isDone: () => true,
         work: async (chest) => {
-            for (const slot of windowInventorySlots(chest, (it) => sameItem(it, name))) {
+            for (const slot of windowInventorySlots(chest, (it) => it.name === name)) {
                 if (chestFree(chest) <= keepFree || !ctx.isActive()) break;
                 await shiftClick(bot, slot);
             }
@@ -1733,7 +1740,7 @@ async function craftFromStorage(bot, product, count, isActive, { keepFree = 3 } 
 async function sortInventory(bot, isActive) {
     return withTrip(bot, isActive, async (ctx) => {
         await moveOffhandToInventory(bot);
-        if (!items(bot).some((it) => isSortable(it) || isJunk(it) || packedName(it) || isMixedShulker(it) || isViaItem(it))) {
+        if (!items(bot).some((it) => isSortable(it) || isJunk(it) || packedName(it) || isMixedShulker(it))) {
             console.log('ℹ️ [分類] 身上沒有要分類的東西');
             return { ok: true };
         }
@@ -2132,7 +2139,7 @@ async function drainStash(ctx) {
 }
 
 /** 分不完要送去佇列區的：要分類的散裝、只裝一種的界伏盒、混裝的界伏盒（BOT 自己要用的、借來的不算）。 */
-const isLeftover = (it) => isSortable(it) || Boolean(packedName(it)) || isMixedShulker(it) || isViaItem(it);
+const isLeftover = (it) => isSortable(it) || Boolean(packedName(it)) || isMixedShulker(it);
 
 /**
  * 收尾：補給放回門口；分不完的（混裝界伏盒、箱子滿了存不下、任何失敗留下的）放進佇列區，不回基地；
@@ -2146,6 +2153,7 @@ async function finishTrip(ctx, stop) {
     }
     await recoverPlacedShulkers(ctx);
     await fixMissingSigns(ctx);
+    await markMixedSigns(ctx);
     if (!isActive()) return { ok: false, reason: 'cancelled' };
     await returnSupplies(ctx);
 
@@ -2174,8 +2182,6 @@ async function leftoversToQueue(ctx) {
     if (queues.length === 0 || !items(bot).some(isLeftover)) return [];
     const before = new Map();
     const beforeItems = snapshot(bot);
-    const via = items(bot).filter(isViaItem);
-    if (via.length > 0) console.log(`❓ [分類] 伺服器換過的新版物品分不出來，放進佇列區不分類：${via.map((it) => `${viaLabel(it)}×${it.count}`).join('、')}`);
     for (const it of items(bot).filter(isLeftover)) before.set(it.name, (before.get(it.name) || 0) + it.count);
     for (const pos of queues) {
         if (!ctx.isActive() || !items(bot).some(isLeftover)) break;
@@ -2223,6 +2229,34 @@ async function fixMissingSigns(ctx) {
             continue;
         }
         await placeSign(ctx, base, name);
+    }
+}
+
+/**
+ * 收尾：這趟混進新版物品的箱子，告示牌敲掉重貼、多寫一行「（混裝）」。貼上了記進清單，之後不再重貼。
+ */
+async function markMixedSigns(ctx) {
+    for (const name of [...(ctx.mixedPending || [])]) {
+        if (!ctx.isActive()) return;
+        const entry = ctx.map.items[name];
+        if (!entry || entry.mixed) continue;
+        const base = new Vec3(...entry.pos);
+        const lack = await ensureSupply(ctx, { sign: 1 });
+        if (lack) {
+            if (lack.stop !== 'cancelled') ctx.notes.push(`${zhName(name)} 的告示牌要加註${MIXED_MARK}，但拿不到告示牌：${lack.stop}`);
+            return;
+        }
+        if (!(await walkTo(ctx, map.frontOf(ctx.s, base)))) {
+            ctx.notes.push(`走不到 ${zhName(name)} 的箱子 ${posText(base)} 前面加註${MIXED_MARK}`);
+            continue;
+        }
+        entry.mixed = true; // placeSign 照這個多寫一行
+        if (await placeSign(ctx, base, name, { replace: true })) {
+            ctx.mixedPending.delete(name);
+            save(ctx);
+        } else {
+            entry.mixed = false;
+        }
     }
 }
 
@@ -2276,9 +2310,8 @@ async function takeFromQueue(ctx, queues) {
             work: async (chest) => {
                 const inChest = chest.slots.slice(0, chest.inventoryStart);
                 ctx.queueKept = ctx.queueKept || new Set();
-                // 伺服器換過的新版物品也留在佇列區：拿出來也分不了，只會來回搬
-                inChest.forEach((it) => { if (it && isProtectedItem(it.name)) ctx.queueKept.add(it.name); else if (it && isViaItem(it)) ctx.queueKept.add(viaLabel(it)); });
-                const slots = inChest.map((it, slot) => (it && !isProtectedItem(it.name) && !isViaItem(it) ? slot : -1)).filter((slot) => slot >= 0);
+                inChest.forEach((it) => { if (it && isProtectedItem(it.name)) ctx.queueKept.add(it.name); });
+                const slots = inChest.map((it, slot) => (it && !isProtectedItem(it.name) ? slot : -1)).filter((slot) => slot >= 0);
                 for (const slot of slots) {
                     if (windowFree(chest) <= SORT_TIMING.workSlots || !ctx.isActive()) break;
                     await shiftClick(bot, slot);
@@ -2399,7 +2432,17 @@ function sortableNames(bot) {
 /** 一種一種分類；停下來回傳原因，不然回傳 null。 */
 async function sortNames(ctx, names) {
     for (const name of names) {
+        const via = items(ctx.bot).filter((it) => it.name === name && isViaItem(it));
+        const viaBefore = viaCount(ctx.bot, name);
         const result = await sortOne(ctx, name);
+        if (viaBefore > viaCount(ctx.bot, name)) {
+            const entry = ctx.map.items[name];
+            if (entry && !entry.mixed) {
+                console.log(`🪧 [分類] ${zhName(name)} 的箱子混進了 ${[...new Set(via.map(viaLabel))].join('、')}，收尾時告示牌加註${MIXED_MARK}`);
+                ctx.mixedPending = ctx.mixedPending || new Set();
+                ctx.mixedPending.add(name);
+            }
+        }
         if (result.stop) return result.stop;
         if (result.skip) {
             console.log(`⏭️ [分類] ${result.skip}`);
@@ -2458,6 +2501,7 @@ function syncWithSigns(bot, s, data) {
         const partner = bot.blockAt(partnerOf(s, base));
         const double = Boolean(partner && partner.name === 'chest' && !doubleProblem(bot, base, partnerOf(s, base)));
         data.items[name] = { slot: index, pos: [base.x, base.y, base.z], layers, partial: false, double, zh: zhName(name) !== name ? zhName(name) : (zhOnSign || name) };
+        if (words.includes(MIXED_MARK)) data.items[name].mixed = true;
         data.blocked = data.blocked.filter((i) => i !== index);
         result.added.push(data.items[name].zh);
         result.count++;
@@ -2548,4 +2592,4 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 
 module.exports = {
     setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, rebuildFromSigns, syncWithSigns, autoSetup, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
-    woodNeed, woodNames, batchSize, placeSign, isBlankSign, pickStash, drainStash, takeFromStorage, craftFromStorage, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
+    woodNeed, woodNames, batchSize, placeSign, isBlankSign, markMixedSigns, pickStash, drainStash, takeFromStorage, craftFromStorage, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
