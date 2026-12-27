@@ -7,7 +7,7 @@
 // away: '/warp 你的基地', back: '/back' → 傳送回基地合成，合成完 /back 回到出料口。素材流得很快時，邊流進來邊合成會讓背包塞滿、熔爐沒地方放，合成一直失敗。
 const config = require('../../config');
 const { sleep, errorMessage } = require('../core/utils');
-const { craftAll } = require('./harvest');
+const { craftAll, openTableMovingAround } = require('./harvest');
 const { syncInventory } = require('./inventoryCraft');
 const { setStandPaused } = require('./stand');
 const { readTask } = require('./shared');
@@ -156,11 +156,15 @@ function describeBag(bot, item, whenFull) {
     }
 }
 
-/** 一直合成到材料不夠（或停下）。回傳合成了幾份。 */
-async function craftUntilDone(bot, item, isActive) {
+/**
+ * 一直合成到材料不夠（或停下）。回傳合成了幾份。
+ * moveIfStuck：離開定點去合成時，工作台打不開就走到附近別的平地再試（原地等再久也一樣打不開）。
+ */
+async function craftUntilDone(bot, item, isActive, { moveIfStuck = false } = {}) {
     let total = 0;
+    const openTable = moveIfStuck ? (b) => openTableMovingAround(b, { logLabel: '原地合成' }) : undefined;
     for (let round = 0; round < CRAFT_CONFIG.maxRoundsAway && isActive(); round++) {
-        const crafted = await craftAll(bot, item, { logLabel: '原地合成' });
+        const crafted = await craftAll(bot, item, { logLabel: '原地合成', ...(openTable && { openTable }) });
         total += crafted;
         if (!crafted) break;
         const remaining = taskRemaining(bot);
@@ -228,7 +232,7 @@ async function craftLoop(bot, { item, whenFull, away, back }, isActive) {
             try {
                 bot.chat(away);
                 await sleep(CRAFT_CONFIG.teleportWaitMs);
-                if (isActive()) crafted = await craftUntilDone(bot, item, isActive);
+                if (isActive()) crafted = await craftUntilDone(bot, item, isActive, { moveIfStuck: true });
             } finally {
                 if (isActive()) {
                     console.log(`🔙 [原地合成] 合成了 ${crafted} 份，送 ${back} 回定點`);

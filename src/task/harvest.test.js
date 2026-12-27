@@ -230,3 +230,34 @@ test('rtpStep：連續 5 次採不到（地獄地形搆不到）而且離上次 
     // 沒開 rtp 照常
     assert.deepStrictEqual(rtpStep({ rtpCommand: null, failures: 99, idleSince: null, lastRtpAt: 0 }, now), { action: 'go' });
 });
+
+test('openTableMovingAround：原地打不開就走到附近平地再試，打開就停', async () => {
+    const { openTableMovingAround } = require('./harvest');
+    const bot = {
+        entity: { position: new Vec3(0, 64, 0) },
+        inventory: { items: () => [{ name: 'crafting_table', count: 1 }] }
+    };
+    const walked = [];
+    let opens = 0;
+    const open = async () => (++opens >= 3 ? { type: 'minecraft:crafting' } : null);
+    const walk = async (b, p) => { walked.push(`${p.x},${p.z}`); b.entity.position = p; };
+    const spots = () => [{ x: 2, y: 64, z: 0 }, { x: 0, y: 64, z: 2 }, { x: -2, y: 64, z: 0 }];
+    const window = await openTableMovingAround(bot, { open, walk, spots, logLabel: '測試' });
+    assert.ok(window);
+    assert.strictEqual(opens, 3);
+    assert.deepStrictEqual(walked, ['2,0', '0,2']);
+});
+
+test('openTableMovingAround：換了 moves 次都打不開回傳 null；身上沒工作台不亂走', async () => {
+    const { openTableMovingAround } = require('./harvest');
+    const bot = { entity: { position: new Vec3(0, 64, 0) }, inventory: { items: () => [{ name: 'crafting_table', count: 1 }] } };
+    let walks = 0;
+    const walk = async (b, p) => { walks++; b.entity.position = p; };
+    const spots = () => [1, 2, 3, 4, 5].map((x) => ({ x, y: 64, z: 0 }));
+    assert.strictEqual(await openTableMovingAround(bot, { open: async () => null, walk, spots, moves: 2 }), null);
+    assert.strictEqual(walks, 2);
+    const empty = { entity: bot.entity, inventory: { items: () => [] } };
+    walks = 0;
+    assert.strictEqual(await openTableMovingAround(empty, { open: async () => null, walk, spots }), null);
+    assert.strictEqual(walks, 0);
+});

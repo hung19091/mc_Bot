@@ -76,4 +76,38 @@ async function openPortableTable(bot) {
     }
 }
 
-module.exports = { openPortableTable, candidateAngles, isCraftingWindow, PORTABLE_TABLE_CONFIG };
+/**
+ * 附近可以換過去再試的位置：腳下是實心方塊、身體兩格是空的、頭上再 3 格也是空的（往上看才對得到空氣）。
+ * 只找同一層和上下 1 層，離現在 minDist～maxDist 格，近的排前面。
+ * @returns {Array<{x:number,y:number,z:number}>} 方塊座標（站上去的那格）
+ */
+function findOpenSpots(bot, { minDist = 2, maxDist = 5, limit = 6 } = {}) {
+    const here = bot.entity.position.floored();
+    const isEmpty = (x, y, z) => {
+        const b = bot.blockAt(here.offset(x, y, z));
+        return Boolean(b) && b.boundingBox === 'empty' && !/water|lava/.test(b.name);
+    };
+    const isFloor = (x, y, z) => {
+        const b = bot.blockAt(here.offset(x, y, z));
+        return Boolean(b) && b.boundingBox === 'block';
+    };
+    const spots = [];
+    for (let dx = -maxDist; dx <= maxDist; dx++) {
+        for (let dz = -maxDist; dz <= maxDist; dz++) {
+            const d = Math.hypot(dx, dz);
+            if (d < minDist || d > maxDist) continue;
+            for (const dy of [0, 1, -1]) {
+                if (!isFloor(dx, dy - 1, dz)) continue;
+                let open = true;
+                for (let h = 0; h < 5 && open; h++) open = isEmpty(dx, dy + h, dz);
+                if (!open) continue;
+                spots.push({ x: here.x + dx, y: here.y + dy, z: here.z + dz, d: d + Math.abs(dy) });
+                break;
+            }
+        }
+    }
+    spots.sort((a, b) => a.d - b.d);
+    return spots.slice(0, limit).map(({ x, y, z }) => ({ x, y, z }));
+}
+
+module.exports = { openPortableTable, findOpenSpots, candidateAngles, isCraftingWindow, PORTABLE_TABLE_CONFIG };
