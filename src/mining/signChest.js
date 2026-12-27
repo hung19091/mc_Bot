@@ -301,7 +301,9 @@ async function runChestTransaction(bot, chestBlock, options) {
         try {
             abortReason = await work(chest, attempt);
         } catch (err) {
-            console.log(`⚠️ [${label}] 第 ${attempt} 次操作發生錯誤：${errorMessage(err)}`);
+            // destination full：放不進去（存放時多半是箱子滿了，例如漏斗一直補貨的公共箱；拿取時是背包滿了）
+            const fullHint = /destination full/i.test(errorMessage(err)) ? `（${label === '拿取' ? '可能是背包已滿' : '可能是箱子已滿'}）` : '';
+            console.log(`⚠️ [${label}] 第 ${attempt} 次操作發生錯誤：${errorMessage(err)}${fullHint}`);
         } finally {
             chest.close();
         }
