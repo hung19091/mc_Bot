@@ -18,7 +18,9 @@ async function storeAtBase(bot, isActive) {
         if (!isActive()) return false;
         if (sorted.ok) {
             console.log('✅ [任務] 分類倉儲完成');
-            return true;
+            // 分類完回家（基地）：接任務、之後的流程都從家裡開始；留在倉儲區接任務會左鍵點到羊毛地板
+            await warpHome(bot, isActive, { command: config.TASK_HOME_COMMAND || config.WARP_BASE_COMMAND, label: '分類完回家' });
+            return isActive();
         }
         console.log(`⚠️ [任務] 分類倉儲沒做完：${sorted.reason}，剩下的回基地存倉儲區`);
         if (sorted.reason !== 'cancelled') notifyMaster(bot, `⚠️ 分類倉儲沒做完，改回基地塞倉儲區：${sorted.reason}`);
