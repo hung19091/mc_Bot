@@ -667,8 +667,16 @@ async function resupplyTools(bot, isActive, request = true) {
 async function giveBack(bot, borrowed, isActive, notices) {
     if (borrowed.length === 0) return;
     const problems = await returnToChests(bot, borrowed, isActive);
-    if (problems.length > 0) notices.once(`return:${problems.join('|')}`, `借來的東西沒放回去：${problems.join('；')}`);
-    else trackBorrowed([]); // 都還了：之後存倉照常
+    // 箱子滿了放不回去的（漏斗一直補貨的公共箱）：剩下的就不算借的，交給存倉收進地下倉庫，不要一直帶著、每次回去試
+    const full = problems.chestFull || new Set();
+    const keep = borrowed.filter((record) => (problems.unreturned ? problems.unreturned.has(record) : problems.length > 0) && !full.has(record));
+    if (full.size > 0) {
+        const names = [...new Set([...full].flatMap((record) => record.names))].join('、');
+        console.log(`📦 [歸還] 箱子滿了放不回去，剩下的 ${names} 不算借的了，存倉時收進地下倉庫`);
+    }
+    const others = problems.filter((text) => !/箱子可能滿了|destination full/i.test(text));
+    if (others.length > 0) notices.once(`return:${others.join('|')}`, `借來的東西沒放回去：${others.join('；')}`);
+    trackBorrowed(keep); // 都還了（或只剩箱子滿的）：之後存倉照常
 }
 
 module.exports = {

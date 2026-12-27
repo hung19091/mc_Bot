@@ -390,3 +390,20 @@ test('take 小麥：箱子裡沒有就去地下倉儲拿 count 個，傳送回�
         borrow.BORROW_CONFIG.warpWaitMs = savedWait;
     }
 });
+
+test('歸還：箱子滿了放不進去（漏斗一直補貨的公共箱），記在 chestFull；其他問題只記在 unreturned', async () => {
+    const { bot } = createBot({ inventory: [{ name: 'bone_meal', type: 8, count: 40 }] });
+    const open = bot.openChest;
+    bot.openChest = async (...args) => {
+        const chest = await open(...args);
+        chest.deposit = async () => { throw new Error('destination full'); };
+        return chest;
+    };
+    const full = { chest: [3, 64, 0], names: ['bone_meal'] };
+    const far = { chest: [900, 64, 0], names: ['bone_meal'] };
+    const problems = await returnToChests(bot, [full, far], () => true);
+    assert.strictEqual(problems.length, 2);
+    assert.ok(problems.chestFull.has(full));
+    assert.ok(!problems.chestFull.has(far));
+    assert.ok(problems.unreturned.has(far) && problems.unreturned.has(full));
+});

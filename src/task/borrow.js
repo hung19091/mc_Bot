@@ -247,16 +247,33 @@ async function withdrawFrom(bot, chestBlock, { names, count, first }, isActive) 
  * @param {{chest: number[], names: string[], warp?: string|null, uncraft?: {item: string, into: string}}[]} records
  *   uncraft：歸還前先把身上的 item 拆回 into 再還（例如合成循環剩下的紅石方塊拆回紅石粉，箱子只放紅石粉）
  * @param {() => boolean} isActive
- * @returns {Promise<string[]>} 沒能放回去的說明（全部成功為空陣列）
+ * @returns {Promise<string[]>} 沒能放回去的說明（全部成功為空陣列）；另外帶兩個 Set：
+ *   problems.unreturned 沒還成的紀錄、problems.chestFull 其中是因為箱子滿了放不進去的（例如漏斗一直補貨的公共箱）
  */
 async function returnToChests(bot, records, isActive) {
     const problems = [];
+    // 不列舉：呼叫端照舊當成字串陣列用（印出、比對都不受影響）
+    Object.defineProperty(problems, 'unreturned', { value: new Set() });
+    Object.defineProperty(problems, 'chestFull', { value: new Set() });
     for (const record of records) {
-        if (!isActive()) return problems;
+        if (!isActive()) {
+            records.forEach((r) => problems.unreturned.add(r));
+            return problems;
+        }
+        const before = problems.length;
+        await returnOne(bot, record, isActive, problems);
+        if (problems.length > before) problems.unreturned.add(record);
+    }
+    return problems;
+}
+
+/** 歸還一筆紀錄；有問題就推進 problems（箱子滿了另外記在 problems.chestFull）。 */
+async function returnOne(bot, record, isActive, problems) {
+    {
         const toReturn = () => record.names.filter((name) => countItems(bot, name) > 0);
         const leftover = () => (record.uncraft ? countItems(bot, record.uncraft.item) : 0);
         let names = toReturn();
-        if (names.length === 0 && leftover() === 0) continue; // 全部用完了（例如釣竿釣到壞）
+        if (names.length === 0 && leftover() === 0) return; // 全部用完了（例如釣竿釣到壞）
         if (names.length === 0) names = [...record.names];
 
         let chestPos = record.chest;
@@ -266,13 +283,13 @@ async function returnToChests(bot, records, isActive) {
             console.log(`🌀 [歸還] 不在${where()}旁邊，先傳送過去：${record.warp}`);
             bot.chat(record.warp);
             await sleep(BORROW_CONFIG.warpWaitMs);
-            if (!isActive()) return problems;
+            if (!isActive()) return;
         }
         if (!chestPos) {
             const { chest: found, reason } = findBorrowChest(bot, { sign: record.sign });
             if (!found) {
                 problems.push(`${names.join('、')} → ${where()}：${reason}`);
-                continue;
+                return;
             }
             const { x, y, z } = found.position;
             chestPos = [x, y, z];
@@ -280,12 +297,12 @@ async function returnToChests(bot, records, isActive) {
         const label = `${names.join('、')} → ${where()}`;
         if (tooFar()) {
             problems.push(`${label}：離箱子太遠${record.warp ? `（${record.warp} 後還是太遠）` : ''}`);
-            continue;
+            return;
         }
         const chestBlock = chestAt(bot, chestPos);
         if (!chestBlock) {
             problems.push(`${label}：箱子不見了`);
-            continue;
+            return;
         }
 
         const deposit = () => runChestTransaction(bot, chestBlock, {
@@ -315,20 +332,24 @@ async function returnToChests(bot, records, isActive) {
                     await deposit();
                 }
                 if (leftover() > 0) problems.push(`${item}×${leftover()} 沒拆完（背包太滿？），留在身上`);
-                if (!isActive()) return problems;
+                if (!isActive()) return;
             }
             if (toReturn().length === 0) {
                 console.log(`📤 [歸還] 已放回：${label}`);
-                continue;
+                return;
             }
             const result = await deposit();
             if (result.ok) console.log(`📤 [歸還] 已放回：${label}`);
-            else if (result.reason !== 'cancelled') problems.push(`${label}：${result.reason}（箱子可能滿了）`);
+            else if (result.reason !== 'cancelled') {
+                // 箱子開得了、東西卻放不進去：幾乎都是箱子滿了（漏斗一直補貨的公共箱常這樣）
+                problems.push(`${label}：${result.reason}（箱子可能滿了）`);
+                problems.chestFull.add(record);
+            }
         } catch (err) {
             problems.push(`${label}：${errorMessage(err)}`);
+            if (/destination full/i.test(errorMessage(err))) problems.chestFull.add(record);
         }
     }
-    return problems;
 }
 
 module.exports = { takeFromChest, returnToChests, findBorrowChest, BORROW_CONFIG, deps };
