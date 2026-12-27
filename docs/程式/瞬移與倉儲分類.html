@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>瞬移與倉儲分類</title>
+<meta name="claude:search" content="Minecraft BOT 程式的互動圖解：用俯視圖一步一步播放 BOT 怎麼把走路路線切成直線段瞬移、遇到箱子角改走 L 形、遇到樓梯改用走的；再用箱子正面圖播放倉儲分類怎麼決定散裝直接放、裝進界伏盒或往上疊箱子，旁邊的判斷表會亮出這一步走到哪一條。附上程式寫法重點和常見問題。類似程式邏輯圖解、演算法動畫教學。">
+<style>
+:root{color-scheme:dark;--bg:#17181c;--panel:#22242a;--line:#34373f;--ink:#eceae4;--dim:#a9a69d;--red:#ff3b2f;--emerald:#2fbf71;--purple:#a77bd0;--gold:#ffd34d}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4.4vw,48px);line-height:1.08;margin:0 0 10px;font-weight:800}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.15;margin:0 0 18px}
+h3{font-size:18px;margin:0 0 6px}
+p{margin:0 0 10px}
+.lead{color:var(--dim);max-width:66ch;margin-bottom:22px}
+.stage{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:clamp(16px,3vw,36px);align-items:start}
+@media(max-width:860px){.stage{grid-template-columns:minmax(0,1fr)}}
+figure{margin:0;background:#101114;border:1px solid var(--line);border-radius:14px;padding:10px}
+figure svg{display:block;width:100%;height:auto}
+figcaption{color:var(--dim);font-size:13px;padding:6px 6px 2px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:8px 16px;cursor:pointer}
+button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+button[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
+button:disabled{opacity:.4;cursor:default}
+.ctrl{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 10px}
+.dots{display:flex;gap:6px;flex-wrap:wrap}
+.dots button{min-width:44px;padding:8px 0}
+.num{color:var(--red);font-weight:800;font-size:14px}
+.step h3{font-size:clamp(20px,2.4vw,26px);line-height:1.2;margin:4px 0 10px}
+.step p{font-size:17px}
+.why{color:var(--dim);font-size:15px;border-top:1px solid var(--line);padding-top:10px;margin-top:12px}
+.code{font-size:13px;color:var(--dim);margin-top:8px}
+code{font-family:Consolas,"Cascadia Mono",monospace;font-size:.92em;background:#2b2e35;border-radius:5px;padding:1px 5px;overflow-wrap:anywhere}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
+.card p{color:var(--dim);margin:0}
+.card b{color:var(--ink)}
+.card .code{margin-top:10px}
+.alt{background:#1d1f24}
+.faq{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px}
+.note{color:var(--dim);font-size:13px;margin-top:16px}
+kbd{border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:13px}
+.out{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px}
+.out .card h3 span{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:8px;vertical-align:1px}
+.meter{margin-top:22px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
+.bar{position:relative;height:34px;background:#2b2e35;border-radius:8px;margin:12px 0 6px;overflow:hidden}
+.bar i{position:absolute;top:0;bottom:0;left:0;background:var(--red);border-radius:8px 0 0 8px}
+.bar b{position:absolute;top:0;bottom:0;width:2px;background:var(--ink)}
+.ticks{position:relative;height:22px;font-size:13px;color:var(--dim)}
+.ticks span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.meter .ctrl{margin:12px 0 0}
+</style>
+</head>
+<body>
+<section class="band">
+<div class="wrap">
+<h1>瞬移與倉儲分類：程式怎麼想</h1>
+<p class="lead">BOT 裡最長、最容易看不懂的兩段程式，用圖一步一步播放。每一步下面寫著是哪個檔案、哪個函式在做，可以對照原始碼看。</p>
+<div class="stage">
+<figure>
+<svg id="pic" viewBox="0 0 560 340" role="img" aria-label="目前步驟的示意圖"></svg>
+<figcaption id="cap"></figcaption>
+</figure>
+<div>
+<div class="tabs" role="group" aria-label="情境">
+<button id="tab-blink" aria-pressed="true">瞬移</button>
+<button id="tab-sort" aria-pressed="false">倉儲分類</button>
+</div>
+<div class="step" aria-live="polite">
+<div class="num" id="num"></div>
+<h3 id="title"></h3>
+<p id="text"></p>
+<p class="why" id="why"></p>
+<p class="code" id="code"></p>
+</div>
+<div class="ctrl">
+<button id="prev">上一步</button>
+<button id="next">下一步</button>
+<button id="play" aria-pressed="false">自動播放</button>
+</div>
+<div class="dots" id="dots"></div>
+<p class="note">鍵盤可用 <kbd>←</kbd> <kbd>→</kbd> 切換步驟。圖上綠線、紅線是頁面照程式的檢查規則即時算出來的，不是手畫的。</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band alt">
+<div class="wrap">
+<h2>瞬移完，只會有三種結果</h2>
+<p class="lead">每跳一段，<code>blinkTo</code> 都會等 6 個 tick（0.3 秒），然後分成三種情況回報。以前第二種和第三種印成同一句「被拉回」，結果分不出是伺服器擋還是 BOT 自己沒站穩，現在分開寫。</p>
+<div class="out">
+<div class="card"><h3><span style="background:var(--emerald)"></span>到了</h3><p>離目標不到 0.5 格，伺服器也沒意見。回傳 <code>{ ok: true }</code>，接著跳下一段。</p></div>
+<div class="card"><h3><span style="background:var(--red)"></span>伺服器拉回</h3><p>等待期間收到伺服器的<b>位置校正</b>（mineflayer 的 <code>forcedMove</code> 事件），這才是真的被擋。回傳 <code>rejected: true</code>，紀錄寫出起點、目標、第幾步被拉回、被放到哪。<b>只有這種會算進下面的次數</b>。</p></div>
+<div class="card"><h3><span style="background:var(--gold)"></span>沒停在目標</h3><p>伺服器沒說話，但 BOT 離目標超過 0.5 格：被實體推開、掉下去之類。不算被擋，剩下的路改用走的，紀錄寫「伺服器沒拉回」和差幾格。</p></div>
+</div>
+<div class="meter">
+<h3>被拉回幾次才放棄</h3>
+<p style="color:var(--dim);margin:0">實測廢土沒有禁止瞬移，偶爾被拉回多半是 LAG，所以被拉回一次照樣繼續。10 分鐘內累積到 10 次印一行提醒，20 次才當作伺服器不准，這次開機不再瞬移，並私訊主人。</p>
+<div class="bar" aria-hidden="true"><i id="fill"></i><b style="left:50%"></b><b style="left:calc(100% - 2px)"></b></div>
+<div class="ticks" aria-hidden="true"><span style="left:50%">10 次：提醒</span><span style="left:calc(100% - 40px)">20 次：關掉</span></div>
+<p id="meterText" aria-live="polite" style="margin:4px 0 0"></p>
+<div class="ctrl"><button id="pull">模擬被拉回一次</button><button id="reset">重來</button></div>
+<p class="code">設定在 <code>src/core/blink.js</code> 開頭的 <code>BLINK_CONFIG</code>：<code>warnPulls: 10</code>、<code>maxPulls: 20</code>、<code>pullWindowMs</code> 10 分鐘；計數在 <code>markRejected()</code>。</p>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>兩段程式共用的寫法</h2>
+<p class="lead">瞬移和倉儲分類做的事完全不同，但撐住它們的是同一批寫法。這些寫法在其他程式也用得到。</p>
+<div class="rules">
+<div class="card"><h3>先算好，再動手</h3><p><code>planChain</code>、<code>planStep</code> 只回答「接下來怎麼做」，<b>不移動、不開箱</b>。只靠輸入算出答案的函式，給它假的資料就能寫單元測試，不用連進遊戲。</p><p class="code"><code>src/sort/sort.test.js</code> 直接餵假的箱子層數測 <code>planStep</code>。</p></div>
+<div class="card"><h3>一次只做一步，做完重看</h3><p><code>storeOneBox</code> 每次只做一件事就回傳，外面的迴圈再叫一次，<b>重新打開箱子數一數</b>。中途被人動過箱子、被取消、出錯，下一輪都從真實的狀況開始，不會照著過時的記憶做下去。</p></div>
+<div class="card"><h3>做完要確認</h3><p>送出去不等於成功。瞬移後等 6 tick 聽伺服器有沒有拉回；放界伏盒沒回應時再看一次那格；告示牌寫完<b>讀回來</b>確認有字。</p></div>
+<div class="card"><h3>有風險的事，先記下來再做</h3><p>界伏盒放到地上之前，先把位置寫進倉儲清單。萬一放下去之後斷線，下次開機 <code>recoverPlacedShulkers</code> 照清單回去撿，盒子不會丟在地上沒人管。</p></div>
+<div class="card"><h3>失敗時回傳原因</h3><p>不只回傳 <code>false</code>，而是 <code>{ ok: false, reason: '路上 (12, 64, 5) 有方塊擋著' }</code>。呼叫的人能印出來、能分辨要不要重試。<b>不同原因寫不同句子</b>，看紀錄的人才不用猜。</p></div>
+<div class="card"><h3>掛上的監聽器一定拆掉</h3><p><code>bot.on('forcedMove', …)</code> 只在瞬移那幾個 tick 需要。寫在 <code>try</code> 裡，<code>finally</code> 一定 <code>removeListener</code>，不然每跳一次多掛一個，越跑越慢，還會誤判下一次。</p></div>
+</div>
+</div>
+</section>
+
+<section class="band alt">
+<div class="wrap">
+<h2>常見問題</h2>
+<div class="faq">
+<div class="card"><h3>為什麼不一次跳到終點？</h3><p>路線會轉彎、會上下樓梯，直線穿過去就是穿牆。瞬移只做<b>同高度、整條直線沒擋</b>的段落，轉彎就拆成好幾段，上下樓梯交給原本的 pathfinder 走。就算是一條直線，每個 tick 也只移 8 格，因為原版伺服器一次超過 10 格會判定「移動太快」。</p></div>
+<div class="card"><h3>為什麼每 0.25 格檢查一次？</h3><p>玩家身體寬 0.6 格。沿著線每 0.25 格放一次身體去比對方塊形狀，相鄰兩次檢查的身體會重疊，<b>不會漏掉中間擦過的箱子角</b>。間隔太大，可能剛好跳過一個角，伺服器那邊卻判定撞到。</p></div>
+<div class="card"><h3>從上面越過去是怎麼算的？</h3><p>地面上一段都瞬移不了時，<code>airRoute</code> 從抬高 1 格開始試：往上、橫越到目標正上方、落下，三段都沒擋就用；不行抬高 2 格再試，最多 6 格。頭上一碰到天花板就放棄。只在空中幾個 tick，不用開飛行模式。</p></div>
+<div class="card"><h3>為什麼是「一半」？</h3><p>一個小箱子 27 格。散裝放到空格剩一半（13 格）就停，剩下的空間留給界伏盒。散裝要拿的時候直接拿得到；界伏盒一格就裝 27 疊，省空間。兩種各留一半，兩邊都顧到。</p></div>
+<div class="card"><h3>裝界伏盒為什麼要放到地上？</h3><p>原版遊戲在背包裡不能把東西塞進界伏盒，一定要把它<b>放成方塊、打開</b>才能放東西。所以 BOT 在箱子旁邊找一格空地（上面要空氣，打開才有空間）放下去、裝好、再用鎬子敲回來撿起來。</p></div>
+<div class="card"><h3>箱子被人拿走或打不開會怎樣？</h3><p>每一步都重新打開箱子，打不開或不見了，<code>scanLayers</code> 回傳 <code>{ skip: 原因 }</code>，這種物品先跳過，其他照常分類。收尾時 <code>finishTrip</code> 把所有跳過的原因寫進「分類錯誤」日誌並私訊主人，分不完的東西放進佇列區。</p></div>
+</div>
+<p class="note">程式位置：瞬移在 <code>src/core/blink.js</code>；倉儲分類在 <code>src/sort/sortItems.js</code>（判斷是 <code>planStep</code>，每一步是 <code>storeOneBox</code>）。數字照目前的預設值：小箱子、最多疊 3 層。</p>
+</div>
+</section>
+
+<script>
+{
+const SVGNS = 'http://www.w3.org/2000/svg';
+const pic = document.getElementById('pic');
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ---------- 瞬移：地圖與檢查規則（照 blink.js 的 blinkProblem） ----------
+const C = 32, OX = 24, OY = 26;
+const COLS = 16, ROWS = 9;
+const chest = (x, z) => (z === 1 || z === 3 || z === 5) && x >= 2 && x <= 12;
+const height = (x, z) => (z >= 6 && x <= 5 ? 0 : 1);
+const cell = (x, z) => ({ x: x + 0.5, z: z + 0.5, h: height(x, z) });
+const route = [[1,7],[2,7],[3,7],[4,7],[5,7],[6,7],[7,7],[8,7],[9,7],[10,7],[11,7],[12,6],[13,5],[13,4],[12,4],[11,4],[10,4],[9,4],[8,4]].map(([x, z]) => cell(x, z));
+const S = route[0], STAIR = route[5], T = route[route.length - 1];
+const at = (x, z) => route.find((p) => p.x === x + 0.5 && p.z === z + 0.5) || cell(x, z);
+const HALF = 0.29;
+function bodyClear(px, pz) {
+  for (let x = Math.floor(px - HALF); x <= Math.floor(px + HALF); x++)
+    for (let z = Math.floor(pz - HALF); z <= Math.floor(pz + HALF); z++)
+      if (chest(x, z) && px - HALF < x + 1 && px + HALF > x && pz - HALF < z + 1 && pz + HALF > z) return false;
+  return true;
+}
+function problem(a, b) {
+  if (a.h !== b.h) return '高度不同';
+  const d = Math.hypot(b.x - a.x, b.z - a.z);
+  for (let t = 0; t <= d; t += 0.25) if (!bodyClear(a.x + (b.x - a.x) * t / d, a.z + (b.z - a.z) * t / d)) return '擦到箱子';
+  return bodyClear(b.x, b.z) ? null : '終點有箱子';
+}
+const px = (p) => [OX + p.x * C, OY + p.z * C];
+
+function drawMap(st) {
+  let g = '';
+  g += `<rect x="${OX}" y="${OY}" width="${COLS * C}" height="${ROWS * C}" fill="#23252a"/>`;
+  g += `<rect x="${OX}" y="${OY + 6 * C}" width="${6 * C}" height="${3 * C}" fill="#1a1b1f"/>`;
+  g += `<text x="${OX + 8}" y="${OY + 9 * C - 8}" fill="#a9a69d" font-size="12">低一格</text>`;
+  for (let x = 0; x < COLS; x++) for (let z = 0; z < ROWS; z++) {
+    if (chest(x, z)) {
+      const X = OX + x * C, Y = OY + z * C;
+      g += `<rect x="${X + 2}" y="${Y + 2}" width="${C - 4}" height="${C - 4}" rx="3" fill="#8a5a2b" stroke="#17181c"/><line x1="${X + 3}" y1="${Y + 11}" x2="${X + C - 3}" y2="${Y + 11}" stroke="#5c3a1a" stroke-width="2"/>`;
+    }
+  }
+  const [sx, sy] = px(STAIR);
+  g += `<path d="M${sx - 14} ${sy + 14}h9v-9h9v-9h9" fill="none" stroke="#c8a86a" stroke-width="3"/>`;
+  g += `<text x="${sx}" y="${sy + 30}" fill="#c8a86a" font-size="12" text-anchor="middle">樓梯</text>`;
+  for (let i = 1; i < 16; i++) g += `<line x1="${OX + i * C}" y1="${OY}" x2="${OX + i * C}" y2="${OY + ROWS * C}" stroke="#ffffff08"/>`;
+  for (let i = 1; i < 9; i++) g += `<line x1="${OX}" y1="${OY + i * C}" x2="${OX + COLS * C}" y2="${OY + i * C}" stroke="#ffffff08"/>`;
+  if (st.path) {
+    g += `<polyline points="${route.map((p) => px(p).join(',')).join(' ')}" fill="none" stroke="#2fbf7155" stroke-width="2"/>`;
+    for (const p of route) { const [x, y] = px(p); g += `<circle cx="${x}" cy="${y}" r="3.5" fill="#2fbf71"/>`; }
+  }
+  for (const r of st.rays || []) {
+    const pts = r.via ? [r.from, r.via, r.to] : [r.from, r.to];
+    let bad = null;
+    for (let i = 0; i + 1 < pts.length; i++) bad = bad || problem(pts[i], pts[i + 1]);
+    if (r.expect !== undefined && (bad === null) !== r.expect) console.warn('圖和規則不一致', r);
+    const line = pts.map((p) => px(p).join(',')).join(' ');
+    if (!bad && r.body) g += `<polyline points="${line}" fill="none" stroke="#2fbf71" stroke-opacity=".16" stroke-width="${0.6 * C}" stroke-linejoin="round" stroke-linecap="round"/>`;
+    g += `<polyline points="${line}" fill="none" stroke="${bad ? '#ff3b2f' : '#2fbf71'}" stroke-width="${bad ? 2 : 3}" ${bad ? 'stroke-dasharray="6 4"' : ''}/>`;
+    const [lx, ly] = px(r.to);
+    if (r.label !== false) g += `<text x="${lx + (r.dx || 8)}" y="${ly + (r.dy || -8)}" fill="${bad ? '#ff8a80' : '#7fe0a8'}" font-size="12" font-weight="700" text-anchor="${r.anchor || 'start'}">${esc(bad || r.ok || '直線到得了')}</text>`;
+  }
+  for (const [i, h] of (st.hops || []).entries()) {
+    const [x1, y1] = px(h[0]), [x2, y2] = px(h[1]);
+    g += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#ffd34d" stroke-width="3" marker-end="url(#arr)"/>`;
+    g += `<circle cx="${(x1 + x2) / 2}" cy="${(y1 + y2) / 2}" r="9" fill="#ffd34d"/><text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 + 4}" font-size="12" font-weight="800" text-anchor="middle" fill="#17181c">${i + 1}</text>`;
+  }
+  if (st.walk) {
+    const [x1, y1] = px(st.walk[0]), [x2, y2] = px(st.walk[1]);
+    g += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#eceae4" stroke-width="3" stroke-dasharray="2 5" stroke-linecap="round"/>`;
+    g += `<text x="${x2}" y="${y2 - 22}" fill="#eceae4" font-size="12" font-weight="700" text-anchor="middle">用走的</text>`;
+  }
+  const [tx, ty] = px(T);
+  g += `<rect x="${tx - 12}" y="${ty - 12}" width="24" height="24" rx="4" fill="none" stroke="#ffd34d" stroke-width="2" stroke-dasharray="4 3"/>`;
+  g += `<text x="${tx}" y="${OY - 8}" fill="#ffd34d" font-size="12" font-weight="700" text-anchor="middle">目標：箱子前面</text><line x1="${tx}" y1="${OY - 4}" x2="${tx}" y2="${ty - 13}" stroke="#ffd34d55"/>`;
+  const [bx, by] = px(st.bot);
+  g += `<circle cx="${bx}" cy="${by}" r="10" fill="#eceae4" stroke="#17181c" stroke-width="2"/><text x="${bx}" y="${by + 4}" font-size="11" font-weight="800" text-anchor="middle" fill="#17181c">B</text>`;
+  if (st.tag) g += `<text x="${OX + COLS * C}" y="${OY + ROWS * C + 20}" fill="#a9a69d" font-size="13" text-anchor="end">${esc(st.tag)}</text>`;
+  return g;
+}
+
+function drawSide() {
+  // 側視圖：從上面越過去（airRoute）
+  const G = 300, B = 34;
+  let g = `<rect x="0" y="0" width="560" height="340" fill="#101114"/>`;
+  g += `<rect x="24" y="${G}" width="512" height="10" fill="#3a3d45"/>`;
+  g += `<rect x="24" y="22" width="512" height="10" fill="#3a3d45"/><text x="30" y="50" fill="#a9a69d" font-size="12">天花板：往上那段一撞到就整個放棄</text>`;
+  for (let i = 0; i < 3; i++) g += `<rect x="${200 + i * B}" y="${G - B}" width="${B - 2}" height="${B - 2}" rx="3" fill="#8a5a2b"/><rect x="${200 + i * B}" y="${G - 2 * B}" width="${B - 2}" height="${B - 2}" rx="3" fill="#8a5a2b"/>`;
+  g += `<text x="251" y="${G + 26}" fill="#a9a69d" font-size="12" text-anchor="middle">兩層箱子擋住</text>`;
+  const x1 = 110, x2 = 450;
+  const y1 = G - B, y2 = G - 2 * B - 1;
+  g += `<polyline points="${x1},${G} ${x1},${y1} ${x2},${y1} ${x2},${G}" fill="none" stroke="#ff3b2f" stroke-width="2" stroke-dasharray="6 4"/><text x="${x2 + 8}" y="${y1 + 4}" fill="#ff8a80" font-size="12" font-weight="700">抬高 1 格：撞到</text>`;
+  g += `<polyline points="${x1},${G} ${x1},${y2} ${x2},${y2} ${x2},${G}" fill="none" stroke="#2fbf71" stroke-width="3"/><text x="${x2 + 8}" y="${y2 + 4}" fill="#7fe0a8" font-size="12" font-weight="700">抬高 2 格：過得去</text>`;
+  g += `<rect x="${251 - 10}" y="${y2 - 61}" width="20" height="61" rx="3" fill="#2fbf71" fill-opacity=".18" stroke="#2fbf71" stroke-dasharray="3 3"/><text x="${251 + 16}" y="${y2 - 40}" fill="#7fe0a8" font-size="12">身體 1.8 格高：腳在箱子頂上就沒碰到</text>`;
+  g += `<circle cx="${x1}" cy="${G - 14}" r="11" fill="#eceae4"/><text x="${x1}" y="${G - 10}" font-size="11" font-weight="800" text-anchor="middle" fill="#17181c">B</text>`;
+  g += `<rect x="${x2 - 12}" y="${G - 30}" width="24" height="24" rx="4" fill="none" stroke="#ffd34d" stroke-width="2" stroke-dasharray="4 3"/>`;
+  g += `<text x="${x1}" y="${G + 26}" fill="#a9a69d" font-size="12" text-anchor="middle">起點</text><text x="${x2}" y="${G + 26}" fill="#a9a69d" font-size="12" text-anchor="middle">終點（腳下要實心）</text>`;
+  return g;
+}
+
+const P = (x, z) => at(x, z);
+const BLINK = [
+  { title: '先算好整條路線，還沒動', text: '借用走路的 pathfinder 算出一格一格的路線點（綠點），最多想 2 秒。這一步只有計算，BOT 還站在原地。', why: '找路是很難寫的東西，pathfinder 本來就會。瞬移不自己找路，只負責「路線上哪幾段可以直接跳過去」。', code: 'src/core/blink.js　blinkTravel() 裡的 bot.pathfinder.getPathTo()', st: { path: true, bot: S } },
+  { title: '由遠往近，找第一個直線到得了的點', text: '從目前位置往路線後面看最多 48 個點，<b>從最遠的開始試</b>，第一個合格的就是這一跳的終點。合格要三件事：同高度、終點腳下是實心、身體（0.6 格寬）沿著直線每 0.25 格檢查都沒碰到方塊。', why: '樓梯後面的點都高一格，全部不合格。最遠只到樓梯前一格。', code: 'src/core/blink.js　planChain() 一個一個問 blinkProblem()', st: { path: true, bot: S, rays: [{ from: S, to: P(13, 4), expect: false, label: false }, { from: S, to: P(9, 7), expect: false, dy: -10 }, { from: S, to: P(5, 7), expect: true, body: true, dy: 22, dx: -40 }] } },
+  { title: '移過去：每個 tick 最多 8 格', text: '程式直接改 BOT 的位置，下一個 tick mineflayer 就把新位置送給伺服器。這段 4 格，1 個 tick 就到；更長的會拆成好幾個 tick。到了再<b>等 6 個 tick（0.3 秒）</b>，看伺服器有沒有送位置校正把 BOT 拉回去。', why: '原版伺服器一次移動超過 10 格會判定「移動太快」，所以每 tick 最多 8 格，留一點餘裕。1 秒是 20 個 tick。', code: 'src/core/blink.js　blinkTo()', st: { path: true, bot: P(5, 7), hops: [[S, P(5, 7)]] } },
+  { title: '要上樓梯：這一步用走的', text: '下一個點高一格，瞬移不處理高低差，這一小步交給 pathfinder 走。走到了就<b>重新算路線</b>，再找下一段能瞬移的。這樣「瞬移一段、走一小步、重算」最多重複 12 輪。', why: '瞬移只做平的直線，就不會穿過天花板或懸空掉下去。困難的上下交給已經很穩的走路程式。', code: 'src/core/blink.js　blinkTravel() 裡的 bot.pathfinder.goto()', st: { path: true, bot: STAIR, walk: [P(5, 7), STAIR] } },
+  { title: '重算：斜線會擦到箱子角', text: '往右上斜的線都會擦過箱子的角（紅色虛線）。直線能到最遠的，只有走道轉角前的 (12, 6)。', why: '身體有 0.6 格寬，斜著鑽進兩排箱子中間的空隙，身體的一角一定會碰到箱子。', code: 'src/core/blink.js　planChain() → blinkProblem()', st: { path: true, bot: STAIR, rays: [{ from: STAIR, to: P(13, 4), expect: false, dy: -6 }, { from: STAIR, to: P(13, 5), expect: false, label: false }, { from: STAIR, to: P(12, 6), expect: true, body: true, dx: -10, dy: 22, anchor: 'end' }] } },
+  { title: '拆成 L 形，走得更遠', text: '程式再試「先橫再直」和「先直再橫」兩種走法。轉角放在 (13, 7)：兩段都是直線、都沒擋，終點 (13, 4) 已經進了走道，比剛才的 (12, 6) 遠，所以選 L 形。', why: '先對齊空隙，再直直進去，就不會擦到角。這是在 1 格寬的走道和箱子之間最常見的情況。', code: 'src/core/blink.js　lCorner()', st: { path: true, bot: STAIR, rays: [{ from: STAIR, to: P(13, 4), via: P(13, 7), expect: true, body: true, ok: 'L 形兩段都過得去', dx: 10, dy: 4 }] } },
+  { title: '整串先規劃好，再一段一段跳', text: '最後一段從走道口直線到箱子前面。<code>planChain</code> 先把整串算好（最多接 12 段），<code>blinkAlongPoints</code> 才依序跳。任何一段沒成功就停下，剩下的路用走的。', why: '整趟大約 18 格：走路要 4 秒多，瞬移 4 段加上中間走一步，不到 1 秒半。', code: 'src/core/blink.js　planChain() → blinkAlongPoints()', st: { path: true, bot: T, hops: [[S, P(5, 7)], [STAIR, P(13, 7)], [P(13, 7), P(13, 4)], [P(13, 4), T]], walk: [P(5, 7), STAIR], tag: '黃色：瞬移的段落　白色虛線：走路' } },
+  { title: '地上都跳不了：從上面越過去', text: '地面上一段都瞬移不了時，試著從上面越過：往上抬 → 橫越到終點正上方 → 落下。從抬高 1 格開始試，三段都沒擋就用，最多抬 6 格。只在空中幾個 tick，不用開飛行。', why: '這是側視圖。往上那一段先檢查頭上，一撞到天花板就整個放棄，不會再往上試。', code: 'src/core/blink.js　airRoute() → airBlink()', side: true }
+];
+
+// ---------- 倉儲分類（照 sortItems.js 的 planStep） ----------
+const SIZE = 27, HALF_SLOTS = Math.floor(SIZE / 2), MAX = 3;
+const layer = (loose, full = 0, part = 0) => ({ loose, full, part, empty: SIZE - loose - full - part, shulkers: full + part });
+function plan(st) {
+  const holding = st.inv.boxes.length > 0;
+  if (!holding && st.inv.loose === 0) return 0;
+  const top = st.layers[st.layers.length - 1];
+  if (holding) {
+    if (st.layers.some((l) => l.empty > 0)) return 1;
+    return st.layers.length >= MAX ? 2 : 3;
+  }
+  if (top.shulkers > HALF_SLOTS && st.layers.length < MAX) return 4;
+  if (top.empty > HALF_SLOTS) return 5;
+  return 6;
+}
+const RULES = [
+  ['身上沒有這種物品', '存完，換下一種'],
+  ['身上有裝好的界伏盒，某層有空格', '放進最下面有空格的那層'],
+  ['身上有界伏盒，3 層都滿', '私訊主人：該清理了'],
+  ['身上有界伏盒，沒空格', '往上疊一層箱子'],
+  ['最上層超過一半是界伏盒', '往上疊一層，放散裝'],
+  ['最上層空格超過一半', '散裝直接放進去'],
+  ['其他（空格剩一半以下）', '散裝裝進界伏盒']
+];
+function drawSort(st) {
+  let g = '';
+  const SL = 19, LW = 9 * SL + 14, LH = 3 * SL + 14, LX = 20, base = 250;
+  for (let i = 0; i < MAX; i++) {
+    const y = base - (i + 1) * (LH + 6);
+    const l = st.layers[i];
+    if (!l) {
+      g += `<rect x="${LX}" y="${y}" width="${LW}" height="${LH}" rx="6" fill="none" stroke="#4a4d55" stroke-dasharray="5 4"/><text x="${LX + LW / 2}" y="${y + LH / 2 + 5}" fill="#6f6d68" font-size="12" text-anchor="middle">第 ${i + 1} 層（還沒放）</text>`;
+      continue;
+    }
+    g += `<rect x="${LX}" y="${y}" width="${LW}" height="${LH}" rx="6" fill="#8a5a2b"/><rect x="${LX + 4}" y="${y + 4}" width="${LW - 8}" height="${LH - 8}" rx="3" fill="#3b2a1a"/>`;
+    const kinds = [...Array(l.loose).fill('l'), ...Array(l.full).fill('f'), ...Array(l.part).fill('p'), ...Array(l.empty).fill('e')];
+    kinds.forEach((k, n) => {
+      const X = LX + 7 + (n % 9) * SL, Y = y + 7 + Math.floor(n / 9) * SL;
+      if (k === 'l') g += `<rect x="${X}" y="${Y}" width="${SL - 3}" height="${SL - 3}" rx="2" fill="#8d8d92"/>`;
+      else if (k === 'f') g += `<rect x="${X}" y="${Y}" width="${SL - 3}" height="${SL - 3}" rx="2" fill="#a77bd0"/>`;
+      else if (k === 'p') g += `<rect x="${X}" y="${Y}" width="${SL - 3}" height="${SL - 3}" rx="2" fill="#5d4378"/><rect x="${X}" y="${Y + 8}" width="${SL - 3}" height="${SL - 11}" rx="2" fill="#a77bd0"/>`;
+      else g += `<rect x="${X}" y="${Y}" width="${SL - 3}" height="${SL - 3}" rx="2" fill="#2a1f14"/>`;
+    });
+    const hl = st.hl === i ? ` stroke="#ffd34d" stroke-width="3"` : '';
+    if (hl) g += `<rect x="${LX - 3}" y="${y - 3}" width="${LW + 6}" height="${LH + 6}" rx="8" fill="none"${hl}/>`;
+    g += `<text x="${LX + LW + 8}" y="${y + 18}" fill="#eceae4" font-size="12" font-weight="700">第 ${i + 1} 層</text><text x="${LX + LW + 8}" y="${y + 35}" fill="#a9a69d" font-size="12">空 ${l.empty}</text><text x="${LX + LW + 8}" y="${y + 51}" fill="#a9a69d" font-size="12">盒 ${l.shulkers}</text>`;
+  }
+  g += `<rect x="${LX - 6}" y="${base}" width="${LW + 12}" height="6" fill="#3a3d45"/>`;
+  g += `<rect x="${LX + LW / 2 - 18}" y="${base + 8}" width="36" height="10" rx="2" fill="#c8a86a"/><text x="${LX + LW / 2}" y="${base + 32}" fill="#c8a86a" font-size="12" text-anchor="middle">告示牌：圓石</text>`;
+  if (st.ground) {
+    g += `<rect x="${LX + LW + 30}" y="${base - 27}" width="26" height="26" rx="4" fill="#a77bd0" stroke="#ffd34d" stroke-width="2.5"/><rect x="${LX + LW + 18}" y="${base}" width="50" height="6" fill="#3a3d45"/><text x="${LX + LW + 43}" y="${base + 22}" fill="#ffd34d" font-size="12" font-weight="700" text-anchor="middle">放在地上</text>`;
+  }
+  // 背包
+  const IY = 308;
+  g += `<text x="${LX}" y="${IY}" fill="#eceae4" font-size="13" font-weight="700">BOT 背包</text>`;
+  let ix = LX + 66;
+  for (let i = 0; i < st.inv.loose; i++) { g += `<rect x="${ix}" y="${IY - 13}" width="15" height="15" rx="2" fill="#8d8d92"/>`; ix += 18; }
+  for (const b of st.inv.boxes) {
+    if (b === 'p') g += `<rect x="${ix}" y="${IY - 13}" width="15" height="15" rx="2" fill="#5d4378"/><rect x="${ix}" y="${IY - 6}" width="15" height="8" rx="2" fill="#a77bd0"/>`;
+    else if (b === 'f') g += `<rect x="${ix}" y="${IY - 13}" width="15" height="15" rx="2" fill="#a77bd0"/>`;
+    ix += 18;
+  }
+  for (let i = 0; i < st.inv.empty; i++) { g += `<rect x="${ix}" y="${IY - 13}" width="15" height="15" rx="2" fill="none" stroke="#a77bd0" stroke-width="1.5"/>`; ix += 18; }
+  if (!st.inv.loose && !st.inv.boxes.length && !st.inv.empty) g += `<text x="${ix}" y="${IY}" fill="#a9a69d" font-size="12">（沒有圓石了）</text>`;
+  g += `<text x="${LX}" y="${IY + 26}" fill="#a9a69d" font-size="12">灰＝散裝一疊　紫＝裝滿的界伏盒　半紫＝裝一半　紫框＝空盒</text>`;
+  // 判斷表
+  const RX = 300, RW = 248, RH = 37, RY = 30;
+  g += `<text x="${RX}" y="${RY - 10}" fill="#eceae4" font-size="13" font-weight="700">下一步怎麼做（planStep，由上往下）</text>`;
+  const pick = plan(st);
+  RULES.forEach(([cond, act], i) => {
+    const y = RY + i * (RH + 3), on = i === pick;
+    g += `<rect x="${RX}" y="${y}" width="${RW}" height="${RH}" rx="7" fill="${on ? '#ffd34d' : '#22242a'}" stroke="${on ? '#ffd34d' : '#34373f'}"/>`;
+    g += `<text x="${RX + 10}" y="${y + 15}" font-size="12" fill="${on ? '#17181c' : '#a9a69d'}">${esc(cond)}</text><text x="${RX + 10}" y="${y + 31}" font-size="12.5" font-weight="700" fill="${on ? '#17181c' : '#eceae4'}">→ ${esc(act)}</text>`;
+  });
+  return g;
+}
+const inv = (loose, boxes = [], empty = 0) => ({ loose, boxes, empty });
+const SORT = [
+  { title: '走到箱子前，每層都打開數一數', text: '圓石的箱子已經放了 10 疊，BOT 身上帶著 9 疊圓石和一個空界伏盒。先打開每一層，數空格、散裝、界伏盒各幾個。清單裡還沒有這種物品的話，會先拿箱子和告示牌開一格新的。', why: '最上層 27 格裡空了 17 格，超過一半（13），判斷表亮在「散裝直接放」。', code: 'src/sort/sortItems.js　storeOneBox() → scanLayers()', st: { layers: [layer(10)], inv: inv(9, [], 1), hl: 0 } },
+  { title: '散裝放進去，放到空格剩一半就停', text: '從背包一疊一疊點進箱子，放了 4 疊，空格剩 13 格就停。做完這一件事就回傳，<b>外面的迴圈再叫一次、重新打開箱子數</b>。', why: '現在空格剛好一半，不再「超過一半」，判斷表往下走到「散裝裝進界伏盒」。', code: 'src/sort/sortItems.js　depositLoose(…, keepFree = 13)', st: { layers: [layer(14)], inv: inv(5, [], 1), hl: 0 } },
+  { title: '剩下的散裝裝進界伏盒', text: '先找有沒有裝到一半的盒子可以接著裝（箱子裡有就先拿出來），沒有才用空盒。在箱子旁邊找一格空地，<b>先把位置記進倉儲清單</b>，再放下去、打開、把 5 疊圓石點進去，最後用鎬子敲回來撿起。', why: '背包裡不能把東西塞進界伏盒，一定要放成方塊。記下位置是為了斷線也找得回來。身上有了裝圓石的盒子，判斷表跳到第二條。', code: 'src/sort/sortItems.js　fillShulker() → placeShulker() → breakAndCollectShulker()', st: { layers: [layer(14)], inv: inv(0, ['p']), ground: true } },
+  { title: '盒子放回箱子：最下面有空格的那層', text: '裝了 5 疊的盒子放進第 1 層，清單記下「有一個裝一半的盒子」，下次先拿它接著裝。', why: '身上散裝和盒子都沒了，判斷表亮在第一條：圓石存完，換下一種物品。', code: 'src/sort/sortItems.js　depositShulker()', st: { layers: [layer(14, 0, 1)], inv: inv(0), hl: 0 } },
+  { title: '很多趟之後：第 1 層滿了', text: '第 1 層塞滿 14 疊散裝和 13 個盒子。BOT 又帶來一盒裝滿的圓石，可是沒有任何一層有空格。', why: '身上有盒子、沒空格、還沒到 3 層，判斷表亮在「往上疊一層箱子」。', code: 'src/sort/sortItems.js　planStep()', st: { layers: [layer(14, 13)], inv: inv(0, ['f']), hl: 0 } },
+  { title: '往上疊一層，盒子放進新的那層', text: '從門口補給箱拿來的儲物箱疊在第 1 層上面。重新數一次，第 2 層全空，盒子放進去。之後帶來的散裝，就放進第 2 層。', why: '另一條「最上層超過一半是界伏盒」也會疊新的一層：最上層塞滿盒子時，新的那層專門放散裝，散裝才有地方放。', code: 'src/sort/sortItems.js　addLayer()', st: { layers: [layer(14, 13), layer(0)], inv: inv(0, ['f']), hl: 1 } },
+  { title: '3 層都滿：私訊主人', text: '疊到設定的最多 3 層，每層都滿了。這次的圓石先留在身上，私訊主人「該清理物資了」，其他物品照常分類。', why: '跳過的原因在收尾時寫進「分類錯誤」日誌；分不完的東西放進佇列區，不會一直帶在身上。', code: 'src/sort/sortItems.js　storeOneBox() 的 full 分支 → ctx.alert()', st: { layers: [layer(14, 13), layer(13, 14), layer(14, 13)], inv: inv(0, ['f']) } }
+];
+
+// ---------- 播放 ----------
+const scenes = { blink: BLINK, sort: SORT };
+let scene = 'blink', idx = 0, timer = null;
+const $ = (id) => document.getElementById(id);
+const caps = { blink: '俯視圖（從上往下看）。棕色是箱子，綠點是 pathfinder 算出的路線，B 是 BOT。', sort: '一種物品專屬的那一疊箱子（正面看），格子排列是示意。右邊是程式的判斷，亮起來的是下一步要做的。' };
+function render() {
+  const list = scenes[scene], s = list[idx];
+  pic.setAttribute('viewBox', '0 0 560 340');
+  pic.innerHTML = `<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#ffd34d"/></marker></defs>` + (scene === 'sort' ? drawSort(s.st) : s.side ? drawSide() : drawMap(s.st));
+  $('cap').textContent = scene === 'blink' && s.side ? '側視圖（從旁邊看）。線畫的是腳的高度；紅色虛線是試過但撞到的高度。' : caps[scene];
+  $('num').textContent = `第 ${idx + 1} / ${list.length} 步`;
+  $('title').textContent = s.title;
+  $('text').innerHTML = s.text;
+  $('why').textContent = s.why;
+  $('code').textContent = s.code;
+  $('prev').disabled = idx === 0;
+  $('next').disabled = idx === list.length - 1;
+  $('dots').innerHTML = list.map((_, i) => `<button data-i="${i}" aria-label="第 ${i + 1} 步" aria-pressed="${i === idx}">${i + 1}</button>`).join('');
+  $('tab-blink').setAttribute('aria-pressed', scene === 'blink');
+  $('tab-sort').setAttribute('aria-pressed', scene === 'sort');
+}
+const go = (i) => { idx = Math.max(0, Math.min(scenes[scene].length - 1, i)); render(); };
+function stop() { clearInterval(timer); timer = null; $('play').setAttribute('aria-pressed', 'false'); $('play').textContent = '自動播放'; }
+$('prev').onclick = () => { stop(); go(idx - 1); };
+$('next').onclick = () => { stop(); go(idx + 1); };
+$('dots').onclick = (e) => { const b = e.target.closest('button'); if (b) { stop(); go(+b.dataset.i); } };
+$('play').onclick = () => {
+  if (timer) return stop();
+  if (idx === scenes[scene].length - 1) go(0);
+  $('play').setAttribute('aria-pressed', 'true'); $('play').textContent = '暫停';
+  timer = setInterval(() => { if (idx >= scenes[scene].length - 1) stop(); else go(idx + 1); }, 4500);
+};
+for (const k of ['blink', 'sort']) $('tab-' + k).onclick = () => { stop(); scene = k; idx = 0; render(); };
+addEventListener('keydown', (e) => {
+  if (e.target.closest && e.target.closest('input,textarea')) return;
+  if (e.key === 'ArrowLeft') { stop(); go(idx - 1); }
+  if (e.key === 'ArrowRight') { stop(); go(idx + 1); }
+});
+
+// ---------- 被拉回次數 ----------
+let pulls = 0;
+function meter() {
+  $('fill').style.width = `${Math.min(100, pulls * 5)}%`;
+  $('meterText').textContent = pulls === 0 ? '10 分鐘內被拉回 0 次：照常瞬移。'
+    : pulls < 10 ? `10 分鐘內被拉回 ${pulls} 次：照常瞬移，不印提醒（多半是 LAG）。`
+    : pulls < 20 ? `10 分鐘內被拉回 ${pulls} 次：照常瞬移，紀錄裡印一行「可能 LAG」提醒。`
+    : '10 分鐘內被拉回 20 次：當作伺服器不准，這次開機不再瞬移，私訊主人。重開 BOT 或私訊 tptest 才會重新開始算。';
+  $('pull').disabled = pulls >= 20;
+}
+$('pull').onclick = () => { pulls++; meter(); };
+$('reset').onclick = () => { pulls = 0; meter(); };
+
+
+render();
+meter();
+}
+</script>
+</body>
+</html>
