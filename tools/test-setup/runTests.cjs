@@ -12,12 +12,17 @@
 //   - 臨時跑一次：npm run test:serial、npm run test:parallel，或設環境變數 TEST_MODE=serial
 //   - 只跑某幾個檔：npm test -- src/sort/sort.test.js（後面的參數原樣交給 node --test）
 //   - 並行失敗不要自動重跑：TEST_NO_RETRY=1
+//
+// 每次跑完在 logs/測試紀錄.txt 加一行（時間、模式、測試數、失敗數、秒數、有沒有自動重跑和重跑結果），只留最近 HISTORY_KEEP 次。
 const { spawn } = require('child_process');
+const fs = require('fs');
 const path = require('path');
 
 const DEFAULT_MODE = 'parallel';
 
 const ROOT = path.resolve(__dirname, '../..');
+const HISTORY_FILE = path.join(ROOT, 'logs', '測試紀錄.txt');
+const HISTORY_KEEP = 20;
 const MODES = {
     parallel: ['--require', path.join(__dirname, 'quietConsole.cjs'), '--test'],
     serial: ['--test', '--test-isolation=none']
@@ -52,6 +57,54 @@ function failedFiles(output) {
     return [...files];
 }
 
+/** 從測試輸出讀出 { tests, fail, seconds }（讀不到的是 null）。 */
+function readStats(output) {
+    // eslint-disable-next-line no-control-regex
+    const text = output.replace(/\u001b\[[0-9;]*m/g, '');
+    const number = (label) => {
+        const match = new RegExp(`ℹ ${label} ([\\d.]+)`).exec(text);
+        return match ? Number(match[1]) : null;
+    };
+    const ms = number('duration_ms');
+    return { tests: number('tests'), fail: number('fail'), seconds: ms === null ? null : Number((ms / 1000).toFixed(1)) };
+}
+
+const two = (n) => String(n).padStart(2, '0');
+function timestamp(date = new Date()) {
+    return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
+}
+
+/** 一次測試的紀錄文字。retry：並行失敗後串聯重跑的結果。 */
+function historyLine({ mode, args, first, retry, date }) {
+    const stats = readStats(first.output);
+    const parts = [
+        `[${timestamp(date)}]`,
+        mode === 'parallel' ? '並行' : '串聯',
+        `${stats.tests ?? '?'} 個`,
+        first.code === 0 ? '✅ 全過' : `❌ 失敗 ${stats.fail ?? '?'}`,
+        `${stats.seconds ?? '?'} 秒`
+    ];
+    const files = args.filter((arg) => !arg.startsWith('-'));
+    if (files.length > 0) parts.push(`只跑 ${files.map((f) => path.basename(f)).join('、')}`);
+    if (retry) {
+        const failed = failedFiles(first.output).map((f) => path.basename(f));
+        const again = readStats(retry.second.output);
+        parts.push(`🔁 並行失敗${failed.length > 0 ? `（${failed.join('、')}）` : ''}${retry.garbled ? '［輸出亂掉］' : ''} → 串聯重跑${retry.second.code === 0 ? '通過（並行才有的問題）' : `也失敗 ${again.fail ?? '?'}（真的壞了）`}`);
+    }
+    return parts.join(' ｜ ');
+}
+
+/** 紀錄檔加一行，只留最近 HISTORY_KEEP 行。寫不進去不影響測試結果。 */
+function appendHistory(line, file = HISTORY_FILE, keep = HISTORY_KEEP) {
+    try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean) : [];
+        fs.writeFileSync(file, `${[...old, line].slice(-keep).join('\n')}\n`, 'utf8');
+    } catch (err) {
+        console.error(`⚠️ 測試紀錄寫不進去：${err.message}`);
+    }
+}
+
 async function main() {
     const args = process.argv.slice(2);
     let mode = process.env.TEST_MODE || DEFAULT_MODE;
@@ -63,8 +116,12 @@ async function main() {
     }
 
     console.log(`🧪 測試模式：${mode === 'parallel' ? 'parallel（並行，訊息關掉；要看訊息用 npm run test:serial）' : 'serial（串聯）'}`);
+    const date = new Date();
     const first = await run(mode, args);
-    if (first.code === 0 || mode !== 'parallel' || process.env.TEST_NO_RETRY) return first.code;
+    if (first.code === 0 || mode !== 'parallel' || process.env.TEST_NO_RETRY) {
+        appendHistory(historyLine({ mode, args, first, date }));
+        return first.code;
+    }
 
     const files = failedFiles(first.output);
     const garbled = /Unable to deserialize cloned data/.test(first.output);
@@ -75,6 +132,7 @@ async function main() {
     console.log('🔁 自動改用串聯、打開訊息重跑一次，確認是並行的問題還是真的壞了：');
     const flags = args.filter((arg) => arg.startsWith('-'));
     const second = await run('serial', [...flags, ...retryFiles]);
+    appendHistory(historyLine({ mode, args, first, retry: { second, garbled }, date }));
 
     console.log('\n📋 ─────────────────────────────────────────────');
     if (second.code === 0) {
@@ -87,7 +145,11 @@ async function main() {
     return second.code;
 }
 
-main().then((code) => process.exit(code), (err) => {
-    console.error('❌ 測試入口出錯：', err);
-    process.exit(1);
-});
+if (require.main === module) {
+    main().then((code) => process.exit(code), (err) => {
+        console.error('❌ 測試入口出錯：', err);
+        process.exit(1);
+    });
+}
+
+module.exports = { historyLine, appendHistory, readStats, failedFiles, HISTORY_KEEP };
