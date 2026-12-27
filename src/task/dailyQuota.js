@@ -1,5 +1,6 @@
 // 每日任務額度：廢土每天最多解 TASK_DAILY.LIMIT 個任務（120），鑽石時段（約 22:00 起，側邊欄獎勵後面寫「鑽石時段加成中」）
-// 獎勵最多，所以解到 LIMIT - RESERVE 個（110）就先不接，最後 RESERVE 個留到鑽石時段再解。
+// 獎勵最多，RESERVE > 0 時解到 LIMIT - RESERVE 個就先不接，最後 RESERVE 個留到鑽石時段再解。
+// 預設 RESERVE 0：2026-12-27 看到伺服器約 21:30 重置任務數，重置後一開始就是鑽石時段，結尾不用保留。
 //
 // 今天解了幾個：數今天的記錄檔（logs/日期.txt）裡「💵 [收入]」那幾行，每個任務結束領到獎金會記一行。
 // 重開 BOT 也接得上；過了午夜換新的記錄檔，自然從 0 開始。主人用同一個帳號手動解的、/qskip 跳過的不會算進去。
@@ -8,7 +9,7 @@ const path = require('path');
 const config = require('../../config');
 const { LOG_CONFIG, logFileName } = require('../core/logFile');
 
-const DEFAULTS = { LIMIT: 120, RESERVE: 10, DIAMOND_START: '22:00' };
+const DEFAULTS = { LIMIT: 120, RESERVE: 0, DIAMOND_START: '22:00' };
 // 側邊欄看到「鑽石時段加成中」之後，這麼久內都當作還在鑽石時段（停下不接任務時看不到獎勵那行）
 const DIAMOND_SEEN_MS = 60 * 60 * 1000;
 const DONE_PATTERN = /💵 \[收入\]/;

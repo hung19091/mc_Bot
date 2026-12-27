@@ -13,9 +13,10 @@ module.exports = buildConfig({
     // 任務模式（任務內容設定在 tasks.js）
     TASK_AUTO_START: true,                 // true：程式啟動後第一次登入就自動進入任務模式（MASTER_NOTIFY 開著才私訊主人）；false：私訊 task 才開始
     TASK_HOME_COMMAND: null,               // 任務完成、發完獎後回家待命的指令；沒寫就用 WARP_BASE_COMMAND
-    // 每日任務額度：每天最多 LIMIT 個；解到 LIMIT - RESERVE 個就先不接，最後 RESERVE 個留到鑽石時段（獎勵加成最多）。
-    // 今天解了幾個是數今天記錄檔裡的「💵 [收入]」（手動解的不算）。RESERVE: 0 = 不保留，照常一直接
-    TASK_DAILY: { LIMIT: 120, RESERVE: 10, DIAMOND_START: '22:00' },
+    // 每日任務額度：每天最多 LIMIT 個；RESERVE > 0 時，解到 LIMIT - RESERVE 個就先不接，最後 RESERVE 個留到鑽石時段。
+    // 目前 RESERVE: 0（不保留）：伺服器約 21:30 重置任務數，重置後一開始就是鑽石時段，結尾不會是鑽石，不用留。
+    // 今天解了幾個是數今天記錄檔裡的「💵 [收入]」（手動解的不算，且是照電腦日期、午夜歸零，跟伺服器重置時間不同）
+    TASK_DAILY: { LIMIT: 120, RESERVE: 0, DIAMOND_START: '22:00' },
     SET_HOME_COMMAND: '/sethome',          // 私訊 sethome 時 BOT 送出的指令（後面接 home 名稱）
     HOME_COMMAND: '/homes',                // 傳送到 home 的指令，回報時組成 tasks.js 可用的 cmd
     // tasks.js 用到的自己的傳送點（寫在 config.local.js）。沒填的地點，用到它的任務會直接 /qskip 跳過
