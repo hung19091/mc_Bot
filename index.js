@@ -26,6 +26,7 @@ const { installFlightTracker } = require('./src/task/flight');
 const { installPlayerInputSync } = require('./src/core/playerInput');
 // 沒裝遊戲的電腦（掛機用）：背景從 Mojang 下載物品中文名稱到 cache/（已經有就不動）
 require('./src/core/itemNames').prefetchItemNames();
+require('./src/core/items').restoreBorrowed(); // 讀回上次關掉前借了還沒還的東西（任務途中重開 BOT）
 const { notifyMaster, installChatGuard, isMasterNotifyEnabled } = require('./src/core/utils');
 const { installPanelBridge, reportMsaCode } = require('./src/core/panelBridge');
 const buildMode = require('./src/build/buildMode');

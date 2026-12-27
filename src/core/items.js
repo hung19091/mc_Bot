@@ -1,4 +1,6 @@
 // 背包相關的判斷與操作：物品數量、三件套是否齊全、背包是否已滿、丟出所有物品。
+const fs = require('fs');
+const path = require('path');
 const { sleep, errorMessage } = require('./utils');
 const SUPPLY_REQUIREMENTS = {
     steakMinToStart: 20, // 少於此數就回去補給
@@ -56,12 +58,63 @@ function describeMissingSupplies(bot) {
 }
 
 // 任務 take 步驟從箱子借來、還沒還的東西（taskManager 開始任務時登記，還完清掉）：存倉不能存走、不能丟，不然還不回去
+// 同時存成檔案（記錄資料夾的 借用中.json，兩個 BOT 各一份）：任務途中關掉 BOT 重開，還記得哪些是借的、要還去哪。
 let borrowedRecords = [];
+const BORROW_FILE_NAME = '借用中.json';
+let borrowFile = null; // restoreBorrowed 之後才存檔（測試不會寫到真的記錄資料夾）
 
-/** 登記目前任務借來的紀錄（[{ names: [...] }]）；傳空陣列代表都還了。 */
+function saveBorrowed() {
+    if (!borrowFile) return;
+    try {
+        if (borrowedRecords.length === 0) {
+            if (fs.existsSync(borrowFile)) fs.unlinkSync(borrowFile);
+        } else {
+            fs.writeFileSync(borrowFile, JSON.stringify(borrowedRecords, null, 2));
+        }
+    } catch (err) {
+        console.log(`⚠️ [借用] 借用紀錄存檔失敗：${errorMessage(err)}`);
+    }
+}
+
+/** 登記目前任務借來的紀錄（[{ names: [...] }]）；傳空陣列代表都還了。之後 push 進去的也會自動存檔。 */
 function trackBorrowed(records) {
     borrowedRecords = Array.isArray(records) ? records : [];
+    if (borrowedRecords.push === Array.prototype.push) {
+        Object.defineProperty(borrowedRecords, 'push', {
+            value(...items) {
+                const length = Array.prototype.push.apply(this, items);
+                if (this === borrowedRecords) saveBorrowed();
+                return length;
+            },
+            enumerable: false
+        });
+    }
+    saveBorrowed();
 }
+
+/**
+ * 程式啟動時讀回上次沒還的借用紀錄（任務途中關掉 BOT）；之後的變動都會存到這個檔案。
+ * @returns {object[]} 讀回來的紀錄（沒有就是空陣列）
+ */
+function restoreBorrowed(dir = require('./logFile').LOG_CONFIG.dir) {
+    borrowFile = path.join(dir, BORROW_FILE_NAME);
+    let records = [];
+    try {
+        if (fs.existsSync(borrowFile)) records = JSON.parse(fs.readFileSync(borrowFile, 'utf8'));
+    } catch (err) {
+        console.log(`⚠️ [借用] 讀不懂 ${borrowFile}（${errorMessage(err)}），當作沒有借東西`);
+    }
+    records = Array.isArray(records) ? records.filter((r) => r && Array.isArray(r.names)) : [];
+    if (records.length > 0) {
+        const where = (r) => (r.chest ? `(${r.chest.join(', ')})` : `「${r.sign || '補給'}」箱子`);
+        console.log(`📒 [借用] 上次關掉前還沒還：${records.map((r) => `${r.names.join('、')} → ${where(r)}`).join('；')}，存倉不會收走，下一個任務結束時一起還`);
+    }
+    trackBorrowed(records);
+    return records;
+}
+
+/** 目前登記的借用紀錄（taskManager 開始新任務時接著用，上次沒還成的一起還）。 */
+const getBorrowed = () => borrowedRecords;
 
 const isBorrowed = (name) => borrowedRecords.some((record) => Array.isArray(record.names) && record.names.includes(name));
 
@@ -162,6 +215,8 @@ async function tossAllItems(bot) {
 
 module.exports = {
     trackBorrowed,
+    restoreBorrowed,
+    getBorrowed,
     TOSS_CONFIG,
     getCarriedItems,
     tossAllItems,
