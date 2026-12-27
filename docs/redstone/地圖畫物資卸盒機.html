@@ -109,13 +109,42 @@ kbd{border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:13px}
 ・紅石粉從旁邊<b>經過但沒有指向</b>活塞。<br>
 ・電源在活塞<b>正面</b>（活塞頭那一側）。<br>
 ・<b>斜對角</b>的電源（半連接的斜上方除外）。</p></div>
-<div class="card"><h3>半連接的陷阱：要「被更新」才會動</h3><p>靠半連接得到電的活塞，<b>不會馬上伸出</b>，要等它旁邊有方塊變化（方塊更新）才發現自己該動。反過來，電沒了也可能一直伸著。這就是「BUD 開關」的原理，也是紅石機關偶爾「卡住」的常見原因。這台卸盒機用音階盒解決：它一通電或斷電就改變自己的狀態，順便更新旁邊的活塞。</p></div>
+<div class="card"><h3>半連接的陷阱：要「被更新」才會動</h3><p>靠半連接得到電的活塞，<b>不會馬上伸出</b>，要等它旁邊有方塊變化（方塊更新）才發現自己該動。反過來，電沒了也可能一直伸著。這就是 BUD 的原理（下一段有圖解），也是紅石機關偶爾「卡住」的常見原因。這台卸盒機用音階盒解決：它一通電或斷電就改變自己的狀態，順便更新旁邊的活塞。</p></div>
 <div class="card"><h3>推不推得動，是另一回事</h3><p>
 ・推不動：黑曜石、基岩、伸出中的活塞、<b>有內容物的方塊</b>（箱子、熔爐、漏斗、投擲器、發射器），一次超過 12 個方塊。<br>
 ・推了會被打掉：<b>界伏盒</b>、火把、紅石粉、比較器、中繼器等。<br>
 ・黏性活塞收到<b>極短脈衝</b>（不到 2 遊戲刻）會把方塊「吐」出去、不拉回來。</p></div>
 </div>
 <p class="note">以上是 Java 版規則；基岩版沒有半連接，有些細節不同。</p>
+</div>
+</section>
+
+<section class="band alt">
+<div class="wrap">
+<h2>BUD：活塞在等「通知」</h2>
+<p class="lead">半連接的活塞已經有電，卻要等旁邊有方塊改變才會動。拿這個特性來偵測「旁邊有沒有變化」的裝置，叫 <b>BUD（方塊更新偵測器）</b>。</p>
+<figure style="margin:0">
+<svg viewBox="0 0 600 150" role="img" aria-label="四格側視圖：按鈕裝在活塞正上方兩格的石頭上。1 按下按鈕，活塞有電但不動；2 旁邊放一塊石頭，活塞伸出；3 按鈕彈起，活塞仍伸著；4 敲掉石頭，活塞縮回" style="display:block;width:100%;max-width:720px;margin:6px auto 4px;font-family:inherit"><line x1="26" y1="98" x2="142" y2="98" stroke="#34373f" stroke-width="2"/><rect x="66" y="40" width="26" height="26" rx="3" fill="none" stroke="#ff3b2f" stroke-width="1.5" stroke-dasharray="4 3"/><rect x="64" y="8" width="30" height="30" rx="3" fill="#ff3b2f" stroke="#17181c" stroke-width="1.5"/><rect x="58" y="18" width="6" height="10" rx="1" fill="#ff3b2f"/><rect x="64" y="68" width="30" height="30" rx="3" fill="#77767a" stroke="#17181c" stroke-width="1.5"/><rect x="88" y="69" width="6" height="28" fill="#7fb35a"/><text x="79.0" y="120" fill="#eceae4" font-size="13" font-weight="700" text-anchor="middle">1. 按下按鈕</text><text x="79.0" y="138" fill="#a9a69d" font-size="12" text-anchor="middle">有電但沒人通知：不動</text><line x1="176" y1="98" x2="292" y2="98" stroke="#34373f" stroke-width="2"/><rect x="216" y="40" width="26" height="26" rx="3" fill="none" stroke="#ff3b2f" stroke-width="1.5" stroke-dasharray="4 3"/><rect x="214" y="8" width="30" height="30" rx="3" fill="#ff3b2f" stroke="#17181c" stroke-width="1.5"/><rect x="208" y="18" width="6" height="10" rx="1" fill="#ff3b2f"/><rect x="214" y="68" width="30" height="30" rx="3" fill="#77767a" stroke="#17181c" stroke-width="1.5"/><rect x="240" y="80" width="28" height="6" fill="#b48a52"/><rect x="266" y="69" width="8" height="28" fill="#7fb35a" stroke="#17181c"/><rect x="184" y="68" width="30" height="30" rx="3" fill="#8d8d92" stroke="#ffd34d" stroke-width="2.5"/><text x="229.0" y="120" fill="#eceae4" font-size="13" font-weight="700" text-anchor="middle">2. 旁邊放石頭</text><text x="229.0" y="138" fill="#a9a69d" font-size="12" text-anchor="middle">被通知了：伸出</text><line x1="326" y1="98" x2="442" y2="98" stroke="#34373f" stroke-width="2"/><rect x="366" y="40" width="26" height="26" rx="3" fill="none" stroke="#4a4d55" stroke-width="1.5" stroke-dasharray="4 3"/><rect x="364" y="8" width="30" height="30" rx="3" fill="#6b6b70" stroke="#17181c" stroke-width="1.5"/><rect x="358" y="18" width="6" height="10" rx="1" fill="#c8a86a"/><rect x="364" y="68" width="30" height="30" rx="3" fill="#77767a" stroke="#17181c" stroke-width="1.5"/><rect x="390" y="80" width="28" height="6" fill="#b48a52"/><rect x="416" y="69" width="8" height="28" fill="#7fb35a" stroke="#17181c"/><rect x="334" y="68" width="30" height="30" rx="3" fill="#8d8d92" stroke="#ffd34d" stroke-width="2.5"/><text x="379.0" y="120" fill="#eceae4" font-size="13" font-weight="700" text-anchor="middle">3. 按鈕彈起</text><text x="379.0" y="138" fill="#a9a69d" font-size="12" text-anchor="middle">沒電也沒人通知：還伸著</text><line x1="476" y1="98" x2="592" y2="98" stroke="#34373f" stroke-width="2"/><rect x="516" y="40" width="26" height="26" rx="3" fill="none" stroke="#4a4d55" stroke-width="1.5" stroke-dasharray="4 3"/><rect x="514" y="8" width="30" height="30" rx="3" fill="#6b6b70" stroke="#17181c" stroke-width="1.5"/><rect x="508" y="18" width="6" height="10" rx="1" fill="#c8a86a"/><rect x="514" y="68" width="30" height="30" rx="3" fill="#77767a" stroke="#17181c" stroke-width="1.5"/><rect x="538" y="69" width="6" height="28" fill="#7fb35a"/><rect x="485" y="69" width="28" height="28" rx="3" fill="none" stroke="#ffd34d" stroke-width="2" stroke-dasharray="4 3"/><text x="529.0" y="120" fill="#eceae4" font-size="13" font-weight="700" text-anchor="middle">4. 敲掉石頭</text><text x="529.0" y="138" fill="#a9a69d" font-size="12" text-anchor="middle">又被通知：縮回</text></svg>
+<figcaption>側視圖。按鈕裝在活塞<b>正上方兩格</b>的石頭上（跟卸盒機的 G 一樣），虛線框是半連接檢查的那一格，紅色＝有電，黃框＝放下或敲掉的石頭。「放石頭讓活塞伸出、敲掉才縮回」已在遊戲裡實驗確認。</figcaption>
+</figure>
+<div class="faq" style="margin-top:18px">
+<div class="card"><h3>更新是「敲門」，不是電</h3><p>更新的意思是通知鄰居：「你旁邊有東西變了，自己檢查一下。」<b>任何方塊的狀態改變</b>（放下、敲掉、開門、拉拉桿、活塞推拉），都會通知它面貼面的 <b>6 個鄰居</b>，斜對角收不到。活塞只在被通知的那一刻檢查自己有沒有電，其他時候維持原樣，所以才會出現上圖第 3 格「周圍完全沒電卻一直伸著」。這個狀態存檔再進來也一樣。</p></div>
+<div class="card"><h3>為什麼石頭不會轉發，音階盒會</h3><p>大部分方塊<b>不記錄自己有沒有電</b>，「這塊石頭有沒有電」是別人臨時問、臨時算的。電源一變，石頭被通知，但它沒有東西可改，通知就停在它那裡。音階盒身上有 <b>powered</b> 屬性，電一變就改掉自己的記錄，狀態改了，就再去通知 6 個鄰居。按 <kbd>F3</kbd> 對著方塊可以看到這些屬性：音階盒有 powered，石頭什麼都沒有。紅石燈、門、活板門、鐵軌也都會這樣轉發。</p></div>
+<div class="card"><h3>BUD 和偵測器差在哪</h3><p>
+・<b>偵測器</b>：只看臉前<b>一格</b>的<b>狀態改變</b>，自動發一個短脈衝就結束。作物長大、熔爐點火這種「改了狀態但不通知」的變化也看得到。<br>
+・<b>BUD</b>：自己周圍 <b>6 面</b>收到<b>通知</b>就反應，而且會<b>維持</b>伸出或縮回，直到下一次通知。能從頭上兩格取電。<br>
+兩者偵測的東西不一樣，會互相漏掉對方抓得到的變化。</p></div>
+<div class="card"><h3>有了偵測器，為什麼還需要 BUD</h3><p>
+・<b>從上面兩格取電，省空間</b>：卸盒機的電從 G 上方兩格的綠寶石①下來，中間還塞得下音階盒，不用另外拉線路。<br>
+・<b>會記住狀態</b>：伸出後一直保持，等於不用電的記憶格。卸盒機的 G 在盒子有東西時一直伸著，就是靠這點。<br>
+・<b>六面都感應</b>：一個 BUD 抵好幾台偵測器。<br>
+・<b>藏得住</b>：例如開關活板門就觸發隱藏門，外面看不到紅石零件。</p></div>
+<div class="card"><h3>機器偶爾卡住？先懷疑 BUD</h3><p>
+・<b>症狀</b>：活塞該縮回卻一直伸著；或該動不動，在旁邊放個方塊、敲個方塊它突然動了。<br>
+・<b>查法</b>：看那顆活塞<b>頭上那一格</b>，周圍有沒有電源。有，就是半連接，它在等通知。<br>
+・<b>修法</b>：要它跟著電動，就像卸盒機一樣放一個會轉發的方塊（音階盒、紅石燈）；不要半連接，就把電源移開。</p></div>
+<div class="card"><h3>從哪來的</h3><p>2011 年活塞剛加入時，程式多檢查了「上面那一格有沒有電」，一般認為是抄了門的程式（門有兩格高）。玩家發現後拿來做裝置，Mojang 就把它當功能保留。<b>只有 Java 版有</b>，基岩版的 BUD 設計會失效。<b>投擲器和發射器</b>也有半連接，一樣會等通知。偵測器到 2016 年（1.11）才加入。</p></div>
+</div>
 </div>
 </section>
 
