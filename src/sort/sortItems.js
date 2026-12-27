@@ -1965,6 +1965,12 @@ async function arriveAtStorage(ctx) {
         if (parts.length) console.log(`🔄 [分類] 倉儲清單對齊告示牌：${parts.join('；')}`);
         ctx.notes.push(...sync.duplicates);
     }
+    if (Object.keys(ctx.map.items).length === 0) {
+        // 清單還是空的（換電腦後照告示牌也找不到）：說清楚看到什麼，不然 sortcheck 只會說「沒有異常」
+        const text = `倉儲清單是空的，照告示牌也沒找到物品箱子：${scanText(sync.scanned)}`;
+        console.log(`🔍 [分類] ${text}；起點 ${JSON.stringify(s.ORIGIN)} 面向 ${s.FACING}、一排往 ${s.ROW_DIR}、下一排往 ${s.NEXT_ROW_DIR}`);
+        ctx.notes.push(text);
+    }
     await recoverPlacedShulkers(ctx);
     // 之前記成「擋住」的格子，現在空了就重新開放（新物品照順序會先補）
     const freed = unblockSlots(ctx);
@@ -2461,12 +2467,16 @@ async function sortNames(ctx, names) {
  * @returns {{count: number, added: string[], updated: string[], duplicates: string[], unknown: string[]}}
  */
 function syncWithSigns(bot, s, data) {
-    const result = { count: 0, added: [], updated: [], duplicates: [], unknown: [] };
+    // scanned：格子裡看到幾個箱子、幾格不是箱子、幾格區塊沒載入（清單重建不起來時用來判斷是起點算錯還是太遠）
+    const result = { count: 0, added: [], updated: [], duplicates: [], unknown: [], scanned: { chests: 0, other: 0, unloaded: 0 } };
     const owners = new Map(Object.entries(data.items).map(([name, entry]) => [entry.slot, name]));
     const block = (index) => { if (!data.blocked.includes(index)) data.blocked.push(index); };
     for (let index = 0; index < map.totalSlots(s); index++) {
         const base = map.slotBase(s, index);
         const chest = bot.blockAt(base);
+        if (!chest) result.scanned.unloaded++;
+        else if (chest.name !== 'chest') result.scanned.other++;
+        else result.scanned.chests++;
         if (!chest || chest.name !== 'chest') continue;
         const words = getSignText(bot.blockAt(map.frontOf(s, base))).split(/\s+/).map((word) => word.trim()).filter(Boolean);
         const name = words.map((word) => word.toLowerCase()).find((word) => /^[a-z0-9_]+$/.test(word) && bot.registry.itemsByName[word]);
@@ -2507,6 +2517,13 @@ function syncWithSigns(bot, s, data) {
         result.count++;
     }
     return result;
+}
+
+/** 掃格子的結果寫成一句話。 */
+function scanText({ chests, other, unloaded }) {
+    const hint = chests === 0 && other > 0 ? '，格子上一個箱子都沒有，L 型算出來的起點或方向可能跟箱子對不上'
+        : unloaded > 0 ? '，有些格子太遠還沒載入，靠近一點再 sortcheck' : '';
+    return `格子上有 ${chests} 個箱子、${other} 格不是箱子、${unloaded} 格區塊沒載入${hint}`;
 }
 
 /** 換一台電腦（清單是空的）時照告示牌重建：就是 syncWithSigns。 */
@@ -2586,7 +2603,8 @@ async function setupFromCorner(bot, isActive, limit = {}) {
     console.log(`📐 [分類設定] ${result.info}`);
     const rebuiltText = rebuilt && rebuilt.count > 0
         ? `；照告示牌找回 ${rebuilt.count} 種物品的箱子${rebuilt.unknown.length ? `（${rebuilt.unknown.length} 個箱子看不懂告示牌，先跳過那幾格）` : ''}${rebuilt.duplicates.length ? `；${rebuilt.duplicates.join('；')}` : ''}`
-        : '';
+        : rebuilt ? `；照告示牌沒找回任何物品（${scanText(rebuilt.scanned)}）` : '';
+    if (rebuilt && rebuilt.count === 0) console.log(`🔍 [分類設定] 照告示牌重建不到東西：${scanText(rebuilt.scanned)}；起點 ${JSON.stringify(data.layout.ORIGIN)} 面向 ${data.layout.FACING}、一排往 ${data.layout.ROW_DIR}、下一排往 ${data.layout.NEXT_ROW_DIR}`);
     return `✅ 分類倉儲設定好了：${result.info}${shardNow ? `，倉庫在 ${shardNow} 分流` : ''}${rebuiltText}。之後存倉就會自動分類${stored > 0 ? `（清單原有的 ${stored} 種照舊）` : ''}`;
 }
 
