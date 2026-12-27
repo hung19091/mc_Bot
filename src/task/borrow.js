@@ -3,6 +3,7 @@
 // （用掉的就算了）；人已經不在箱子附近（例如拿完劍又傳送去打怪），就先用同一個 /warp 回去再放。
 // 箱子裡沒有、又是自己做得出來的東西（例如釣竿，見 BORROW_CONFIG.craftWhenMissing）：去地下倉儲拿材料、
 // 用門口的工作台做，再傳送回來繼續任務，結束後一樣放回這個箱子；做不出來就寫卡住記錄、跳過任務。
+// 做不出來、但倉庫有放的東西（例如繁殖用的小麥，見 BORROW_CONFIG.storageWhenMissing）：直接去地下倉儲拿，流程一樣。
 const { Vec3 } = require('vec3');
 const { TASK_SUPPLY_SIGN_KEYWORD, TELEPORT_WAIT_MS } = require('../../config');
 const { runChestTransaction, findSignChest } = require('../mining/signChest');
@@ -15,11 +16,16 @@ const BORROW_CONFIG = {
     actionPauseMs: 300,
     fallbackReach: 4.5,     // 找不到告示牌時，翻眼睛到箱子中心這麼近（伸手可得）的箱子
     // 箱子裡沒有就自己做的物品 → 做幾個（take 步驟可以寫 craft: 數量 改掉，craft: 0 不做）
-    craftWhenMissing: { fishing_rod: 2 }
+    craftWhenMissing: { fishing_rod: 2 },
+    // 箱子裡沒有就去地下倉儲拿的物品（拿 take 的 count 個，沒寫 count 拿一組；take 步驟寫 fromStorage: false 不拿）
+    storageWhenMissing: ['wheat']
 };
 
-// 測試換得掉：到地下倉儲拿材料做東西
-const deps = { craftFromStorage: (...args) => require('../sort/sortItems').craftFromStorage(...args) };
+// 測試換得掉：到地下倉儲拿材料做東西、直接拿東西
+const deps = {
+    craftFromStorage: (...args) => require('../sort/sortItems').craftFromStorage(...args),
+    takeFromStorage: (...args) => require('../sort/sortItems').takeFromStorage(...args)
+};
 
 const CONTAINER_NAMES = new Set(['chest', 'trapped_chest', 'barrel']);
 
@@ -57,6 +63,8 @@ function findBorrowChest(bot, { chest: chestPos, sign } = {}) {
  * - craft：箱子裡沒有（或找不到箱子）時，去地下倉儲拿材料做幾個（只拿一種物品時才有用）；沒寫照
  *   BORROW_CONFIG.craftWhenMissing（釣竿做 2 把）。做好傳送回 warp，結束後放回這個箱子；做不出來就發出
  *   「做不下去」，任務模式寫卡住記錄（logs/卡住/）並跳過任務
+ * - fromStorage：箱子裡沒有時去地下倉儲拿 count 個（沒寫 count 拿一組）；沒寫照 BORROW_CONFIG.storageWhenMissing（小麥）。
+ *   拿到傳送回 warp，結束後剩的放回這個箱子；拿不到一樣寫卡住記錄、跳過任務
  * @param {import('mineflayer').Bot} bot
  * @param {{names: string[], chest?: number[], sign?: string, count?: number, first?: boolean, optional?: boolean, skipIfHave?: boolean, via?: string, warp?: string|null}} options
  *   warp：拿東西前最後一個 cmd 步驟，歸還時人不在附近就用它傳送回來
@@ -64,9 +72,17 @@ function findBorrowChest(bot, { chest: chestPos, sign } = {}) {
  * @returns {Promise<{chest: number[]|null, sign?: string, names: string[], warp: string|null}|null>}
  *   借用紀錄（chest 為 null 代表還沒去過箱子，歸還時傳送過去用告示牌找）；沒拿到或任務停止時為 null
  */
-async function takeFromChest(bot, { names, chest: chestPos, sign, count, first = false, optional = false, skipIfHave = false, via = null, warp = null, craft }, isActive) {
+async function takeFromChest(bot, { names, chest: chestPos, sign, count, first = false, optional = false, skipIfHave = false, via = null, warp = null, craft, fromStorage }, isActive) {
     if (via) warp = via;
-    const craftCount = craft ?? (names.length === 1 ? BORROW_CONFIG.craftWhenMissing[names[0]] : 0);
+    const single = names.length === 1;
+    const craftCount = craft ?? (single ? BORROW_CONFIG.craftWhenMissing[names[0]] : 0);
+    const storageCount = single && (fromStorage ?? BORROW_CONFIG.storageWhenMissing.includes(names[0])) ? (count || 64) : 0;
+    // 箱子裡沒有：先看能不能自己做，再看能不能去倉庫拿；都不行回傳 null（照原本丟錯或略過）
+    const insteadOf = (chest, why) => {
+        if (craftCount > 0) return supplyInstead(bot, { mode: 'craft', product: names[0], count: craftCount, chest, sign, warp }, why, isActive);
+        if (storageCount > 0) return supplyInstead(bot, { mode: 'storage', product: names[0], count: storageCount, chest, sign, warp }, why, isActive);
+        return null;
+    };
     const owned = names.filter((name) => countItems(bot, name) > 0);
     if (skipIfHave && owned.length > 0) {
         const { chest: nearby } = findBorrowChest(bot, { chest: chestPos, sign });
@@ -110,7 +126,8 @@ async function takeFromChest(bot, { names, chest: chestPos, sign, count, first =
     }
     if (!chestBlock) {
         const text = chestPos ? reason : `${reason}，伸手可得的箱子也沒有 ${names.join('、')}`;
-        if (craftCount > 0) return craftInstead(bot, { product: names[0], count: craftCount, chest: chestPos ?? null, sign, warp }, text, isActive);
+        const instead = insteadOf(chestPos ?? null, text);
+        if (instead) return instead;
         if (!optional) throw new Error(text);
         console.log(`⚠️ [拿取] ${text}，不拿 ${names.join('、')}，繼續任務`);
         return null;
@@ -120,10 +137,9 @@ async function takeFromChest(bot, { names, chest: chestPos, sign, count, first =
     if (result.reason === 'cancelled') return null;
     if (!result.ok) {
         const text = empty ? `箱子裡沒有 ${names.join('、')}` : `從箱子拿 ${names.join('、')} 失敗（${result.reason}）`;
-        if (empty && craftCount > 0) {
-            const { x, y, z } = chestBlock.position;
-            return craftInstead(bot, { product: names[0], count: craftCount, chest: [x, y, z], sign, warp }, text, isActive);
-        }
+        const { x, y, z } = chestBlock.position;
+        const instead = empty ? insteadOf([x, y, z], text) : null;
+        if (instead) return instead;
         if (!optional) throw new Error(text);
         console.log(`ℹ️ [拿取] ${text}，不拿，繼續任務`);
         return null;
@@ -135,26 +151,30 @@ async function takeFromChest(bot, { names, chest: chestPos, sign, count, first =
 const posText = (pos) => `(${pos.x}, ${pos.y}, ${pos.z})`;
 
 /**
- * 箱子裡沒有 product：去地下倉儲拿材料做 count 個，做好傳送回 warp（任務點），回傳借用紀錄（結束後放回 chest／sign 的箱子）。
- * 做不出來：發出「做不下去」事件（任務模式寫卡住記錄、跳過任務），再丟出錯誤停下這次的步驟。
+ * 箱子裡沒有 product：去地下倉儲拿材料做（mode 'craft'）或直接拿（mode 'storage'）count 個，
+ * 好了傳送回 warp（任務點），回傳借用紀錄（結束後放回 chest／sign 的箱子）。
+ * 做不出來、拿不到：發出「做不下去」事件（任務模式寫卡住記錄、跳過任務），再丟出錯誤停下這次的步驟。
  */
-async function craftInstead(bot, { product, count, chest, sign, warp }, why, isActive) {
-    console.log(`🔨 [拿取] ${why}，去地下倉儲拿材料做 ${count} 個${zhName(product)}`);
+async function supplyInstead(bot, { mode, product, count, chest, sign, warp }, why, isActive) {
+    const crafting = mode === 'craft';
+    console.log(`${crafting ? '🔨' : '📦'} [拿取] ${why}，去地下倉儲${crafting ? '拿材料做' : '拿'} ${count} 個${zhName(product)}`);
     let made;
     try {
-        made = await deps.craftFromStorage(bot, product, count, isActive);
+        made = crafting
+            ? await deps.craftFromStorage(bot, product, count, isActive)
+            : await deps.takeFromStorage(bot, product, count, isActive);
     } catch (err) {
         made = { ok: false, made: 0, reason: errorMessage(err) };
     }
     if (!isActive()) return null;
     if (!made.ok) {
-        const reason = `${why}，自己做${zhName(product)}也失敗：${made.reason}`;
+        const reason = `${why}，${crafting ? `自己做${zhName(product)}也失敗` : `地下倉儲也拿不到${zhName(product)}`}：${made.reason}`;
         console.log(`❌ [拿取] ${reason}`);
         const { GIVE_UP_EVENT } = require('./craftCycle');
         bot.emit(GIVE_UP_EVENT, { reason });
         throw new Error(reason);
     }
-    console.log(`✅ [拿取] 做好 ${made.made} 個${zhName(product)}${warp ? `，傳送回任務點：${warp}` : ''}；任務結束後放回${chest ? ` (${chest.join(', ')}) 的` : '「' + (sign || TASK_SUPPLY_SIGN_KEYWORD) + '」'}箱子`);
+    console.log(`✅ [拿取] ${crafting ? `做好 ${made.made}` : `從倉庫拿了 ${made.got}`} 個${zhName(product)}${warp ? `，傳送回任務點：${warp}` : ''}；任務結束後放回${chest ? ` (${chest.join(', ')}) 的` : '「' + (sign || TASK_SUPPLY_SIGN_KEYWORD) + '」'}箱子`);
     if (warp) {
         bot.chat(warp);
         await sleep(BORROW_CONFIG.warpWaitMs);

@@ -61,9 +61,9 @@ test('take：從「HIRO_NAGA 釣竿飼料區」告示牌旁的箱子拿指定物
 
 test('take：箱子裡沒有、告示牌對不上、座標不是箱子，都丟出錯誤', async () => {
     const { bot } = createBot({ chestItems: [{ name: 'dirt', type: 6, count: 64 }] });
-    await assert.rejects(takeFromChest(bot, { names: ['wheat'] }, () => true), /箱子裡沒有 wheat/);
-    await assert.rejects(takeFromChest(bot, { names: ['wheat'], sign: '飼料區B' }, () => true), /找不到「HIRO_NAGA 飼料區B」告示牌/);
-    await assert.rejects(takeFromChest(bot, { names: ['wheat'], chest: [9, 9, 9] }, () => true), /不是箱子/);
+    await assert.rejects(takeFromChest(bot, { names: ['wheat'], fromStorage: false }, () => true), /箱子裡沒有 wheat/);
+    await assert.rejects(takeFromChest(bot, { names: ['wheat'], sign: '飼料區B', fromStorage: false }, () => true), /找不到「HIRO_NAGA 飼料區B」告示牌/);
+    await assert.rejects(takeFromChest(bot, { names: ['wheat'], chest: [9, 9, 9], fromStorage: false }, () => true), /不是箱子/);
     // 指定座標就不看告示牌
     const other = createBot({ chestItems: [{ name: 'wheat', type: 7, count: 64 }], signText: ['別人', '釣竿飼料區'] });
     assert.ok(await takeFromChest(other.bot, { names: ['wheat'], chest: [3, 64, 0] }, () => true));
@@ -280,7 +280,7 @@ test('take 防呆：告示牌找不到（被擋、沒載入）就翻伸手可得
     // 伸手可得的都沒有：照樣丟錯，說明翻過了
     boxes.get(CHEST_POS.toString()).length = 0;
     inventory.length = 0;
-    await assert.rejects(takeFromChest(bot, { names: ['wheat'], count: 128 }, () => true), /伸手可得的箱子也沒有 wheat/);
+    await assert.rejects(takeFromChest(bot, { names: ['wheat'], count: 128, fromStorage: false }, () => true), /伸手可得的箱子也沒有 wheat/);
 });
 
 test('歸還 uncraft：身上剩的紅石方塊先拆回紅石粉再放，箱子只放紅石粉', async () => {
@@ -327,8 +327,8 @@ test('take 釣竿：箱子裡沒有就去地下倉儲拿材料做 2 把，傳送
         assert.deepStrictEqual(record, { chest: [3, 64, 0], sign: undefined, names: ['fishing_rod'], warp: '/warp HIRO_NAGA' });
         assert.deepStrictEqual(await returnToChests(bot, [record], () => true), []);
         assert.strictEqual(chestItems.filter((item) => item.name === 'fishing_rod').length, 2); // 兩把都放回箱子
-        // 不是釣竿（沒設定要自己做）照舊丟錯；craft: 0 也不做
-        await assert.rejects(takeFromChest(bot, { names: ['wheat'] }, () => true), /箱子裡沒有 wheat/);
+        // 沒設定要自己做、也沒設定去倉庫拿的照舊丟錯；craft: 0 也不做
+        await assert.rejects(takeFromChest(bot, { names: ['carrot'] }, () => true), /箱子裡沒有 carrot/);
         calls.length = 0;
         chestItems.splice(0, chestItems.length, { name: 'dirt', type: 6, count: 64 });
         await assert.rejects(takeFromChest(bot, { names: ['fishing_rod'], craft: 0 }, () => true), /箱子裡沒有 fishing_rod/);
@@ -353,5 +353,40 @@ test('take 釣竿：做不出來就發出「做不下去」（任務模式寫卡
         assert.match(events[0][1].reason, /箱子裡沒有 fishing_rod，自己做釣竿也失敗：線不夠/);
     } finally {
         Object.assign(borrow.deps, saved);
+    }
+});
+
+test('take 小麥：箱子裡沒有就去地下倉儲拿 count 個，傳送回任務點，結束後剩的放回箱子；倉庫也沒有就跳過任務', async () => {
+    const { bot, inventory, chestItems } = createBot({ chestItems: [] });
+    const chats = [];
+    bot.chat = (text) => chats.push(text);
+    const events = [];
+    bot.emit = (name, payload) => events.push([name, payload]);
+    const saved = { ...borrow.deps };
+    const savedWait = borrow.BORROW_CONFIG.warpWaitMs;
+    borrow.BORROW_CONFIG.warpWaitMs = 1;
+    const asked = [];
+    borrow.deps.takeFromStorage = async (b, name, amount) => {
+        asked.push([name, amount]);
+        inventory.push({ name: 'wheat', type: 7, count: amount });
+        return { ok: true, got: amount };
+    };
+    try {
+        const record = await takeFromChest(bot, { names: ['wheat'], count: 128, warp: '/warp HIRO_NAGA' }, () => true);
+        assert.deepStrictEqual(asked, [['wheat', 128]]);
+        assert.deepStrictEqual(chats, ['/warp HIRO_NAGA']);
+        assert.deepStrictEqual(record, { chest: [3, 64, 0], sign: undefined, names: ['wheat'], warp: '/warp HIRO_NAGA' });
+        assert.deepStrictEqual(await returnToChests(bot, [record], () => true), []);
+        assert.ok(chestItems.some((item) => item.name === 'wheat')); // 剩的放回箱子
+
+        chestItems.length = 0;
+        borrow.deps.takeFromStorage = async () => ({ ok: false, got: 0, reason: '倉庫的小麥箱子裡沒有了' });
+        await assert.rejects(takeFromChest(bot, { names: ['wheat'], count: 128 }, () => true), /地下倉儲也拿不到小麥/);
+        assert.strictEqual(events.length, 1);
+        assert.strictEqual(events[0][0], GIVE_UP_EVENT);
+        assert.match(events[0][1].reason, /倉庫的小麥箱子裡沒有了/);
+    } finally {
+        Object.assign(borrow.deps, saved);
+        borrow.BORROW_CONFIG.warpWaitMs = savedWait;
     }
 });
