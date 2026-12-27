@@ -76,6 +76,7 @@ const SORT_TIMING = {
     pickupTotalMs: 15000,
     reopenWaitMs: 1000,        // 箱子打不開時等這麼久再開一次
     signTries: 2,              // 貼告示牌被伺服器拒絕時最多試幾次
+    signVerifyMs: 2000,        // 寫完字最多等這麼久，讀回來確認告示牌真的有字
     signRetryWaitMs: 1000,     // 貼失敗後等這麼久再貼
     batchSpareSlots: 2,        // 一次做一組儲物箱時，背包至少留幾格（木板、成品要放）
     stackTries: 2,             // 廢土堆疊：同一種物品試幾次沒反應就標成不能堆疊
@@ -424,6 +425,7 @@ async function craftFromPlanks(ctx, product, crafts, planksEach) {
 
 // 測試換得掉的部分（開箱、開工作台）
 const deps = { takeFromWoodBox, craftAtTable, returnWood: (ctx) => returnWood(ctx), placeItem: (...args) => placeItem(...args), syncInventory: (bot) => syncInventory(bot), lagCheckMs: 1500,
+    digBlock: (bot, block) => withTimeout(bot.dig(block, true), SORT_TIMING.digTimeoutMs, '敲告示牌逾時'),
     chestTransaction: (...args) => runChestTransaction(...args), shiftClick: (...args) => shiftClick(...args), sortNames: (...args) => sortNames(...args) };
 
 /** 記下補給過程中木頭材料多了多少（拿的、做的），做完只把這些放回原木箱，身上本來要分類的不動。 */
@@ -819,6 +821,29 @@ async function createSlot(ctx, name) {
 }
 
 /**
+ * 沒寫字的告示牌：伺服器放得太慢，BOT 以為沒放成功就放棄了，之後才冒出來的那種。
+ * 不知道告示牌內容（還沒收到方塊資料）時不算，免得把有字的敲掉。
+ */
+function isBlankSign(block) {
+    return Boolean(block && block.name.includes('sign') && block.entity && getSignText(block).trim() === '');
+}
+
+/**
+ * 寫完字等伺服器把告示牌內容傳回來，確認真的有寫上 name。
+ * @returns {Promise<boolean|null>} true 有字；false 等到時間還是沒有；null 不知道內容（沒收到方塊資料），當作有寫上
+ */
+async function waitSignText(bot, pos, name) {
+    const deadline = Date.now() + SORT_TIMING.signVerifyMs;
+    for (;;) {
+        const block = bot.blockAt(pos);
+        if (!block || !block.entity) return null;
+        if (squash(getSignText(block)).includes(name)) return true;
+        if (Date.now() >= deadline) return false;
+        await sleep(100);
+    }
+}
+
+/**
  * 箱子正面貼告示牌寫物品名稱。伺服器拒絕（剛瞬移過來，伺服器那邊位置還沒跟上）就等一下再貼一次；
  * 還是貼不上只記一筆（清單有座標就找得到，收尾 fixMissingSigns 會再補）。貼上了就把之前那筆拿掉。
  */
@@ -833,7 +858,13 @@ async function placeSign(ctx, base, name) {
                 await sleep(SORT_TIMING.signRetryWaitMs);
                 await deps.syncInventory(bot);
             }
-            const existing = bot.blockAt(front);
+            let existing = bot.blockAt(front);
+            if (isBlankSign(existing)) {
+                // 沒寫字的告示牌（之前放得太慢冒出來的）：敲掉重貼，直接寫字伺服器不一定讓 BOT 改
+                console.log(`🪧 [分類] ${posText(front)} 的告示牌沒有字，敲掉重貼`);
+                await deps.digBlock(bot, existing);
+                existing = bot.blockAt(front);
+            }
             // 上一次其實貼上了（伺服器回應慢）：直接寫字
             const already = existing && existing.name.includes('sign');
             if (!already) {
@@ -847,6 +878,7 @@ async function placeSign(ctx, base, name) {
             const lines = [zhName(name).slice(0, 15), name.slice(0, 30), '自動分類'];
             if (lines[0] === lines[1]) lines.splice(1, 1);
             bot.updateSign(sign, lines.join('\n'));
+            if (await waitSignText(bot, front, name) === false) throw new Error('寫完字讀回來還是空白');
             console.log(`🪧 [分類] 告示牌寫上：${lines.join(' / ')}${attempt > 1 ? `（第 ${attempt} 次才貼上）` : ''}`);
             ctx.notes = ctx.notes.filter((n) => n !== note); // 之前貼失敗、這次補上了：不要再報
             return true;
@@ -2149,7 +2181,7 @@ async function leftoversToQueue(ctx) {
     return gone ? gone.split('、') : moved.map(([name, n]) => `${zhName(name)}×${n}`);
 }
 
-/** 倉儲清單裡的箱子（區塊有載入、箱子還在）正面沒有告示牌的：[{ name, base }]。 */
+/** 倉儲清單裡的箱子（區塊有載入、箱子還在）正面沒有告示牌、或告示牌沒寫字的：[{ name, base, blank? }]。 */
 function missingSigns(bot, s, data) {
     const result = [];
     for (const [name, entry] of Object.entries(data.items)) {
@@ -2158,6 +2190,7 @@ function missingSigns(bot, s, data) {
         const front = bot.blockAt(map.frontOf(s, base));
         if (!chest || !front || chest.name !== 'chest') continue;
         if (!front.name.includes('sign')) result.push({ name, base });
+        else if (isBlankSign(front)) result.push({ name, base, blank: true });
     }
     return result;
 }
@@ -2168,7 +2201,8 @@ function missingSigns(bot, s, data) {
 async function fixMissingSigns(ctx) {
     const missing = missingSigns(ctx.bot, ctx.s, ctx.map).slice(0, SORT_TIMING.maxSignFixes);
     if (missing.length === 0) return;
-    console.log(`🪧 [分類] 有 ${missing.length} 個箱子沒貼告示牌，補貼：${missing.map((m) => zhName(m.name)).join('、')}`);
+    const blank = missing.filter((m) => m.blank).length;
+    console.log(`🪧 [分類] 有 ${missing.length} 個箱子沒貼告示牌${blank > 0 ? `（其中 ${blank} 個有告示牌但沒寫字，會敲掉重貼）` : ''}，補貼：${missing.map((m) => zhName(m.name)).join('、')}`);
     for (const { name, base } of missing) {
         if (!ctx.isActive()) return;
         const lack = await ensureSupply(ctx, { sign: 1 });
@@ -2505,4 +2539,4 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 
 module.exports = {
     setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, rebuildFromSigns, syncWithSigns, autoSetup, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
-    woodNeed, woodNames, batchSize, placeSign, pickStash, drainStash, takeFromStorage, craftFromStorage, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
+    woodNeed, woodNames, batchSize, placeSign, isBlankSign, pickStash, drainStash, takeFromStorage, craftFromStorage, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };

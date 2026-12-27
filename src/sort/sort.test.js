@@ -482,6 +482,60 @@ test('missingSigns：清單裡的箱子正面沒告示牌的才算；區塊沒�
     assert.deepStrictEqual(sorter.missingSigns(bot, LAYOUT, data).map((m) => m.name), ['cobblestone']);
 });
 
+test('missingSigns：告示牌沒寫字也算（blank）；有字的、還不知道內容的不算', () => {
+    const data = { items: {
+        stone: { pos: [100, 40, 200] },   // 空白告示牌 → 缺
+        dirt: { pos: [102, 40, 200] },    // 有字
+        sand: { pos: [104, 40, 200] }     // 還沒收到告示牌內容（沒有 entity）
+    } };
+    const signs = {
+        '100,40,199': { signText: '', entity: {} },
+        '102,40,199': { signText: '泥土 dirt 自動分類', entity: {} },
+        '104,40,199': { signText: '' }
+    };
+    const bot = { blockAt: (pos) => {
+        const key = `${pos.x},${pos.y},${pos.z}`;
+        if (signs[key]) return { name: 'cherry_wall_sign', position: pos, ...signs[key] };
+        return { name: pos.z === 200 ? 'chest' : 'air', position: pos };
+    } };
+    assert.deepStrictEqual(sorter.missingSigns(bot, LAYOUT, data), [{ name: 'stone', base: new Vec3(100, 40, 200), blank: true }]);
+});
+
+test('placeSign：正面已經有一塊空白告示牌 → 先敲掉再貼新的寫字，讀回來有字才算貼上', async () => {
+    const base = new Vec3(100, 40, 200);
+    const front = new Vec3(100, 40, 199).toString();
+    const world = new Map([[front, { name: 'cherry_wall_sign', signText: '' }]]);
+    const bot = {
+        inventory: { items: () => [{ name: 'cherry_sign', count: 3 }] },
+        blockAt: (pos) => {
+            const b = world.get(pos.toString());
+            return b ? { ...b, entity: {}, position: pos } : { name: 'air', position: pos };
+        },
+        updateSign: (block, text) => { world.set(front, { name: 'cherry_wall_sign', signText: text.replace(/\n/g, ' ') }); }
+    };
+    const calls = [];
+    const saved = { ...sorter.deps };
+    const savedTiming = { ...sorter.SORT_TIMING };
+    Object.assign(sorter.SORT_TIMING, { signRetryWaitMs: 1, signEditWaitMs: 1, signVerifyMs: 50 });
+    Object.assign(sorter.deps, {
+        syncInventory: async () => {},
+        digBlock: async () => { calls.push('dig'); world.delete(front); },
+        placeItem: async () => { calls.push('place'); world.set(front, { name: 'cherry_wall_sign', signText: '' }); }
+    });
+    const ctx = { bot, s: LAYOUT, isActive: () => true, notes: [] };
+    const log = console.log;
+    console.log = () => {};
+    try {
+        assert.strictEqual(await sorter.placeSign(ctx, base, 'smooth_basalt'), true);
+    } finally {
+        console.log = log;
+        Object.assign(sorter.deps, saved);
+        Object.assign(sorter.SORT_TIMING, savedTiming);
+    }
+    assert.deepStrictEqual(calls, ['dig', 'place']);
+    assert.match(world.get(front).signText, /smooth_basalt/);
+});
+
 test('倉儲清單：放在地上還沒敲回來的界伏盒（placedShulkers）存了再讀還在，沒有就不寫', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sortmap-'));
     const file = path.join(dir, 'storage-map.json');
