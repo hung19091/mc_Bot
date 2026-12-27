@@ -434,6 +434,24 @@ const hasItem = (bot, name) => bot.inventory.items().some((it) => it.name === na
  * 原地等一陣子再按通常一樣打不開（實測：傳送到合成點後 Shift + 左鍵沒反應，60 秒後回來還是一樣），換個位置才有用。
  * 給離開定點去合成的時候用（那時候走開沒關係）；站定點採收時不要用，會被拉離定點。
  */
+/**
+ * 跟這一格（腳下那格）重疊的其他實體：玩家寫名字，其他寫種類。
+ * 主人猜：別的玩家站在同一格時，蹲下左鍵會打不開工作台（兩個帳號都停在同一格待機），記下來對照。
+ */
+function entitiesOnSpot(bot, spot, radius = 0.9) {
+    const self = bot.entity;
+    return Object.values(bot.entities || {})
+        .filter((e) => e && e !== self && e.position && e.id !== self.id
+            && Math.abs(e.position.x - (spot.x + 0.5)) < radius && Math.abs(e.position.z - (spot.z + 0.5)) < radius
+            && Math.abs(e.position.y - spot.y) < 2)
+        .map((e) => (e.type === 'player' ? `玩家 ${e.username}` : e.displayName || e.name || e.type));
+}
+
+const othersText = (bot, spot) => {
+    const others = entitiesOnSpot(bot, spot);
+    return others.length ? `同一格還有 ${others.join('、')}` : '同一格沒有其他生物';
+};
+
 async function openTableMovingAround(bot, { logLabel = label, moves = 3, open = openPortableTable, walk = walkNear, spots = findOpenSpots } = {}) {
     let window = await open(bot);
     if (window || !hasItem(bot, PORTABLE_TABLE_CONFIG.item)) return window;
@@ -441,13 +459,13 @@ async function openTableMovingAround(bot, { logLabel = label, moves = 3, open = 
     for (let i = 0; i < moves; i++) {
         const here = bot.entity.position.floored();
         tried.add(`${here.x},${here.y},${here.z}`);
-        const spot = spots(bot).find((p) => !tried.has(`${p.x},${p.y},${p.z}`));
+        const spot = spots(bot).find((p) => !tried.has(`${p.x},${p.y},${p.z}`) && entitiesOnSpot(bot, p).length === 0);
         if (!spot) {
-            console.log(`⚠️ [${logLabel}] 工作台打不開，附近找不到別的平地可以換（在 (${here.x}, ${here.y}, ${here.z})）`);
+            console.log(`⚠️ [${logLabel}] 工作台打不開，附近找不到別的平地可以換（在 (${here.x}, ${here.y}, ${here.z})，${othersText(bot, here)}）`);
             return null;
         }
         tried.add(`${spot.x},${spot.y},${spot.z}`);
-        console.log(`🚶 [${logLabel}] 工作台在 (${here.x}, ${here.y}, ${here.z}) 打不開，走到 (${spot.x}, ${spot.y}, ${spot.z}) 再試（第 ${i + 1} 次）`);
+        console.log(`🚶 [${logLabel}] 工作台在 (${here.x}, ${here.y}, ${here.z}) 打不開（${othersText(bot, here)}），走到 (${spot.x}, ${spot.y}, ${spot.z}) 再試（第 ${i + 1} 次）`);
         try {
             await walk(bot, new Vec3(spot.x, spot.y, spot.z), 0, HARVEST_CONFIG.collectTimeoutMs);
         } catch (err) {
@@ -456,7 +474,8 @@ async function openTableMovingAround(bot, { logLabel = label, moves = 3, open = 
         }
         window = await open(bot);
         if (window) {
-            console.log(`✅ [${logLabel}] 換到 (${spot.x}, ${spot.y}, ${spot.z}) 就打開工作台了`);
+            const at = bot.entity.position.floored();
+            console.log(`✅ [${logLabel}] 換到 (${at.x}, ${at.y}, ${at.z}) 就打開工作台了（${othersText(bot, at)}）`);
             return window;
         }
     }
@@ -557,4 +576,4 @@ async function walkNear(bot, block, range = 3, timeoutMs = HARVEST_CONFIG.gotoTi
     }
 }
 
-module.exports = { GoalReach, NEED_TOOL_EVENT, hasHarvestTool, startHarvestLoop, stopHarvestLoop, isMature, hasFruit, findTarget, isUnderFeet, craftAll, openTableMovingAround, randomTeleport, rtpStep, HARVEST_CONFIG };
+module.exports = { GoalReach, NEED_TOOL_EVENT, hasHarvestTool, startHarvestLoop, stopHarvestLoop, isMature, hasFruit, findTarget, isUnderFeet, craftAll, openTableMovingAround, entitiesOnSpot, randomTeleport, rtpStep, HARVEST_CONFIG };

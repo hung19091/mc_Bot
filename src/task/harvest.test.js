@@ -261,3 +261,19 @@ test('openTableMovingAround：換了 moves 次都打不開回傳 null；身上�
     assert.strictEqual(await openTableMovingAround(empty, { open: async () => null, walk, spots }), null);
     assert.strictEqual(walks, 0);
 });
+
+test('entitiesOnSpot：列出跟這一格重疊的其他玩家、生物（不含自己）', () => {
+    const { entitiesOnSpot } = require('./harvest');
+    const self = { id: 1, position: new Vec3(0.5, 64, 0.5) };
+    const bot = {
+        entity: self,
+        entities: {
+            1: self,
+            2: { id: 2, type: 'player', username: 'HIRO_QQX', position: new Vec3(0.4, 64, 0.6) },
+            3: { id: 3, type: 'mob', displayName: 'Cow', position: new Vec3(3.5, 64, 0.5) }
+        }
+    };
+    assert.deepStrictEqual(entitiesOnSpot(bot, { x: 0, y: 64, z: 0 }), ['玩家 HIRO_QQX']);
+    assert.deepStrictEqual(entitiesOnSpot(bot, { x: 3, y: 64, z: 0 }), ['Cow']);
+    assert.deepStrictEqual(entitiesOnSpot(bot, { x: 5, y: 64, z: 5 }), []);
+});
