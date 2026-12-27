@@ -49,9 +49,21 @@ function readTask(bot) {
     return sidebar ? parseTaskSidebar(sidebar.lines.map((line) => line.text)) : null;
 }
 
+const DIMENSION_NAMES = { overworld: '主世界', the_nether: '地獄', the_end: '終界' };
+
+/** 維度的中文名（minecraft:the_nether → 地獄）；讀不到回傳空字串。 */
+function dimensionName(bot) {
+    const raw = bot && bot.game && bot.game.dimension;
+    if (!raw) return '';
+    const key = String(raw).replace(/^minecraft:/, '');
+    return DIMENSION_NAMES[key] || key;
+}
+
+/** 位置文字：(x, y, z)，讀得到維度就加在前面，例如「地獄 (-2865, 5, -2280)」（座標看不出在哪個維度）。 */
 function positionText(bot) {
     const { x, y, z } = bot.entity.position;
-    return `(${Math.floor(x)}, ${Math.floor(y)}, ${Math.floor(z)})`;
+    const dimension = dimensionName(bot);
+    return `${dimension ? `${dimension} ` : ''}(${Math.floor(x)}, ${Math.floor(y)}, ${Math.floor(z)})`;
 }
 
 /**
@@ -76,4 +88,4 @@ function createNotices(bot) {
     };
 }
 
-module.exports = { TASK_CONFIG, pause, readTask, positionText, createNotices };
+module.exports = { TASK_CONFIG, pause, readTask, positionText, dimensionName, createNotices };

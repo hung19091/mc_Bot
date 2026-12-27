@@ -167,6 +167,13 @@ function installConfigListenerCleanup(bot) {
  * @param {import('mineflayer').Bot} bot
  */
 function installBotEventHandlers(bot) {
+  // 換維度時印一行（座標看不出現在在主世界還是地獄）
+  let lastDimension = null;
+  bot.on('spawn', () => {
+    const name = require('./src/task/shared').dimensionName(bot);
+    if (name && lastDimension && name !== lastDimension) console.log(`🌍 [系統] 換維度：${lastDimension} → ${name}（${require('./src/task/shared').positionText(bot)}）`);
+    if (name) lastDimension = name;
+  });
   bot.once('spawn', () => {
     console.log('🤖 [系統] BOT 已經成功進入廢土伺服器！');
     reconnectAttempts = 0;
