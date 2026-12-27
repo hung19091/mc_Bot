@@ -1571,6 +1571,22 @@ async function takeFromBoxInLayer(ctx, entry, layer, name, left, keepFree) {
 }
 
 /**
+ * 已經在倉儲區：從 name 的箱子拿最多 left() 個（先拿散裝，不夠再開只裝這種物品的界伏盒）。回傳拿不到的原因，拿到了回傳 null。
+ */
+async function takeItemHere(ctx, name, left, keepFree) {
+    const entry = ctx.map.items[name];
+    if (!entry) return `倉庫沒有${zhName(name)}的箱子`;
+    if (!(await walkTo(ctx, map.frontOf(ctx.s, layerPos(entry, 0))))) return `走不到${zhName(name)}的箱子 ${posText(layerPos(entry, 0))} 前面`;
+    for (let layer = entry.layers - 1; layer >= 0 && left() > 0 && ctx.isActive(); layer--) {
+        await takeLooseFrom(ctx, entry, layer, name, left, keepFree);
+        for (let k = 0; k < SHULKER_SLOTS && left() > 0 && ctx.isActive(); k++) {
+            if (!(await takeFromBoxInLayer(ctx, entry, layer, name, left, keepFree))) break;
+        }
+    }
+    return null;
+}
+
+/**
  * 從地下倉儲拿 name 最多 amount 個（任務用，例如合成循環缺紅石粉）：先拿散裝，不夠就把只裝這種物品的界伏盒
  * 拿出來放地上打開拿、敲回來放回原本那層。拿到的帶在身上（不會當成雜物存回去），背包留 keepFree 格。
  * @returns {Promise<{ok: boolean, got: number, reason?: string}>}
@@ -1584,22 +1600,9 @@ async function takeFromStorage(bot, name, amount, isActive, { keepFree = 3 } = {
         const start = snapshot(bot);
         const before = countOf(bot, name);
         const got = () => countOf(bot, name) - before;
-        const left = () => amount - got();
         let reason = null;
         try {
-            const entry = ctx.map.items[name];
-            if (!entry) {
-                reason = `倉庫沒有${zhName(name)}的箱子`;
-            } else if (!(await walkTo(ctx, map.frontOf(ctx.s, layerPos(entry, 0))))) {
-                reason = `走不到${zhName(name)}的箱子 ${posText(layerPos(entry, 0))} 前面`;
-            } else {
-                for (let layer = entry.layers - 1; layer >= 0 && left() > 0 && ctx.isActive(); layer--) {
-                    await takeLooseFrom(ctx, entry, layer, name, left, keepFree);
-                    for (let k = 0; k < SHULKER_SLOTS && left() > 0 && ctx.isActive(); k++) {
-                        if (!(await takeFromBoxInLayer(ctx, entry, layer, name, left, keepFree))) break;
-                    }
-                }
-            }
+            reason = await takeItemHere(ctx, name, () => amount - got(), keepFree);
         } finally {
             if (ctx.isActive()) {
                 await recoverPlacedShulkers(ctx);
@@ -1611,6 +1614,72 @@ async function takeFromStorage(bot, name, amount, isActive, { keepFree = 3 } = {
         ledger(ctx, `${zhName(name)}的箱子${entry ? ` ${posText(layerPos(entry, 0))}` : ''}`, start);
         if (n > 0) console.log(`📥 [分類] 從地下倉儲拿了 ${zhName(name)}×${n}`);
         return n > 0 ? { ok: true, got: n } : { ok: false, got: 0, reason: reason || `倉庫的${zhName(name)}箱子裡沒有了` };
+    });
+}
+
+/**
+ * 到地下倉儲拿材料、用門口的工作台做 count 個 product（任務用，例如繁殖區箱子沒釣竿：拿線和木棍做釣竿）。
+ * 材料照遊戲配方算（每份要幾個）；木棍倉庫不夠，就用門口原木箱的木板／原木做（跟做告示牌一樣）。
+ * 做好的帶在身上；多拿、多做的木頭材料放回原木箱。
+ * @returns {Promise<{ok: boolean, made: number, reason?: string}>} made：身上多了幾個 product
+ */
+async function craftFromStorage(bot, product, count, isActive, { keepFree = 3 } = {}) {
+    const item = bot.registry.itemsByName[product];
+    if (!item) return { ok: false, made: 0, reason: `沒有 ${product} 這種物品` };
+    const recipe = (bot.recipesAll(item.id, null, true) || [])[0];
+    if (!recipe) return { ok: false, made: 0, reason: `找不到${zhName(product)}的配方` };
+    if (!sortEnabled() && !(await autoSetup(bot, isActive))) return { ok: false, made: 0, reason: '沒有設定地下倉儲' };
+    const crafts = Math.ceil(count / (recipe.result.count || 1));
+    // 每份要的材料（delta 負的是材料）
+    const needs = recipe.delta.filter((d) => d.count < 0).map((d) => ({ name: bot.registry.items[d.id].name, amount: -d.count * crafts }));
+    return withTrip(bot, isActive, async (ctx) => {
+        ctx.tripLabel = `任務做${zhName(product)}`;
+        const arrived = await arriveAtStorage(ctx);
+        if (arrived) return { ok: false, made: 0, reason: arrived };
+        const start = snapshot(bot);
+        const before = countOf(bot, product);
+        const made = () => countOf(bot, product) - before;
+        let reason = null;
+        try {
+            reason = await trackWood(ctx, async () => {
+                for (const { name, amount } of needs) {
+                    if (!ctx.isActive()) return 'cancelled';
+                    if (countOf(bot, name) >= amount) continue;
+                    const why = await takeItemHere(ctx, name, () => amount - countOf(bot, name), keepFree);
+                    if (countOf(bot, name) >= amount) continue;
+                    if (name === 'stick' && ctx.places.wood) {
+                        // 倉庫的木棍不夠：先看原木箱有沒有現成的，再用木板（每份 2 片做 4 根）做
+                        await deps.takeFromWoodBox(ctx, (it) => it.name === 'stick', amount - countOf(bot, 'stick'), '木棍');
+                        if (countOf(bot, 'stick') < amount && ctx.places.table) {
+                            const failed = await craftFromPlanks(ctx, 'stick', Math.ceil((amount - countOf(bot, 'stick')) / 4), 2);
+                            if (failed) return `${zhName(name)}不夠（倉庫：${why || '箱子裡不夠'}；自己做：${failed}）`;
+                        }
+                        if (countOf(bot, 'stick') >= amount) continue;
+                    }
+                    return `${zhName(name)}不夠：要 ${amount} 個，身上 ${countOf(bot, name)} 個（倉庫：${why || '箱子裡不夠'}）`;
+                }
+                if (!ctx.places.table) return `門口附近 ${SORT_TIMING.tableSearchDistance} 格找不到工作台`;
+                const done = await deps.craftAtTable(ctx, product, needs.map((n) => n.name));
+                if (!done) return `用門口的工作台做${zhName(product)}失敗：${getLastCraftFailure() || '沒有記下原因'}`;
+                return null;
+            });
+        } catch (err) {
+            reason = errorMessage(err);
+        } finally {
+            if (ctx.isActive()) {
+                await recoverPlacedShulkers(ctx);
+                await returnSupplies(ctx);
+            }
+        }
+        ledger(ctx, `做${zhName(product)}`, start);
+        const n = made();
+        if (n > 0) console.log(`🔨 [分類] 用倉庫的材料做了 ${zhName(product)}×${n}`);
+        if (n >= count) return { ok: true, made: n };
+        if (n > 0) {
+            console.log(`⚠️ [分類] 只做出 ${n} 個${zhName(product)}（要 ${count} 個：${reason || '材料不夠'}），先用這些`);
+            return { ok: true, made: n };
+        }
+        return { ok: false, made: 0, reason: reason || `沒做出${zhName(product)}` };
     });
 }
 
@@ -2436,4 +2505,4 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 
 module.exports = {
     setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, rebuildFromSigns, syncWithSigns, autoSetup, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
-    woodNeed, woodNames, batchSize, placeSign, pickStash, drainStash, takeFromStorage, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
+    woodNeed, woodNames, batchSize, placeSign, pickStash, drainStash, takeFromStorage, craftFromStorage, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };

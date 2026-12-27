@@ -476,6 +476,8 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
             return;
         }
         await giveBack(bot, borrowed, isActive, notices);
+        // 私訊只發一次；小黑窗每次都印，卡住記錄才看得到原因
+        console.log(`⚠️ [任務] 步驟失敗：${errorMessage(err)}，${Math.round(TASK_CONFIG.stepFailCooldownMs / 1000)} 秒後重試`);
         notices.once(`step-failed:${label}`, `任務步驟失敗：${errorMessage(err)}，1 分鐘後重試。`);
         await pause(TASK_CONFIG.stepFailCooldownMs, isActive);
         return;

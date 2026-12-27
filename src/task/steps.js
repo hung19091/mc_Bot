@@ -122,7 +122,7 @@ async function runStepList(bot, steps, isActive, borrowed, { test = false } = {}
             // 身上的已經夠任務用了：不開箱，但一樣記下箱子，結束後把剩的還回去
             const record = await takeFromChest(bot, {
                 names: step.take, chest: step.chest, sign: step.sign, count,
-                first: step.first, optional: step.optional, skipIfHave: step.skipIfHave || count === 0, via: step.via, warp: lastCmd
+                first: step.first, optional: step.optional, skipIfHave: step.skipIfHave || count === 0, via: step.via, warp: lastCmd, craft: step.craft
             }, isActive);
             if (record) borrowed.push(record);
         } else if (step.fish) {

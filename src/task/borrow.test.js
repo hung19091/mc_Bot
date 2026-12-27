@@ -2,7 +2,9 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { Vec3 } = require('vec3');
 const signChest = require('../mining/signChest');
-const { takeFromChest, returnToChests } = require('./borrow');
+const borrow = require('./borrow');
+const { takeFromChest, returnToChests } = borrow;
+const { GIVE_UP_EVENT } = require('./craftCycle');
 
 Object.assign(signChest.CHEST_RETRY_CONFIG, { settleMs: 0, verifyTimeoutMs: 50 });
 
@@ -302,5 +304,54 @@ test('歸還 uncraft：身上剩的紅石方塊先拆回紅石粉再放，箱子
         assert.deepStrictEqual(inventory, []);
     } finally {
         harvest.craftAll = saved;
+    }
+});
+
+test('take 釣竿：箱子裡沒有就去地下倉儲拿材料做 2 把，傳送回任務點，結束後放回同一個箱子', async () => {
+    const { bot, inventory, chestItems } = createBot({ chestItems: [{ name: 'dirt', type: 6, count: 64 }] });
+    const chats = [];
+    bot.chat = (text) => chats.push(text);
+    const saved = { ...borrow.deps };
+    const savedWait = borrow.BORROW_CONFIG.warpWaitMs;
+    borrow.BORROW_CONFIG.warpWaitMs = 1;
+    const calls = [];
+    borrow.deps.craftFromStorage = async (b, product, count) => {
+        calls.push([product, count]);
+        inventory.push({ name: 'fishing_rod', type: 5, count: 1 }, { name: 'fishing_rod', type: 5, count: 1 });
+        return { ok: true, made: 2 };
+    };
+    try {
+        const record = await takeFromChest(bot, { names: ['fishing_rod'], skipIfHave: true, warp: '/warp HIRO_NAGA' }, () => true);
+        assert.deepStrictEqual(calls, [['fishing_rod', 2]]);
+        assert.deepStrictEqual(chats, ['/warp HIRO_NAGA']); // 做好傳送回任務點
+        assert.deepStrictEqual(record, { chest: [3, 64, 0], sign: undefined, names: ['fishing_rod'], warp: '/warp HIRO_NAGA' });
+        assert.deepStrictEqual(await returnToChests(bot, [record], () => true), []);
+        assert.strictEqual(chestItems.filter((item) => item.name === 'fishing_rod').length, 2); // 兩把都放回箱子
+        // 不是釣竿（沒設定要自己做）照舊丟錯；craft: 0 也不做
+        await assert.rejects(takeFromChest(bot, { names: ['wheat'] }, () => true), /箱子裡沒有 wheat/);
+        calls.length = 0;
+        chestItems.splice(0, chestItems.length, { name: 'dirt', type: 6, count: 64 });
+        await assert.rejects(takeFromChest(bot, { names: ['fishing_rod'], craft: 0 }, () => true), /箱子裡沒有 fishing_rod/);
+        assert.deepStrictEqual(calls, []);
+    } finally {
+        Object.assign(borrow.deps, saved);
+        borrow.BORROW_CONFIG.warpWaitMs = savedWait;
+    }
+});
+
+test('take 釣竿：做不出來就發出「做不下去」（任務模式寫卡住記錄、跳過任務），步驟停下', async () => {
+    const { bot } = createBot({ chestItems: [] });
+    bot.chat = () => { };
+    const events = [];
+    bot.emit = (name, payload) => events.push([name, payload]);
+    const saved = { ...borrow.deps };
+    borrow.deps.craftFromStorage = async () => ({ ok: false, made: 0, reason: '線不夠：要 4 個，身上 0 個' });
+    try {
+        await assert.rejects(takeFromChest(bot, { names: ['fishing_rod'] }, () => true), /自己做釣竿也失敗：線不夠/);
+        assert.strictEqual(events.length, 1);
+        assert.strictEqual(events[0][0], GIVE_UP_EVENT);
+        assert.match(events[0][1].reason, /箱子裡沒有 fishing_rod，自己做釣竿也失敗：線不夠/);
+    } finally {
+        Object.assign(borrow.deps, saved);
     }
 });
