@@ -16,6 +16,69 @@ const { goToBlock, face } = require('./movement');
 const { takeFromChest } = require('./borrow');
 const { storeAtBase } = require('./store');
 
+// 傳送類指令：送出後確認真的到了才做下一步。廢土的傳送有時要等超過 5 秒（例如 /warp 到地獄），
+// 以前只等固定秒數，還沒到就送出下一個 /rtp，結果在主世界隨機傳送、找不到地獄石。
+const TELEPORT_COMMAND = /^\/(warp|rtp|tpa?|homes?|back|spawn)\b/i;
+const TELEPORT_STEP = {
+    arriveWaitMs: 30000,  // 送出後最多等多久（步驟寫的 wait 秒數算在裡面）
+    attempts: 2,          // 沒到就再送一次，還是沒到這一步就算失敗（任務模式 1 分鐘後重試）
+    movedDistance: 8,     // 被拉到這麼遠以外算到了
+    arrivedPattern: /已抵達|^傳送到/ // 本來就在傳送點時不會移動，只能靠這句
+};
+
+/** 開始盯著這次傳送：收到「已抵達」、被拉到遠處、換維度（respawn）都算到了。 */
+function watchTeleport(bot) {
+    const start = bot.entity.position.clone();
+    let arrived = null;
+    const onMessage = (message, position) => {
+        const text = String(message).trim();
+        if (!text || (position && position !== 'system') || text.includes(' -> ')) return;
+        if (TELEPORT_STEP.arrivedPattern.test(text)) arrived = arrived || `收到「${text.slice(0, 20)}」`;
+    };
+    const onMove = () => {
+        if (bot.entity.position.distanceTo(start) >= TELEPORT_STEP.movedDistance) arrived = arrived || '被傳送到別處';
+    };
+    const onRespawn = () => { arrived = arrived || '換了維度'; };
+    bot.on('messagestr', onMessage);
+    bot.on('forcedMove', onMove);
+    bot.on('respawn', onRespawn);
+    return {
+        arrived: () => arrived,
+        stop: () => {
+            bot.removeListener('messagestr', onMessage);
+            bot.removeListener('forcedMove', onMove);
+            bot.removeListener('respawn', onRespawn);
+        }
+    };
+}
+
+/**
+ * 送出傳送指令，等 waitMs（步驟寫的 wait）後還沒到就繼續等到 arriveWaitMs；再沒到就重送，送滿次數丟錯誤。
+ * @returns {Promise<string>} 怎麼確認到的
+ */
+async function teleportAndConfirm(bot, command, waitMs, isActive, timing = TELEPORT_STEP) {
+    for (let attempt = 1; attempt <= timing.attempts; attempt++) {
+        const watch = watchTeleport(bot);
+        const since = Date.now();
+        try {
+            if (attempt > 1) console.log(`🔁 [任務步驟] ${command} 等了 ${timing.arriveWaitMs / 1000} 秒還沒傳送到，再送一次（第 ${attempt} 次）`);
+            bot.chat(command);
+            await pause(waitMs, isActive);
+            while (!watch.arrived() && isActive() && Date.now() - since < timing.arriveWaitMs) await pause(200, isActive);
+            if (!isActive()) return '停下了';
+            const how = watch.arrived();
+            if (how) {
+                const waited = Date.now() - since;
+                if (waited > waitMs + 500) console.log(`⏳ [任務步驟] ${command} 等了 ${(waited / 1000).toFixed(1)} 秒才傳送到（${how}）`);
+                return how;
+            }
+        } finally {
+            watch.stop();
+        }
+    }
+    throw new Error(`${command} 送了 ${timing.attempts} 次都沒傳送到（還在 ${positionText(bot)}）`);
+}
+
 /** 停掉所有背景工作（定點採收、範圍採收、破壞方塊、原地合成、合成循環、骨粉催熟、定點擊殺、釣魚、繁殖）。 */
 function stopWorkers() {
     farming.stopFarmingLoop();
@@ -59,8 +122,14 @@ async function runStepList(bot, steps, isActive, borrowed, { test = false } = {}
             await storeAtBase(bot, isActive);
         } else if (step.cmd) {
             console.log(`💬 [任務步驟] 送出：${step.cmd}（目前在 ${positionText(bot)}）`);
-            bot.chat(step.cmd);
             lastCmd = step.cmd;
+            if (TELEPORT_COMMAND.test(step.cmd) && typeof bot.on === 'function' && bot.entity) {
+                await teleportAndConfirm(bot, step.cmd, (step.wait || 0) * 1000, isActive);
+                if (!isActive()) return;
+                console.log(`📍 [任務步驟] 指令後位置：${positionText(bot)}`);
+                continue;
+            }
+            bot.chat(step.cmd);
         } else if (step.stay) {
             // goto 加上「站著不動直到任務結束」：被推開會踏回來並轉回原本的方向
             await goToBlock(bot, step.stay, isActive);
@@ -187,4 +256,4 @@ async function clickWindowItem(bot, target, isActive) {
     await bot.clickWindow(found.slot, 0, 0);
 }
 
-module.exports = { runSteps, stopWorkers, countForTask };
+module.exports = { teleportAndConfirm, TELEPORT_STEP, runSteps, stopWorkers, countForTask };

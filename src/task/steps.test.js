@@ -51,3 +51,29 @@ test('countForTask per：繁殖每隻算 4 個小麥，24 隻要 96 → 拿 128�
     assert.strictEqual(countForTask(bot(0), ['wheat'], { progress: 20, total: 24 }, 4), 64);
     assert.strictEqual(countForTask(bot(100), ['wheat'], { progress: 0, total: 24 }, 4), 0);
 });
+
+test('teleportAndConfirm：傳送慢也等到真的到了；收到「已抵達」算到；一直沒到就重送，送滿丟錯', async () => {
+    const { EventEmitter } = require('node:events');
+    const { Vec3 } = require('vec3');
+    const { teleportAndConfirm } = require('./steps');
+    const timing = { arriveWaitMs: 300, attempts: 2, movedDistance: 8, arrivedPattern: /已抵達/ };
+    const makeBot = (onChat) => {
+        const bot = new EventEmitter();
+        bot.entity = { position: new Vec3(0, 64, 0) };
+        bot.chats = [];
+        bot.chat = (text) => { bot.chats.push(text); onChat(bot); };
+        return bot;
+    };
+    // 慢慢傳送：送出 150ms 後才被拉到遠處（比步驟的 wait 50ms 久）
+    const slow = makeBot((bot) => setTimeout(() => { bot.entity.position = new Vec3(-2865, 5, -2280); bot.emit('forcedMove'); }, 150));
+    assert.strictEqual(await teleportAndConfirm(slow, '/warp x', 50, () => true, timing), '被傳送到別處');
+    assert.deepStrictEqual(slow.chats, ['/warp x']);
+
+    const here = makeBot((bot) => setTimeout(() => bot.emit('messagestr', '[系統] 已抵達 公共傳送點「x」', 'system'), 10));
+    assert.match(await teleportAndConfirm(here, '/warp x', 0, () => true, timing), /已抵達/);
+
+    const never = makeBot(() => {});
+    await assert.rejects(teleportAndConfirm(never, '/warp x', 0, () => true, timing), /送了 2 次都沒傳送到/);
+    assert.strictEqual(never.chats.length, 2);
+    assert.strictEqual(never.listenerCount('forcedMove'), 0);
+});
