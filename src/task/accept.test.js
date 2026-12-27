@@ -155,3 +155,32 @@ test('接任務：腳下是樓梯（不像在基地）就先回基地再點，�
         Object.assign(TASK_CONFIG, saved);
     }
 });
+
+test('接任務：腳下是羊毛這種軟地板不點（左鍵在廢土會被挖掉），先回家換硬地板再點', async () => {
+    const config = require('../../config');
+    const { EventEmitter } = require('events');
+    const saved = { ...TASK_CONFIG };
+    Object.assign(TASK_CONFIG, { acceptAttempts: 1, acceptVerifyMs: 10, acceptRetryCooldownMs: 10, acceptRelocate: true, acceptHomeTiming: { attempts: 1, arriveWaitMs: 50, settleMs: 0 } });
+    try {
+        const bot = createBot(['oak_log', null]);
+        const events = new EventEmitter();
+        Object.assign(bot, { on: events.on.bind(events), emit: events.emit.bind(events), removeListener: events.removeListener.bind(events) });
+        let onWool = true;
+        bot.blockAt = (p) => (onWool
+            ? { name: 'black_wool', boundingBox: 'block', hardness: 0.8, position: p }
+            : { name: 'shulker_box', boundingBox: 'block', hardness: 2, position: p });
+        const order = [];
+        bot._client.write = () => { order.push(onWool ? 'click-wool' : 'click'); bot.clicks += 0.5; };
+        bot.chat = (text) => {
+            order.push(text);
+            onWool = false;
+            setTimeout(() => bot.emit('messagestr', '[系統] 已抵達 公共傳送點', 'system'), 5);
+        };
+        await acceptTask(bot, () => true, createNotices(bot));
+        assert.ok(!order.includes('click-wool'), order.join(' → ')); // 羊毛一下都沒點
+        assert.strictEqual(order[0], config.TASK_HOME_COMMAND);
+        assert.ok(order.includes('click'));
+    } finally {
+        Object.assign(TASK_CONFIG, saved);
+    }
+});

@@ -34,6 +34,7 @@ const { sleep, withTimeout, haltBot, errorMessage, notifyMaster, waitForConditio
 const { appendDailyLog } = require('../core/logFile');
 const map = require('./sortMap');
 const corner = require('./corner');
+const { findSafeClickBlock, describeBlock } = require('../core/floorClick');
 const { withSafeMovements } = require('./safeWalk');
 const { SHULKER_SLOTS, isShulker, shulkerContents, isEmptyShulker, shulkerRoom, holdsOnly, describeItem, describeItems } = require('./shulker');
 
@@ -1882,10 +1883,13 @@ function stackCandidates(bot, noStack = []) {
     return [...groups.values()].filter((g) => g.stacks.length >= 2);
 }
 
-/** 手拿 item，蹲下左鍵點腳下地板（送「開始挖掘」再馬上「取消」，地板不會被挖掉）。 */
+/**
+ * 手拿 item，蹲下左鍵點方塊（送「開始挖掘」再馬上「取消」）。倉儲區的黑色羊毛地板這樣被挖掉過，
+ * 所以只點夠硬的方塊（見 core/floorClick.js）：腳下軟就點旁邊硬的地板、箱子或牆。
+ */
 async function sneakClickFloor(bot, item) {
-    const floor = bot.blockAt(bot.entity.position.offset(0, -0.5, 0).floored());
-    if (!floor || floor.boundingBox !== 'block') return false;
+    const floor = findSafeClickBlock(bot);
+    if (!floor) return false;
     if (!(await equipToHand(bot, item))) return false;
     bot.setControlState('sneak', true);
     try {
@@ -1909,7 +1913,13 @@ async function stackUnstackables(ctx, deps = {}) {
     const { bot } = ctx;
     const click = deps.sneakClickFloor || sneakClickFloor;
     const sync = deps.syncInventory || syncInventory;
-    for (const { name, key } of stackCandidates(bot, ctx.map.noStack)) {
+    const candidates = stackCandidates(bot, ctx.map.noStack);
+    if (candidates.length > 0 && !deps.sneakClickFloor && !findSafeClickBlock(bot)) {
+        // 身邊只有軟方塊（例如羊毛地板）：這趟不堆疊，也不要記成不能堆疊
+        console.log(`🧱 [分類] 腳下 ${describeBlock(bot.blockAt(bot.entity.position.offset(0, -0.5, 0).floored()))} 太軟、旁邊也沒有硬方塊可以點，這趟不試廢土堆疊`);
+        return;
+    }
+    for (const { name, key } of candidates) {
         if (!ctx.isActive()) return;
         const same = () => items(bot).filter((it) => stackKey(it) === key);
         const before = same().length;

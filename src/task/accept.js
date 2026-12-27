@@ -7,6 +7,7 @@ const { TASK_CONFIG, pause, readTask, positionText } = require('./shared');
 const { Vec3 } = require('vec3');
 const { warpHome } = require('./home');
 const { walkStraightTo } = require('./movement');
+const { isSafeToClick, describeBlock } = require('../core/floorClick');
 
 // 接任務時手上拿的東西：優先空手，沒有空格才拿這些沒有右鍵功能的普通方塊
 const PLAIN_BLOCKS = new Set([
@@ -153,6 +154,17 @@ async function clickFloor(bot, notices, isActive) {
     if (!floor) {
         if (isActive()) notices.once('accept:no-floor', `要接任務，但腳下不是可以點的地板，重送回家指令也沒用。${floorReport(bot)}`);
         return false;
+    }
+    if (!isSafeToClick(floor)) {
+        // 軟的地板（例如地下倉儲區的黑色羊毛）左鍵實際被挖掉過：不在這裡點，回家再點
+        console.log(`⚠️ [任務] 腳下是 ${describeBlock(floor)}，太軟，左鍵可能把它挖掉（${positionText(bot)}），先回家再接任務`);
+        if (config.TASK_HOME_COMMAND) await warpHome(bot, isActive, { label: '換到硬地板再接任務' });
+        if (!isActive()) return false;
+        floor = findFloor(bot);
+        if (!floor || !isSafeToClick(floor)) {
+            notices.once('accept:soft-floor', `要接任務，但腳下是 ${describeBlock(floor)}，太軟不敢點（點了可能被挖掉），回家也沒換到硬地板。${floorReport(bot)}`);
+            return false;
+        }
     }
 
     bot.setControlState('sneak', true);
