@@ -19,6 +19,9 @@ const CORNER_CONFIG = {
 const HORIZONTAL = ['east', 'west', 'south', 'north'];
 const isSolid = (block) => Boolean(block) && block.boundingBox === 'block';
 const isAir = (block) => Boolean(block) && block.boundingBox === 'empty' && !/water|lava/.test(block.name);
+// 已經放了箱子的倉庫（例如換一台電腦重新 sortsetup）：箱子、界伏盒佔的格子也算「可以放」，不然第一格就說放不了。
+// 告示牌本來就沒有碰撞箱（isAir 成立），不用另外算
+const isStorage = (block) => Boolean(block) && /^(chest|trapped_chest|barrel|(\w+_)?shulker_box)$/.test(block.name);
 const fmt = (pos) => `(${pos.x}, ${pos.y}, ${pos.z})`;
 const ZH_DIR = { east: '東', west: '西', south: '南', north: '北' };
 
@@ -54,13 +57,13 @@ function analyzeL(positions) {
     return { corner, row: long.dir, next: short.dir, rowLength: long.length, nextLength: short.length };
 }
 
-/** 一格能不能放箱子那一疊：腳下實心、上面 layers 格是空氣。null 代表區塊沒載入。 */
+/** 一格能不能放箱子那一疊：腳下實心（或下面也是箱子）、上面 layers 格是空氣或已經放好的箱子。null 代表區塊沒載入。 */
 function columnFree(bot, pos, layers) {
     const cells = [pos.offset(0, -1, 0)];
     for (let i = 0; i < layers; i++) cells.push(pos.offset(0, i, 0));
     const blocks = cells.map((c) => bot.blockAt(c));
     if (blocks.some((b) => !b)) return null;
-    return isSolid(blocks[0]) && blocks.slice(1).every(isAir);
+    return isSolid(blocks[0]) && blocks.slice(1).every((b) => isAir(b) || isStorage(b));
 }
 
 /** 從 origin 往 dir 數連續幾格可以放（地板實心、上面空的）。 */
@@ -90,12 +93,13 @@ function layoutFromCorner(bot, positions, s, limit = {}) {
     const nextVec = map.dirVec(next);
     const inside = corner.plus(rowVec).plus(nextVec);
     // 嵌在地板裡：L 裡面同一層是地板（實心），轉角上面是空的 → 箱子放在 L 上面
-    const embedded = isSolid(bot.blockAt(inside)) && isAir(bot.blockAt(corner.offset(0, 1, 0)));
+    const embedded = isSolid(bot.blockAt(inside)) && !isStorage(bot.blockAt(inside)) && isAir(bot.blockAt(corner.offset(0, 1, 0))); // L 裡面放了箱子不算地板
     const origin = embedded ? corner.offset(0, 1, 0) : inside;
     const double = s.CHEST === 'double';
     const chestText = double ? '大箱子' : '箱子';
     if (!columnFree(bot, origin, s.MAX_LAYERS)) {
-        return { problem: `第一個${chestText}的位置 ${fmt(origin)} 放不了（腳下要實心、上面 ${s.MAX_LAYERS} 格要空著）` };
+        const what = columnFree(bot, origin, s.MAX_LAYERS) === null ? '區塊還沒載入，靠近一點再試' : `腳下要實心、上面 ${s.MAX_LAYERS} 格要空著或已經是箱子`;
+        return { problem: `第一個${chestText}的位置 ${fmt(origin)} 放不了（${what}）` };
     }
     const width = measure(bot, origin, row, s.MAX_LAYERS);
     const depth = measure(bot, origin, next, s.MAX_LAYERS);
@@ -112,4 +116,4 @@ function layoutFromCorner(bot, positions, s, limit = {}) {
     return { layout, info };
 }
 
-module.exports = { analyzeL, layoutFromCorner, measure, fitCount, CORNER_CONFIG };
+module.exports = { analyzeL, layoutFromCorner, measure, columnFree, fitCount, CORNER_CONFIG };

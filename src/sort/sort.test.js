@@ -312,6 +312,24 @@ test('layoutFromCorner：L 擺在地板上 → 第一個箱子在轉角斜對面
     assert.deepStrictEqual([limited.layout.PER_ROW, limited.layout.ROWS], [2, 4]);
 });
 
+test('layoutFromCorner：倉庫已經放了箱子（換電腦重新 sortsetup），箱子佔的格子也算可以放，量出來跟空倉庫一樣', () => {
+    const s = { ...sorter.SORT_DEFAULTS, CHEST: 'double', SPACING: 3, ROW_SPACING: 3, MAX_LAYERS: 3 };
+    const walls = {};
+    for (let z = -5; z <= 30; z++) walls[`18,${z}`] = true;
+    for (let x = -5; x <= 30; x++) walls[`${x},12`] = true;
+    const world = cornerWorld(lShape(40), { walls });
+    const empty = world.blockAt.bind(world);
+    // 第一格疊了兩層箱子、旁邊幾格也有箱子
+    const chests = new Set(['1,40,1', '1,41,1', '2,40,1', '4,40,1', '1,40,4']);
+    const filled = { blockAt: (pos) => (chests.has(`${pos.x},${pos.y},${pos.z}`) ? { name: 'chest', boundingBox: 'block', position: pos } : empty(pos)) };
+    const result = corner.layoutFromCorner(filled, lShape(40), s);
+    assert.ok(result.layout, result.problem);
+    assert.deepStrictEqual(result.layout, { ORIGIN: [1, 40, 1], FACING: 'south', ROW_DIR: 'east', NEXT_ROW_DIR: 'south', PER_ROW: 6, ROWS: 4 });
+    // 第一格上面卡著石頭還是放不了
+    const blocked = { blockAt: (pos) => (pos.x === 1 && pos.y === 41 && pos.z === 1 ? { name: 'stone', boundingBox: 'block', position: pos } : empty(pos)) };
+    assert.match(corner.layoutFromCorner(blocked, lShape(40), s).problem, /放不了/);
+});
+
 test('fitCount：每個佔 2 格（小箱子 1 格）、每隔 spacing 一個', () => {
     assert.deepStrictEqual([0, 1, 2, 4, 5, 29].map((n) => corner.fitCount(n, 3)), [0, 0, 1, 1, 2, 10]);
     assert.deepStrictEqual([0, 1, 2, 3, 19].map((n) => corner.fitCount(n, 2, 1)), [0, 1, 1, 2, 10]);
