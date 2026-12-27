@@ -33,7 +33,8 @@ test('parseTaskSidebar 解析進行中的任務、進度、本金與餘額', () 
         reward: 6222,
         emeralds: 1118058,
         cooldownMs: null,
-        dailyLimit: null
+        dailyLimit: null,
+        bonus: null
     });
 });
 

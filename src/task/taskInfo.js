@@ -32,6 +32,7 @@ function toNumber(text) {
  * @property {number|null} emeralds 目前綠寶石餘額
  * @property {number|null} cooldownMs 冷卻剩下的毫秒數（只有 cooldown 時才有）
  * @property {number|null} dailyLimit 每日任務上限（只有 limit 時才有，例如 120）
+ * @property {string|null} bonus 獎勵加成的時段，例如「獎勵: ＄19,200元 鑽石時段加成中」→ '鑽石'；沒有加成是 null
  */
 
 /** 「00:58」「1:02:03」→ 毫秒；讀不到回傳 null。 */
@@ -56,7 +57,8 @@ function parseTaskSidebar(lines) {
         reward: null,
         emeralds: null,
         cooldownMs: null,
-        dailyLimit: null
+        dailyLimit: null,
+        bonus: null
     };
     let hasTaskLine = false;
 
@@ -70,6 +72,8 @@ function parseTaskSidebar(lines) {
             info.target = match[1].trim();
         } else if ((match = /^獎勵\s*[:：]\s*[＄$]?\s*([\d,]+)/.exec(text))) {
             info.reward = toNumber(match[1]);
+            const bonus = /(\S+?)時段加成/.exec(text);
+            if (bonus) info.bonus = bonus[1];
         } else if ((match = /^綠寶石\s*[＄$]?\s*([\d,]+)/.exec(text))) {
             info.emeralds = toNumber(match[1]);
         }

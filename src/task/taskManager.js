@@ -19,7 +19,8 @@ const { storeAtBase } = require('./store');
 const { NEED_TOOL_EVENT } = require('./harvest');
 const { GIVE_UP_EVENT } = require('./craftCycle');
 const { checkAndSupply } = require('../mining/supplies');
-const { recentLines, recentLogLines, writeEventLog } = require('../core/logFile');
+const { recentLines, recentLogLines, writeEventLog, logFileName } = require('../core/logFile');
+const { checkQuota } = require('./dailyQuota');
 
 const state = {
     running: false,
@@ -368,6 +369,25 @@ function resetTaskNotices() {
     if (state.notices) state.notices.clearAll();
 }
 
+const QUOTA_WAIT_MS = 60 * 1000;
+const LIMIT_WAIT_MS = 5 * 60 * 1000;
+
+/** 每日額度還能不能接任務；停下、恢復各私訊一次。 */
+function takeQuota(notices) {
+    const quota = checkQuota({ diamondSeenAt: state.diamondSeenAt || 0 });
+    const day = logFileName();
+    if (!quota.take) {
+        state.quotaHeldDay = day;
+        notices.once(`quota:${day}`, `⏸️ ${quota.reason}。`);
+        return false;
+    }
+    if (state.quotaHeldDay === day) {
+        state.quotaHeldDay = null;
+        notices.once(`quota-resume:${day}`, `💎 鑽石時段到了，繼續接任務（今天已完成 ${quota.done} 個）。`);
+    }
+    return true;
+}
+
 async function runLoop(bot, isActive, notices) {
     let lastWaitingLog = '';
     const logWaiting = (key, text) => {
@@ -379,6 +399,16 @@ async function runLoop(bot, isActive, notices) {
     while (isActive()) {
         try {
             const info = readTask(bot);
+            // 鑽石時段的提示只在進行中任務的獎勵那行：看到就記下時間（停下不接任務時看不到）
+            if (info && info.bonus === '鑽石') state.diamondSeenAt = Date.now();
+            if (state.limitSince && info && !['limit', 'unknown', 'loading'].includes(info.status)) {
+                // 記下上限解除的時間，看得出伺服器幾點重置每日任務
+                const since = new Date(state.limitSince).toLocaleString('zh-TW', { hour12: false });
+                const text = `🔓 每日任務上限解除了（現在 ${new Date().toLocaleTimeString('zh-TW', { hour12: false })}，${since} 開始達到上限），繼續接任務。`;
+                state.limitSince = 0;
+                console.log(`📨 [任務] ${text}`);
+                notifyMaster(bot, text);
+            }
             if (!info || info.status === 'unknown') {
                 logWaiting('unknown', '⏳ [任務] 讀不到側邊欄的任務資訊，等待中...（/info 可以開關側邊欄）');
             } else if (info.status === 'loading') {
@@ -394,13 +424,16 @@ async function runLoop(bot, isActive, notices) {
                 await pause(waitMs, isActive);
                 continue;
             } else if (info.status === 'limit') {
-                // 今天的任務做滿了：再點地板也接不到，關掉任務模式（明天要做再私訊 task）
+                // 今天的任務做滿了：再點地板也接不到。任務模式保持開著，5 分鐘看一次側邊欄，重置後自動接著做
+                if (!state.limitSince) state.limitSince = Date.now();
                 const limit = info.dailyLimit ? `（${info.dailyLimit} 個）` : '';
-                const text = `🏁 已達每日任務上限${limit}，已關閉任務模式。明天要繼續再私訊 task。`;
-                console.log(`📨 [任務] ${text}`);
-                notifyMaster(bot, text);
-                stopTaskLoop();
-                break;
+                notices.once(`limit:${logFileName()}`, `🏁 已達每日任務上限${limit}，任務模式保持開著，任務重置後自動繼續。`);
+                await pause(LIMIT_WAIT_MS, isActive);
+                continue;
+            } else if (info.status === 'available' && !takeQuota(notices)) {
+                // 今天解到 LIMIT - RESERVE 個，最後幾個留給鑽石時段：先等，一分鐘看一次
+                await pause(QUOTA_WAIT_MS, isActive);
+                continue;
             } else if (info.status === 'available') {
                 lastWaitingLog = '';
                 await acceptTask(bot, isActive, notices, { storeItems: () => storeAtBase(bot, isActive) });
