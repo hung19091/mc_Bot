@@ -393,6 +393,14 @@ async function runLoop(bot, isActive, notices) {
                 logWaiting('cooldown', `⏳ [任務] 任務冷卻中，${Math.ceil(waitMs / 1000)} 秒後再看任務清單`);
                 await pause(waitMs, isActive);
                 continue;
+            } else if (info.status === 'limit') {
+                // 今天的任務做滿了：再點地板也接不到，關掉任務模式（明天要做再私訊 task）
+                const limit = info.dailyLimit ? `（${info.dailyLimit} 個）` : '';
+                const text = `🏁 已達每日任務上限${limit}，已關閉任務模式。明天要繼續再私訊 task。`;
+                console.log(`📨 [任務] ${text}`);
+                notifyMaster(bot, text);
+                stopTaskLoop();
+                break;
             } else if (info.status === 'available') {
                 lastWaitingLog = '';
                 await acceptTask(bot, isActive, notices, { storeItems: () => storeAtBase(bot, isActive) });

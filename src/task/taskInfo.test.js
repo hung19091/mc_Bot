@@ -32,7 +32,8 @@ test('parseTaskSidebar 解析進行中的任務、進度、本金與餘額', () 
         total: 128,
         reward: 6222,
         emeralds: 1118058,
-        cooldownMs: null
+        cooldownMs: null,
+        dailyLimit: null
     });
 });
 
@@ -54,6 +55,12 @@ test('parseTaskSidebar 認得可接取、冷卻中與沒有任務行', () => {
     assert.strictEqual(available.reward, null);
 
     assert.strictEqual(parseTaskSidebar(['▲ 任務 尚無任務', '目標: -']).status, 'none');
+
+    // 做滿每日上限：任務行一樣寫「可接取」，看目標判斷（2026-12-27 實際的側邊欄）
+    const limit = parseTaskSidebar(['▲ 任務 尚無任務 可接取', '目標: 已達每日任務上限 : 120', '獎勵: -', '期限: -']);
+    assert.strictEqual(limit.status, 'limit');
+    assert.strictEqual(limit.dailyLimit, 120);
+    assert.strictEqual(available.dailyLimit, null);
     assert.strictEqual(parseTaskSidebar(['/qskip 跳過任務剩餘5次']).status, 'unknown');
 });
 

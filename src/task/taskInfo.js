@@ -8,6 +8,7 @@
 //   獎勵: ＄6,222元
 //   期限: 1:53:25 下個任務 08:26
 //   /qskip 跳過任務剩餘5次
+// 今天做滿了：任務行還是「尚無任務 可接取」，目標變成「已達每日任務上限 : 120」
 
 // 行首的 ▲ 之類符號；保留「/」才不會把「/qskip 跳過任務…」誤認成任務行
 const LINE_PREFIX_PATTERN = /^[^\p{L}\p{N}/]+/u;
@@ -18,9 +19,10 @@ function toNumber(text) {
 
 /**
  * @typedef {object} TaskInfo
- * @property {'unknown'|'loading'|'available'|'none'|'cooldown'|'active'} status
+ * @property {'unknown'|'loading'|'available'|'none'|'cooldown'|'limit'|'active'} status
  *   unknown：側邊欄沒有任務行；available：可以接任務；none：沒任務也不能接；
- *   cooldown：「任務 冷卻中... 00:58」，倒數完才能接下一個；active：進行中
+ *   cooldown：「任務 冷卻中... 00:58」，倒數完才能接下一個；
+ *   limit：「目標: 已達每日任務上限 : 120」，今天不能再接；active：進行中
  * @property {string} taskName   例如「【銅製工藝】 IV」
  * @property {string} target     目標整行，例如「合成物品時消耗 銅製物品 0 / 128」
  * @property {string} targetName 去掉進度的目標，例如「合成物品時消耗 銅製物品」
@@ -29,6 +31,7 @@ function toNumber(text) {
  * @property {number|null} reward   任務本金
  * @property {number|null} emeralds 目前綠寶石餘額
  * @property {number|null} cooldownMs 冷卻剩下的毫秒數（只有 cooldown 時才有）
+ * @property {number|null} dailyLimit 每日任務上限（只有 limit 時才有，例如 120）
  */
 
 /** 「00:58」「1:02:03」→ 毫秒；讀不到回傳 null。 */
@@ -52,7 +55,8 @@ function parseTaskSidebar(lines) {
         total: null,
         reward: null,
         emeralds: null,
-        cooldownMs: null
+        cooldownMs: null,
+        dailyLimit: null
     };
     let hasTaskLine = false;
 
@@ -88,6 +92,11 @@ function parseTaskSidebar(lines) {
     } else if (info.taskName.includes('冷卻中')) {
         info.status = 'cooldown';
         info.cooldownMs = parseClock(info.taskName);
+    } else if (/已達每日任務上限/.test(info.target)) {
+        // 任務行照樣寫「可接取」，要先看目標，不然會一直蹲下點地板接不到
+        info.status = 'limit';
+        const limit = /上限\s*[:：]?\s*([\d,]+)/.exec(info.target);
+        info.dailyLimit = limit ? toNumber(limit[1]) : null;
     } else if (info.taskName.includes('尚無任務')) {
         const canAccept = /可接取|接取新任務/.test(`${info.taskName} ${info.target}`);
         info.status = canAccept ? 'available' : 'none';
