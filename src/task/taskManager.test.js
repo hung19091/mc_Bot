@@ -104,3 +104,25 @@ test('卡住判斷：斷線的空檔不算，重連後同一個任務接著算',
     assert.strictEqual(hit, true);
     assert.strictEqual(tracker.minutes(80 * MIN), 20);
 });
+
+test('重開後還有借來的東西：任務進行中、有任務可接就不去還；冷卻中先還再回家，同一批只試一次', async () => {
+    const { trackBorrowed, getBorrowed } = require('../core/items');
+    const bot = createBot();
+    bot.inventory = { items: () => [] }; // 東西都用完了：歸還直接跳過、算還完
+    const notices = { once: () => {} };
+    let homes = 0;
+    const goHome = async () => { homes++; };
+    try {
+        trackBorrowed([{ chest: [1, 64, 2], names: ['fishing_rod'], warp: '/warp a' }]);
+        for (const status of ['active', 'available', 'loading']) {
+            assert.strictEqual(await taskManager.returnWhileIdle(bot, { status }, () => true, notices, { goHome }), false);
+        }
+        assert.strictEqual(getBorrowed().length, 1);
+        assert.strictEqual(await taskManager.returnWhileIdle(bot, { status: 'cooldown' }, () => true, notices, { goHome }), true);
+        assert.strictEqual(homes, 1);
+        assert.strictEqual(getBorrowed().length, 0); // 還完清掉
+        assert.strictEqual(await taskManager.returnWhileIdle(bot, { status: 'cooldown' }, () => true, notices, { goHome }), false);
+    } finally {
+        trackBorrowed([]);
+    }
+});

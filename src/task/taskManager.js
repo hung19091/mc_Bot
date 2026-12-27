@@ -26,6 +26,7 @@ const state = {
     running: false,
     bot: null,
     generation: 0,
+    idleReturnTried: null, // 閒著時已經試著還過的那批借用紀錄（同一批只試一次）
     lastSkipAt: 0,
     skipBlockedUntil: 0,
     unknownTask: null, // { key, since }：目前遇到的沒設定任務，從什麼時候開始
@@ -409,6 +410,7 @@ async function runLoop(bot, isActive, notices) {
                 console.log(`📨 [任務] ${text}`);
                 notifyMaster(bot, text);
             }
+            if (await returnWhileIdle(bot, info, isActive, notices)) continue;
             if (!info || info.status === 'unknown') {
                 logWaiting('unknown', '⏳ [任務] 讀不到側邊欄的任務資訊，等待中...（/info 可以開關側邊欄）');
             } else if (info.status === 'loading') {
@@ -448,6 +450,26 @@ async function runLoop(bot, isActive, notices) {
         }
         await pause(TASK_CONFIG.pollMs, isActive);
     }
+}
+
+// 閒著（冷卻中、不能接、達到上限）才順便歸還的狀態；任務進行中就繼續做、有任務可接就先接（結束時一起還），不浪費時間
+const IDLE_RETURN_STATUSES = ['cooldown', 'none', 'limit'];
+
+/**
+ * 身上還有沒還的借用紀錄（重開 BOT 前借的、或上次沒還成的），而且現在閒著：先去還，還完回家待機。
+ * 同一批紀錄只試一次，還不回去（箱子滿了…）就等下一個任務結束再一起還，不要每次看側邊欄都跑一趟。
+ * @returns {Promise<boolean>} 有去還（呼叫端重新看一次側邊欄）
+ */
+async function returnWhileIdle(bot, info, isActive, notices, { goHome = () => warpHome(bot, isActive, { notify: (text) => notifyMaster(bot, text) }) } = {}) {
+    const records = getBorrowed();
+    if (records.length === 0 || state.idleReturnTried === records) return false;
+    if (!info || !IDLE_RETURN_STATUSES.includes(info.status)) return false;
+    state.idleReturnTried = records;
+    console.log(`📤 [任務] 現在沒任務在做（${describeTask(info)}），先把之前借的東西還回去再待機`);
+    await giveBack(bot, records, isActive, notices);
+    if (!isActive()) return true;
+    await goHome();
+    return true;
 }
 
 async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
@@ -653,6 +675,6 @@ module.exports = {
     startTaskLoop, stopTaskLoop, isTaskLoopRunning, resetTaskNotices,
     installDeathRecovery, installSkipWatcher, installToolWatcher, createStuckTracker,
     isResupplyRequested: () => state.resupplyRequested, DEATH_RECOVERY, TASK_CONFIG,
-    getSkipBlockedUntil: () => state.skipBlockedUntil,
+    getSkipBlockedUntil: () => state.skipBlockedUntil, returnWhileIdle,
     isRestartRequested: () => state.restartRequested
 };
