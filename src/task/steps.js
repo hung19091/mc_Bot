@@ -183,14 +183,15 @@ async function runStepList(bot, steps, isActive, borrowed, { test = false } = {}
             if (!craftCycle.startCraftCycle(bot, options)) throw new Error(`craftCycle 步驟設定錯誤：${JSON.stringify(step)}`);
         } else if (step.take) {
             let count = step.count;
+            const detail = {};
             if (count === 'task') {
                 // 試跑時側邊欄沒有這個任務，直接拿固定數量
-                count = test ? TEST_TASK_COUNT : countForTask(bot, step.take, readTask(bot), step.per);
+                count = test ? TEST_TASK_COUNT : countForTask(bot, step.take, readTask(bot), step.per, detail);
                 if (test) console.log(`🧪 [試跑] take 的 count 寫 task，試跑直接拿 ${count} 個 ${step.take.join('、')}`);
             }
             // 身上的已經夠任務用了：不開箱，但一樣記下箱子，結束後把剩的還回去
             const record = await takeFromChest(bot, {
-                names: step.take, chest: step.chest, sign: step.sign, count,
+                names: step.take, chest: step.chest, sign: step.sign, count, need: detail.need,
                 first: step.first, optional: step.optional, skipIfHave: step.skipIfHave || count === 0, via: step.via, warp: lastCmd, craft: step.craft, fromStorage: step.fromStorage
             }, isActive);
             if (record) borrowed.push(record);
@@ -217,9 +218,10 @@ const TEST_TASK_COUNT = 256; // 試跑時 count: 'task' 拿的數量
  * take 的 count: 'task'：照側邊欄任務還差多少來拿（例如「合成物品時消耗 鵝卵石 0 / 256」就是 256），
  * 扣掉身上已經有的，再補成整組（多拿的任務結束會還回箱子）。身上已經夠了回傳 0。
  * per：任務每 1 個進度要用幾個（例如繁殖一胎餵 2 個小麥，再留失敗的備量寫 4），沒寫就是 1。
+ * detail.need 記下真的還差幾個（沒補成整組的量）：箱子不夠時只補到這個數就好。
  * @returns {number}
  */
-function countForTask(bot, names, info = readTask(bot), per = 1) {
+function countForTask(bot, names, info = readTask(bot), per = 1, detail = {}) {
     if (!info || info.progress == null || info.total == null) {
         throw new Error('take 的 count 寫 task，但讀不到側邊欄的任務進度（例如 0 / 256）');
     }
@@ -228,6 +230,7 @@ function countForTask(bot, names, info = readTask(bot), per = 1) {
     const want = Math.ceil(remaining * per);
     const wantText = per === 1 ? '' : `（每個 ${per} 個，要 ${want} 個）`;
     const need = want - owned;
+    detail.need = Math.max(0, need);
     if (need <= 0) {
         console.log(`🎒 [拿取] 任務還差 ${remaining}${wantText}，身上已經有 ${owned} 個 ${names.join('、')}，不用拿`);
         return 0;

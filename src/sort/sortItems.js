@@ -126,6 +126,20 @@ function settings() {
 /** 有格子設定（config 填了 ORIGIN，或私訊過 sortsetup）才用分類倉儲；沒有照舊塞倉儲區箱子。 */
 const sortEnabled = () => Array.isArray(settings().ORIGIN);
 
+/**
+ * 倉儲清單記了箱子的物品（Set）：任務缺東西時先看這裡決定要不要去地下倉儲，不用傳送過去才發現沒有。
+ * 還沒設定分類倉儲、清單讀不了回傳 null。有箱子不代表箱子裡還有貨（拿了才知道）。
+ */
+function storedItemNames() {
+    try {
+        const s = settings();
+        if (!Array.isArray(s.ORIGIN)) return null;
+        return new Set(Object.keys(map.loadMap(map.mapPath(s)).items || {}));
+    } catch {
+        return null;
+    }
+}
+
 const isSignItem = (name) => /_sign$/.test(name) && !/hanging/.test(name);
 const isJunk = (item) => JUNK_PATTERN.test(item.name) && !isProtectedItem(item.name);
 /** 補給品：儲物箱、告示牌、空界伏盒（做完放回門口，不分類）。 */
@@ -433,7 +447,10 @@ async function craftFromPlanks(ctx, product, crafts, planksEach) {
 // 測試換得掉的部分（開箱、開工作台）
 const deps = { takeFromWoodBox, craftAtTable, returnWood: (ctx) => returnWood(ctx), placeItem: (...args) => placeItem(...args), syncInventory: (bot) => syncInventory(bot), lagCheckMs: 1500,
     digBlock: (bot, block) => withTimeout(bot.dig(block, true), SORT_TIMING.digTimeoutMs, '敲告示牌逾時'),
-    chestTransaction: (...args) => runChestTransaction(...args), shiftClick: (...args) => shiftClick(...args), sortNames: (...args) => sortNames(...args) };
+    chestTransaction: (...args) => runChestTransaction(...args), shiftClick: (...args) => shiftClick(...args), sortNames: (...args) => sortNames(...args),
+    // 倉庫拿東西（takeItemHere）用到的，測試換得掉
+    placeShulker: (...args) => placeShulker(...args), breakShulker: (...args) => breakAndCollectShulker(...args),
+    depositShulker: (...args) => depositShulker(...args), walkTo: (...args) => walkTo(...args) };
 
 /** 記下補給過程中木頭材料多了多少（拿的、做的），做完只把這些放回原木箱，身上本來要分類的不動。 */
 async function trackWood(ctx, work) {
@@ -1522,7 +1539,7 @@ async function ensurePickaxe(bot, isActive) {
 /** 第 layer 層箱子裡的散裝 name 拿出來（Shift 點），拿到 left() 不用再拿、或背包只剩 keepFree 格就停。 */
 async function takeLooseFrom(ctx, entry, layer, name, left, keepFree) {
     const { bot } = ctx;
-    await runChestTransaction(bot, bot.blockAt(layerPos(entry, layer)), {
+    await deps.chestTransaction(bot, bot.blockAt(layerPos(entry, layer)), {
         label: '倉庫拿散裝',
         navigate: false,
         isCancelled: () => !ctx.isActive(),
@@ -1531,44 +1548,47 @@ async function takeLooseFrom(ctx, entry, layer, name, left, keepFree) {
             const slots = chest.slots.slice(0, chest.inventoryStart).map((it, slot) => (it && it.name === name ? slot : -1)).filter((slot) => slot >= 0);
             for (const slot of slots) {
                 if (left() <= 0 || windowFree(chest) <= keepFree || !ctx.isActive()) break;
-                await shiftClick(bot, slot);
+                await deps.shiftClick(bot, slot);
             }
             return undefined;
         }
     });
-    await syncInventory(bot);
+    await deps.syncInventory(bot);
 }
 
 /**
  * 第 layer 層箱子裡拿一個只裝 name 的界伏盒出來，放地上打開拿到夠、敲回來，還有剩就放回同一層（拿空的當補給，收尾放回門口）。
- * @returns {Promise<boolean>} 有拿到界伏盒（箱子裡沒有了、背包放不下回傳 false）
+ * @returns {Promise<boolean>} 這次有從界伏盒拿到東西，可以再拿下一盒（箱子裡沒有了、背包放不下、打開了卻沒拿到都回傳 false）
  */
 async function takeFromBoxInLayer(ctx, entry, layer, name, left, keepFree) {
     const { bot, s } = ctx;
     let took = false;
-    await runChestTransaction(bot, bot.blockAt(layerPos(entry, layer)), {
+    await deps.chestTransaction(bot, bot.blockAt(layerPos(entry, layer)), {
         label: '倉庫拿界伏盒',
         navigate: false,
         isCancelled: () => !ctx.isActive(),
         isDone: () => true,
         work: async (chest) => {
             const slot = chest.slots.slice(0, chest.inventoryStart).findIndex((it) => it && holdsOnly(it, name));
-            if (slot < 0 || windowFree(chest) <= keepFree) return undefined;
-            await shiftClick(bot, slot);
+            // 打開界伏盒後要剩超過 keepFree + 1 格才拿得了東西（留一格撿界伏盒）：這裡用同一個門檻，
+            // 不然剛好差一格時會拿出來、放地上、什麼都沒拿、敲回去，一層空轉 27 次
+            if (slot < 0 || windowFree(chest) <= keepFree + 1) return undefined;
+            await deps.shiftClick(bot, slot);
             took = true;
             return undefined;
         }
     });
-    await syncInventory(bot);
+    await deps.syncInventory(bot);
     const box = items(bot).find((it) => holdsOnly(it, name));
     if (!took || !box) return false;
+    const before = countOf(bot, name);
 
     const tried = [];
     let spot = null;
     for (let attempt = 0; attempt < 3 && ctx.isActive(); attempt++) {
         const candidate = openSpot(bot, tried);
         if (!candidate) break;
-        const failed = await placeShulker(ctx, box, candidate);
+        const failed = await deps.placeShulker(ctx, box, candidate);
         if (!failed) {
             spot = candidate;
             break;
@@ -1588,7 +1608,7 @@ async function takeFromBoxInLayer(ctx, entry, layer, name, left, keepFree) {
                 const it = window.slots[slot];
                 // 留一格給等一下撿回來的界伏盒
                 if (!it || it.name !== name || left() <= 0 || windowFree(window) <= keepFree + 1 || !ctx.isActive()) continue;
-                await shiftClick(bot, slot);
+                await deps.shiftClick(bot, slot);
             }
         } finally {
             window.close();
@@ -1597,22 +1617,25 @@ async function takeFromBoxInLayer(ctx, entry, layer, name, left, keepFree) {
         console.log(`⚠️ [分類] 開界伏盒拿${zhName(name)}失敗：${errorMessage(err)}`);
     }
     await sleep(SORT_TIMING.clickPauseMs);
-    const failed = await breakAndCollectShulker(ctx, spot);
+    const failed = await deps.breakShulker(ctx, spot);
     if (failed) {
         ctx.alert(`⚠️ 從倉庫拿${zhName(name)}：界伏盒${failed}，請去看一下`);
         return false;
     }
+    const got = countOf(bot, name) - before;
     // 還有剩：放回原本那層（裝到一半）；拿空了：當補給，收尾放回門口
     if (shulkersWith(bot, name) > 0) {
-        if (!(await walkTo(ctx, map.frontOf(s, layerPos(entry, 0))))) return false;
-        const deposited = await depositShulker(ctx, entry, layer, name);
+        if (!(await deps.walkTo(ctx, map.frontOf(s, layerPos(entry, 0))))) return false;
+        const deposited = await deps.depositShulker(ctx, entry, layer, name);
         if (deposited !== true) ctx.alert(`⚠️ 從倉庫拿${zhName(name)}：剩下的界伏盒放不回箱子（${deposited}），先帶在身上`);
         else {
             entry.partial = true;
             save(ctx);
         }
     }
-    return true;
+    if (got > 0) console.log(`📥 [分類] 從界伏盒拿了 ${zhName(name)}×${got}`);
+    else console.log(`⚠️ [分類] 打開界伏盒卻沒拿到${zhName(name)}（背包太滿或打不開），這層不再開下一盒`);
+    return got > 0;
 }
 
 /**
@@ -1621,7 +1644,7 @@ async function takeFromBoxInLayer(ctx, entry, layer, name, left, keepFree) {
 async function takeItemHere(ctx, name, left, keepFree) {
     const entry = ctx.map.items[name];
     if (!entry) return `倉庫沒有${zhName(name)}的箱子`;
-    if (!(await walkTo(ctx, map.frontOf(ctx.s, layerPos(entry, 0))))) return `走不到${zhName(name)}的箱子 ${posText(layerPos(entry, 0))} 前面`;
+    if (!(await deps.walkTo(ctx, map.frontOf(ctx.s, layerPos(entry, 0))))) return `走不到${zhName(name)}的箱子 ${posText(layerPos(entry, 0))} 前面`;
     for (let layer = entry.layers - 1; layer >= 0 && left() > 0 && ctx.isActive(); layer--) {
         await takeLooseFrom(ctx, entry, layer, name, left, keepFree);
         for (let k = 0; k < SHULKER_SLOTS && left() > 0 && ctx.isActive(); k++) {
@@ -2610,4 +2633,4 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 
 module.exports = {
     setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, rebuildFromSigns, syncWithSigns, autoSetup, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
-    woodNeed, woodNames, batchSize, placeSign, isBlankSign, markMixedSigns, pickStash, drainStash, takeFromStorage, craftFromStorage, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, deps, SORT_DEFAULTS, SORT_TIMING };
+    woodNeed, woodNames, batchSize, placeSign, isBlankSign, markMixedSigns, pickStash, drainStash, takeFromStorage, craftFromStorage, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, takeItemHere, storedItemNames, deps, SORT_DEFAULTS, SORT_TIMING };

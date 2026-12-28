@@ -1120,3 +1120,119 @@ test('placeSign：箱子記成混裝 → 舊告示牌敲掉重貼，多寫一行
     assert.deepStrictEqual(calls, ['dig', 'place']);
     assert.match(world.get(front).signText, /torchflower.*（混裝）/);
 });
+
+// ── 從倉庫拿東西（takeItemHere）：散裝先拿，不夠開只裝這種物品的界伏盒 ──
+function storageWorld({ chestItems, bagItems = [], bagSize = 10, openFails = false }) {
+    const chest = Array.from({ length: 27 }, (_, i) => chestItems[i] || null);
+    const bag = Array.from({ length: bagSize }, (_, i) => bagItems[i] || null);
+    let current = chest;
+    const calls = { placed: 0, broken: 0, deposited: 0 };
+    let placed = null;
+    const contentsOf = (box) => {
+        const slots = Array(27).fill(null);
+        (shulker.shulkerContents(box) || []).forEach((it, i) => { slots[i] = { name: it.name, count: it.count }; });
+        return slots;
+    };
+    const toBag = (item) => { const i = bag.indexOf(null); if (i >= 0) bag[i] = item; };
+    const bot = {
+        entity: { position: new Vec3(100.5, 40, 203.5) },
+        registry: { itemsByName: { string: { stackSize: 64 } } },
+        inventory: { items: () => bag.filter(Boolean), emptySlotCount: () => bag.filter((it) => !it).length },
+        blockAt: (pos) => (pos.y < 40 ? { name: 'stone', boundingBox: 'block', position: pos } : { name: 'air', boundingBox: 'empty', position: pos }),
+        openContainer: async () => {
+            if (openFails) throw new Error('界伏盒打不開');
+            current = placed.slots;
+            return { inventoryStart: 27, inventoryEnd: 27 + bagSize, get slots() { return [...current, ...bag]; }, close: () => { current = chest; } };
+        }
+    };
+    const deps = {
+        chestTransaction: async (b, block, { work }) => {
+            current = chest;
+            await work({ inventoryStart: 27, inventoryEnd: 27 + bagSize, get slots() { return [...chest, ...bag]; } });
+            return { ok: true };
+        },
+        shiftClick: async (b, slot) => { const it = current[slot]; current[slot] = null; toBag(it); },
+        syncInventory: async () => {},
+        walkTo: async () => true,
+        placeShulker: async (ctx, box) => { calls.placed += 1; bag[bag.indexOf(box)] = null; placed = { box, slots: contentsOf(box) }; return null; },
+        breakShulker: async () => {
+            calls.broken += 1;
+            const left = placed.slots.filter(Boolean).map((it) => [it.name, it.count]);
+            toBag(shulkerItem(left, placed.box.name));
+            return null;
+        },
+        depositShulker: async () => {
+            calls.deposited += 1;
+            const i = bag.findIndex((it) => it && shulker.holdsOnly(it, 'string'));
+            chest[chest.indexOf(null)] = bag[i];
+            bag[i] = null;
+            return true;
+        }
+    };
+    const entry = { pos: [100, 40, 200], layers: 1 };
+    const file = path.join(os.tmpdir(), `sort-take-${process.pid}-${Math.random().toString(36).slice(2)}.json`);
+    const alerts = [];
+    const ctx = { bot, s: { ...LAYOUT }, map: { items: { string: entry } }, file, isActive: () => true, alert: (t) => alerts.push(t) };
+    const count = () => bot.inventory.items().filter((it) => it.name === 'string').reduce((sum, it) => sum + it.count, 0);
+    return { bot, ctx, deps, chest, bag, calls, entry, count, alerts, file };
+}
+
+async function withStorageDeps(world, fn) {
+    const saved = { ...sorter.deps };
+    const timing = { ...sorter.SORT_TIMING };
+    Object.assign(sorter.deps, world.deps);
+    Object.assign(sorter.SORT_TIMING, { afterOpenMs: 0, clickPauseMs: 0 });
+    try {
+        return await fn();
+    } finally {
+        Object.assign(sorter.deps, saved);
+        Object.assign(sorter.SORT_TIMING, timing);
+        fs.rmSync(world.file, { force: true });
+    }
+}
+
+test('takeItemHere：散裝先拿，不夠開只裝線的界伏盒拿到夠，剩下的界伏盒放回同一層；混裝的界伏盒不碰', async () => {
+    const world = storageWorld({
+        chestItems: [
+            { name: 'string', count: 10 },
+            shulkerItem([['string', 64], ['cobblestone', 64]]),  // 混裝：不碰
+            shulkerItem([['string', 64], ['string', 64], ['string', 64]])
+        ]
+    });
+    const want = 100;
+    await withStorageDeps(world, async () => {
+        const reason = await sorter.takeItemHere(world.ctx, 'string', () => want - world.count(), 3);
+        assert.strictEqual(reason, null);
+    });
+    assert.ok(world.count() >= want, `拿到 ${world.count()} 個`);
+    assert.strictEqual(world.count(), 10 + 128);  // 一疊一疊拿，拿到夠就停
+    assert.strictEqual(world.calls.placed, 1);
+    assert.strictEqual(world.calls.deposited, 1);   // 還剩一疊的界伏盒放回去
+    assert.strictEqual(world.entry.partial, true);
+    const back = world.chest.filter((it) => it && shulker.holdsOnly(it, 'string'));
+    assert.deepStrictEqual(shulker.shulkerContents(back[0]), [{ name: 'string', count: 64 }]);
+    assert.ok(world.chest.some((it) => it && shulker.isShulker(it.name) && !shulker.holdsOnly(it, 'string')));  // 混裝還在
+});
+
+test('takeItemHere：背包空格剛好只夠拿出界伏盒、打開後卻拿不了東西 → 一開始就不拿出來（以前一層空轉 27 次）', async () => {
+    const filler = Array.from({ length: 6 }, () => ({ name: 'dirt', count: 64 }));
+    const world = storageWorld({
+        chestItems: [shulkerItem([['string', 64]]), shulkerItem([['string', 64]])],
+        bagItems: filler, bagSize: 10  // 空 4 格 = keepFree 3 + 1
+    });
+    await withStorageDeps(world, () => sorter.takeItemHere(world.ctx, 'string', () => 64 - world.count(), 3));
+    assert.strictEqual(world.calls.placed, 0);
+    assert.strictEqual(world.count(), 0);
+});
+
+test('takeItemHere：界伏盒打不開、什麼都沒拿到 → 敲回來放回去，不再一盒一盒開下去', async () => {
+    const world = storageWorld({
+        chestItems: [shulkerItem([['string', 64]]), shulkerItem([['string', 64]]), shulkerItem([['string', 64]])],
+        openFails: true
+    });
+    await withStorageDeps(world, () => sorter.takeItemHere(world.ctx, 'string', () => 64 - world.count(), 3));
+    assert.strictEqual(world.calls.placed, 1);
+    assert.strictEqual(world.calls.broken, 1);
+    assert.strictEqual(world.calls.deposited, 1);
+    assert.strictEqual(world.chest.filter((it) => it && shulker.holdsOnly(it, 'string')).length, 3);
+});

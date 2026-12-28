@@ -7,6 +7,9 @@ const { takeFromChest, returnToChests } = borrow;
 const { GIVE_UP_EVENT } = require('./craftCycle');
 
 Object.assign(signChest.CHEST_RETRY_CONFIG, { settleMs: 0, verifyTimeoutMs: 50 });
+// 預設當成沒設定分類倉儲：測試不能讀到這台電腦真的 storage-map.json（要測倉庫的各自換掉）
+borrow.deps.storedNames = () => null;
+borrow.deps.recipeMaterials = () => null;
 
 const CHEST_POS = new Vec3(3, 64, 0);
 const SIGN_POS = new Vec3(3, 65, 0); // 箱子上面的告示牌
@@ -307,11 +310,13 @@ test('歸還 uncraft：身上剩的紅石方塊先拆回紅石粉再放，箱子
     }
 });
 
-test('take 釣竿：箱子裡沒有就去地下倉儲拿材料做 2 把，傳送回任務點，結束後放回同一個箱子', async () => {
+test('take 釣竿：箱子裡沒有、倉儲清單也沒有釣竿但有線和木棍 → 去地下倉儲拿材料做 2 把，傳送回任務點，結束後放回同一個箱子', async () => {
     const { bot, inventory, chestItems } = createBot({ chestItems: [{ name: 'dirt', type: 6, count: 64 }] });
     const chats = [];
     bot.chat = (text) => chats.push(text);
     const saved = { ...borrow.deps };
+    borrow.deps.storedNames = () => new Set(['string']);  // 木棍倉庫沒有也行（門口原木箱做得出來）
+    borrow.deps.recipeMaterials = (b, product) => (product === 'fishing_rod' ? ['stick', 'stick', 'stick', 'string', 'string'] : null);
     const savedWait = borrow.BORROW_CONFIG.warpWaitMs;
     borrow.BORROW_CONFIG.warpWaitMs = 1;
     const calls = [];
@@ -327,7 +332,7 @@ test('take 釣竿：箱子裡沒有就去地下倉儲拿材料做 2 把，傳送
         assert.deepStrictEqual(record, { chest: [3, 64, 0], sign: undefined, names: ['fishing_rod'], warp: '/warp HIRO_NAGA' });
         assert.deepStrictEqual(await returnToChests(bot, [record], () => true), []);
         assert.strictEqual(chestItems.filter((item) => item.name === 'fishing_rod').length, 2); // 兩把都放回箱子
-        // 沒設定要自己做、也沒設定去倉庫拿的照舊丟錯；craft: 0 也不做
+        // 倉儲清單沒有、也做不出來的照舊丟錯；craft: 0 也不做
         await assert.rejects(takeFromChest(bot, { names: ['carrot'] }, () => true), /箱子裡沒有 carrot/);
         calls.length = 0;
         chestItems.splice(0, chestItems.length, { name: 'dirt', type: 6, count: 64 });
@@ -345,6 +350,8 @@ test('take 釣竿：做不出來就發出「做不下去」（任務模式寫卡
     const events = [];
     bot.emit = (name, payload) => events.push([name, payload]);
     const saved = { ...borrow.deps };
+    borrow.deps.storedNames = () => new Set(['string', 'stick']);
+    borrow.deps.recipeMaterials = () => ['stick', 'string'];
     borrow.deps.craftFromStorage = async () => ({ ok: false, made: 0, reason: '線不夠：要 4 個，身上 0 個' });
     try {
         await assert.rejects(takeFromChest(bot, { names: ['fishing_rod'] }, () => true), /自己做釣竿也失敗：線不夠/);
@@ -365,6 +372,7 @@ test('take 小麥：箱子裡沒有就去地下倉儲拿 count 個，傳送回�
     const saved = { ...borrow.deps };
     const savedWait = borrow.BORROW_CONFIG.warpWaitMs;
     borrow.BORROW_CONFIG.warpWaitMs = 1;
+    borrow.deps.storedNames = () => new Set(['wheat']);
     const asked = [];
     borrow.deps.takeFromStorage = async (b, name, amount) => {
         asked.push([name, amount]);
@@ -438,4 +446,116 @@ test('歸還：中途伺服器說箱子滿了，就跟伺服器對一次背包�
         console.log = log;
         borrow.deps.syncInventory = saved;
     }
+});
+
+// ── 通用的「箱子沒有／不夠就去地下倉儲」──
+async function withStorage(stub, fn) {
+    const saved = { ...borrow.deps };
+    const savedWait = borrow.BORROW_CONFIG.warpWaitMs;
+    borrow.BORROW_CONFIG.warpWaitMs = 1;
+    Object.assign(borrow.deps, stub);
+    try {
+        return await fn();
+    } finally {
+        Object.assign(borrow.deps, saved);
+        borrow.BORROW_CONFIG.warpWaitMs = savedWait;
+    }
+}
+
+test('take 任何物品：箱子裡沒有、倉儲清單有就去拿（不用一個一個登記）；清單沒有就不去，照舊丟錯', async () => {
+    const { bot, inventory } = createBot({ chestItems: [] });
+    const chats = [];
+    bot.chat = (text) => chats.push(text);
+    const asked = [];
+    await withStorage({
+        storedNames: () => new Set(['cobblestone']),
+        takeFromStorage: async (b, name, amount) => { asked.push([name, amount]); inventory.push({ name, type: 1, count: amount }); return { ok: true, got: amount }; }
+    }, async () => {
+        const record = await takeFromChest(bot, { names: ['cobblestone'], count: 256, warp: '/warp X' }, () => true);
+        assert.deepStrictEqual(asked, [['cobblestone', 256]]);
+        assert.deepStrictEqual(record.names, ['cobblestone']);
+        assert.deepStrictEqual(chats, ['/warp X']);
+        // 清單沒有剪刀：不去倉庫（不白跑一趟）
+        await assert.rejects(takeFromChest(bot, { names: ['shears'] }, () => true), /箱子裡沒有 shears/);
+        assert.strictEqual(asked.length, 1);
+        // fromStorage: false 就算清單有也不去
+        await assert.rejects(takeFromChest(bot, { names: ['cobblestone'], count: 64, fromStorage: false }, () => true), /箱子裡沒有 cobblestone/);
+        assert.strictEqual(asked.length, 1);
+    });
+});
+
+test('take 數量不夠：箱子只有 100 個、任務要 200 → 差的 100 個去倉庫補，補完傳送回任務點；倉庫補不到就用拿到的繼續', async () => {
+    const { bot, inventory, chestItems } = createBot({ chestItems: [{ name: 'cobblestone', type: 1, count: 100 }] });
+    const chats = [];
+    bot.chat = (text) => chats.push(text);
+    const asked = [];
+    let stock = true;
+    await withStorage({
+        storedNames: () => new Set(['cobblestone']),
+        takeFromStorage: async (b, name, amount) => {
+            asked.push([name, amount]);
+            if (!stock) return { ok: false, got: 0, reason: '倉庫的鵝卵石箱子裡沒有了' };
+            inventory.push({ name, type: 1, count: amount });
+            return { ok: true, got: amount };
+        }
+    }, async () => {
+        const record = await takeFromChest(bot, { names: ['cobblestone'], count: 256, need: 200, warp: '/warp X' }, () => true);
+        assert.deepStrictEqual(record.chest, [3, 64, 0]);
+        assert.deepStrictEqual(asked, [['cobblestone', 100]]);   // 只補到真的要的量，不是補成整組
+        assert.deepStrictEqual(chats, ['/warp X']);
+        // 倉庫也沒有：不丟錯、不跳過任務，用拿到的
+        inventory.length = 0;
+        chestItems.push({ name: 'cobblestone', type: 1, count: 50 });
+        stock = false;
+        const again = await takeFromChest(bot, { names: ['cobblestone'], count: 64, warp: '/warp X' }, () => true);
+        assert.ok(again);
+        assert.deepStrictEqual(asked[1], ['cobblestone', 14]);
+        // 夠了就不去
+        inventory.length = 0;
+        chestItems.push({ name: 'cobblestone', type: 1, count: 64 });
+        await takeFromChest(bot, { names: ['cobblestone'], count: 64 }, () => true);
+        assert.strictEqual(asked.length, 2);
+    });
+});
+
+test('take first（劍從好排到差）：箱子沒有 → 挑倉儲清單有的第一種去拿 1 把；optional 的倉庫也拿不到就空手繼續，不跳過任務', async () => {
+    const { bot, inventory } = createBot({ chestItems: [] });
+    bot.registry.itemsByName = { iron_sword: { stackSize: 1 } };
+    bot.chat = () => { };
+    const events = [];
+    bot.emit = (name) => events.push(name);
+    const asked = [];
+    let ok = true;
+    await withStorage({
+        storedNames: () => new Set(['iron_sword', 'stone_sword']),
+        takeFromStorage: async (b, name, amount) => {
+            asked.push([name, amount]);
+            if (!ok) return { ok: false, got: 0, reason: '箱子裡沒有了' };
+            inventory.push({ name, type: 3, count: amount });
+            return { ok: true, got: amount };
+        }
+    }, async () => {
+        const names = ['diamond_sword', 'iron_sword', 'stone_sword'];
+        const record = await takeFromChest(bot, { names, first: true, optional: true }, () => true);
+        assert.deepStrictEqual(asked, [['iron_sword', 1]]);
+        assert.deepStrictEqual(record.names, ['iron_sword']);
+        inventory.length = 0;
+        ok = false;
+        assert.strictEqual(await takeFromChest(bot, { names, first: true, optional: true }, () => true), null);
+        assert.deepStrictEqual(events, []);  // optional：不發「做不下去」
+    });
+});
+
+test('supplyPlan：清單有 → storage；沒有但材料都有（木棍不用）→ craft；還沒設定倉儲、材料缺 → 說原因', () => {
+    const bot = {};
+    const plan = (stored, materials, opts) => {
+        const saved = { ...borrow.deps };
+        Object.assign(borrow.deps, { storedNames: () => stored, recipeMaterials: () => materials });
+        try { return borrow.supplyPlan(bot, 'fishing_rod', opts); } finally { Object.assign(borrow.deps, saved); }
+    };
+    assert.strictEqual(plan(new Set(['fishing_rod']), null).mode, 'storage');
+    assert.strictEqual(plan(new Set(['string']), ['stick', 'string']).mode, 'craft');
+    assert.strictEqual(plan(new Set(['string']), ['stick', 'string'], { allowCraft: false }).mode, null);
+    assert.match(plan(new Set(['stick']), ['stick', 'string']).why, /材料線也沒有/);
+    assert.match(plan(null, null).why, /還沒設定分類倉儲/);
 });

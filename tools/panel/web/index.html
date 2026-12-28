@@ -220,6 +220,12 @@
           <datalist id="fetch-items"></datalist>
           <button class="btn">fetch</button>
         </form>
+        <form class="param" autocomplete="off" data-template="倉庫拿 {0} {1}">
+          <label title="BOT 自己去地下倉儲拿（散裝不夠會開只裝這種物品的界伏盒、拿完敲回來放回去），拿到的帶在身上，下次存倉收回去；跟任務缺料時去倉庫拿是同一套，用來手動測試">倉庫拿</label>
+          <input name="0" list="fetch-items" autocomplete="off" placeholder="倉庫物品（中文／英文 ID）" required>
+          <input name="1" class="short" inputmode="numeric" pattern="[0-9]+" placeholder="數量（64）">
+          <button class="btn">stake</button>
+        </form>
         <form class="param" autocomplete="off" data-template="sethome {0}">
           <label>設定 home</label>
           <input name="0" placeholder="名稱（可空白）">

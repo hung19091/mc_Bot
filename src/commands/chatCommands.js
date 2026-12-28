@@ -65,6 +65,9 @@ function parseCommandText(rawText) {
     if (make) return { command: 'make', text, args: (make[1] || '').trim() };
     const fetchItem = /^(?:fetch|取物)\s+(.+)$/i.exec(text);
     if (fetchItem) return { command: 'fetch', text, args: fetchItem[1].trim() };
+    // 倉庫拿：BOT 自己去地下倉儲拿（散裝不夠會開界伏盒），帶在身上；手動測試任務缺料時的取物
+    const storageTake = /^(?:倉庫拿|stake)\s+(.+)$/i.exec(text);
+    if (storageTake) return { command: 'stake', text, args: storageTake[1].trim() };
     const standScan = /^standscan(?:\s+(\d+))?$/i.exec(text);
     if (standScan) return { command: 'standscan', text, args: standScan[1] || '' };
     const sortSetup = /^sortsetup(?:\s+(\d+))?(?:\s+(\d+))?$/i.exec(text);

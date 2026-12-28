@@ -125,3 +125,14 @@ test('standscan 可以帶半徑', () => {
     assert.deepStrictEqual(parseCommandText('standscan'), { command: 'standscan', text: 'standscan', args: '' });
     assert.strictEqual(parseCommandText('standscan 48').args, '48');
 });
+
+test('parseCommandText／parseStorageTake：倉庫拿（stake）物品 [數量]，沒寫數量拿 64', () => {
+    const { parseCommandText } = require('./chatCommands');
+    const { parseStorageTake } = require('./masterCommands');
+    assert.deepStrictEqual(parseCommandText('倉庫拿 線 10'), { command: 'stake', text: '倉庫拿 線 10', args: '線 10' });
+    assert.strictEqual(parseCommandText('stake string').command, 'stake');
+    assert.strictEqual(parseCommandText('倉庫拿').command, null);
+    assert.deepStrictEqual(parseStorageTake('線 10'), { query: '線', amount: 10 });
+    assert.deepStrictEqual(parseStorageTake('string'), { query: 'string', amount: 64 });
+    assert.deepStrictEqual(parseStorageTake('蘋果 金 3'), { query: '蘋果 金', amount: 3 });
+});

@@ -93,7 +93,7 @@ async function refillBoneMeal(bot, supply, isActive) {
         if (!isActive()) return false;
         const before = countBoneMeal(bot);
         try {
-            const record = await takeFromChest(bot, { names: [BONE_MEAL], chest, count, optional: true, warp: supply.warp }, isActive);
+            const record = await takeFromChest(bot, { names: [BONE_MEAL], chest, count, optional: true, warp: supply.warp, fromStorage: false }, isActive);
             if (record && supply.borrowed && !supply.borrowed.some((r) => r.chest && r.chest.join(',') === chest.join(','))) {
                 supply.borrowed.push(record); // 任務結束後歸還沒用完的
             }
