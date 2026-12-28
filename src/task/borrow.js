@@ -23,6 +23,12 @@ const BORROW_CONFIG = {
 
 // 測試換得掉：到地下倉儲拿材料做東西、直接拿東西
 const deps = {
+    // 跟伺服器對一次背包；回傳有沒有真的對到（舊版 mineflayer 沒有 _syncWindow）
+    syncInventory: async (bot) => {
+        if (typeof bot._syncWindow !== 'function') return false;
+        await require('./inventoryCraft').syncInventory(bot);
+        return true;
+    },
     craftFromStorage: (...args) => require('../sort/sortItems').craftFromStorage(...args),
     takeFromStorage: (...args) => require('../sort/sortItems').takeFromStorage(...args)
 };
@@ -305,18 +311,38 @@ async function returnOne(bot, record, isActive, problems) {
             return;
         }
 
+        let fullErrors = 0; // 放的時候伺服器說 destination full 幾次：BOT 以為的背包可能跟伺服器對不上，事後要對一次
         const deposit = () => runChestTransaction(bot, chestBlock, {
             label: '歸還',
             isCancelled: () => !isActive(),
             isDone: () => record.names.every((name) => countItems(bot, name) === 0),
             work: async (container) => {
                 for (const item of bot.inventory.items().filter((entry) => record.names.includes(entry.name))) {
-                    await container.deposit(item.type, null, item.count);
+                    try {
+                        await container.deposit(item.type, null, item.count);
+                    } catch (err) {
+                        if (/destination full/i.test(errorMessage(err))) fullErrors++;
+                        throw err;
+                    }
                     await sleep(BORROW_CONFIG.actionPauseMs);
                 }
                 return undefined;
             }
         });
+        /**
+         * 放完「看起來」身上沒有了，但中途伺服器說過箱子滿了：跟伺服器對一次背包再看。
+         * 實測漏斗一直補貨的骨粉箱：BOT 以為放回去了（印「已放回」），其實身上還有一坨。
+         * @returns {Promise<string>} 已放回的說明；對完身上還有就回傳 null
+         */
+        const confirmReturned = async () => {
+            if (fullErrors === 0) return `📤 [歸還] 已放回：${label}`;
+            if (!(await deps.syncInventory(bot))) return `📤 [歸還] 看起來放回去了：${label}（中途伺服器說箱子滿了，又沒辦法跟伺服器對背包，不確定有沒有全部放進去）`;
+            const left = record.names.map((name) => [name, countItems(bot, name)]).filter(([, n]) => n > 0);
+            if (left.length === 0) return `📤 [歸還] 已放回：${label}（中途伺服器說箱子滿了，跟伺服器對過背包，確認真的放進去了）`;
+            problems.push(`${label}：箱子滿了，跟伺服器對過背包，身上還有 ${left.map(([name, n]) => `${zhName(name)}×${n}`).join('、')} 沒放進去（箱子可能滿了）`);
+            problems.chestFull.add(record);
+            return null;
+        };
 
         try {
             if (leftover() > 0) {
@@ -339,7 +365,10 @@ async function returnOne(bot, record, isActive, problems) {
                 return;
             }
             const result = await deposit();
-            if (result.ok) console.log(`📤 [歸還] 已放回：${label}`);
+            if (result.ok) {
+                const text = await confirmReturned();
+                if (text) console.log(text);
+            }
             else if (result.reason !== 'cancelled') {
                 // 箱子開得了、東西卻放不進去：幾乎都是箱子滿了（漏斗一直補貨的公共箱常這樣）
                 problems.push(`${label}：${result.reason}（箱子可能滿了）`);

@@ -407,3 +407,35 @@ test('歸還：箱子滿了放不進去（漏斗一直補貨的公共箱），�
     assert.ok(!problems.chestFull.has(far));
     assert.ok(problems.unreturned.has(far) && problems.unreturned.has(full));
 });
+
+test('歸還：中途伺服器說箱子滿了，就跟伺服器對一次背包；對完身上還有就不印「已放回」，算箱子滿', async () => {
+    const { bot, inventory } = createBot({ inventory: [{ name: 'bone_meal', type: 8, count: 40 }] });
+    const open = bot.openChest;
+    bot.openChest = async (...args) => {
+        const chest = await open(...args);
+        // BOT 以為放進去了（背包少了），伺服器卻說滿了
+        chest.deposit = async (type) => {
+            const index = inventory.findIndex((item) => item.type === type);
+            if (index >= 0) inventory.splice(index, 1);
+            throw new Error('destination full');
+        };
+        return chest;
+    };
+    const saved = borrow.deps.syncInventory;
+    const logs = [];
+    const log = console.log;
+    try {
+        // 對完背包：伺服器說身上其實還有 40 個
+        borrow.deps.syncInventory = async () => { inventory.push({ name: 'bone_meal', type: 8, count: 40 }); return true; };
+        console.log = (...args) => logs.push(args.join(' '));
+        const record = { chest: [3, 64, 0], names: ['bone_meal'] };
+        const problems = await returnToChests(bot, [record], () => true);
+        console.log = log;
+        assert.ok(!logs.some((line) => line.includes('已放回')), logs.join('\n'));
+        assert.match(problems[0], /身上還有 .*×40 沒放進去/);
+        assert.ok(problems.chestFull.has(record));
+    } finally {
+        console.log = log;
+        borrow.deps.syncInventory = saved;
+    }
+});
