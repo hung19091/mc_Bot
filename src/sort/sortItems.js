@@ -71,6 +71,8 @@ const SORT_TIMING = {
     openTimeoutMs: 5000,
     afterOpenMs: 500,
     placeSettleMs: 400,
+    placeAttempts: 3,          // 放方塊被伺服器拒絕／沒回應時最多試幾次（常見原因：剛瞬移完伺服器那邊位置還沒對上）
+    placeRetryWaitMs: 1500,    // 失敗後等這麼久（等伺服器把位置拉回來）再站好重放
     signEditWaitMs: 600,       // 放完告示牌等編輯畫面打開再寫字
     digTimeoutMs: 8000,
     pickupWaitMs: 3000,
@@ -269,21 +271,46 @@ function sameContents(a, b) {
 }
 
 /** 拿著 item 蹲下右鍵 ref 的 face 面放方塊（蹲著才不會打開箱子）。 */
-async function placeItem(bot, item, ref, face) {
-    let held = await equipToHand(bot, item);
-    if (!held) {
-        // 剛從箱子拿出來的東西：背包跟伺服器還沒對上（格子位置不對），對一次再找同一樣東西重拿
-        await syncInventory(bot);
-        const same = items(bot).find((it) => it.type === item.type && sameContents(it, item));
-        if (same) held = await equipToHand(bot, same);
-    }
-    if (!held) throw new Error(`沒辦法把 ${item.name} 拿到手上`);
-    bot.setControlState('sneak', true);
+async function placeItem(bot, item, ref, face, { walk } = {}) {
+    const target = ref.position.plus(face);
+    const stand = bot.entity.position.floored(); // 呼叫的時候應該已經站好了；被伺服器拉走就走回這裡
+    let pulledBack = false;
+    const onForcedMove = () => { pulledBack = true; };
+    if (typeof bot.on === 'function') bot.on('forcedMove', onForcedMove);
     try {
-        await sleep(150);
-        await bot.placeBlock(ref, face);
+        for (let attempt = 1; ; attempt++) {
+            const current = items(bot).find((it) => it.type === item.type && sameContents(it, item)) || item;
+            let held = await equipToHand(bot, current);
+            if (!held) {
+                // 剛從箱子拿出來的東西：背包跟伺服器還沒對上（格子位置不對），對一次再找同一樣東西重拿
+                await syncInventory(bot);
+                const same = items(bot).find((it) => it.type === item.type && sameContents(it, item));
+                if (same) held = await equipToHand(bot, same);
+            }
+            if (!held) throw new Error(`沒辦法把 ${item.name} 拿到手上`);
+            try {
+                bot.setControlState('sneak', true);
+                await sleep(150);
+                await bot.placeBlock(ref, face);
+                break;
+            } catch (err) {
+                // 伺服器回得慢：其實放下去了
+                if (!isAir(bot.blockAt(target))) break;
+                if (attempt >= SORT_TIMING.placeAttempts) throw err;
+                console.log(`⚠️ [分類] 在 ${posText(target)} 放 ${zhName(item.name)} 沒成功（${errorMessage(err)}），`
+                    + `可能是剛瞬移完伺服器那邊位置還沒對上，等一下站好再放（第 ${attempt} 次）`);
+            } finally {
+                bot.setControlState('sneak', false);
+            }
+            // 等伺服器把位置拉回來（拉回來會觸發 forcedMove），再走回原本站的地方
+            await waitForCondition(() => pulledBack, SORT_TIMING.placeRetryWaitMs, () => false, 100);
+            if (pulledBack) console.log(`↩️ [分類] 伺服器把 BOT 位置改到 ${posText(bot.entity.position.floored())}，走回 ${posText(stand)} 再放`);
+            pulledBack = false;
+            if (walk) await walk(stand);
+            if (!isAir(bot.blockAt(target))) break;
+        }
     } finally {
-        bot.setControlState('sneak', false);
+        if (typeof bot.removeListener === 'function') bot.removeListener('forcedMove', onForcedMove);
     }
     await sleep(SORT_TIMING.placeSettleMs);
 }
@@ -776,14 +803,14 @@ async function placeDoubleChest(ctx, a, ref, face) {
     const b = partnerOf(s, a);
     const take = () => items(bot).find((it) => it.name === 'chest');
     try {
-        await placeItem(bot, take(), ref, face);
+        await placeItem(bot, take(), ref, face, { walk: (pos) => walkTo(ctx, pos) });
     } catch (err) {
         return `在 ${posText(a)} 放箱子失敗：${errorMessage(err)}`;
     }
     if (!bot.blockAt(a) || bot.blockAt(a).name !== 'chest') return `在 ${posText(a)} 放箱子失敗（放完那格是 ${bot.blockAt(a) ? bot.blockAt(a).name : '?'}）`;
     if (!take()) return `放完 ${posText(a)} 身上沒有第二個箱子了，請把它敲掉再試`;
     try {
-        await placeItem(bot, take(), bot.blockAt(a), map.dirVec(s.ROW_DIR));
+        await placeItem(bot, take(), bot.blockAt(a), map.dirVec(s.ROW_DIR), { walk: (pos) => walkTo(ctx, pos) });
     } catch (err) {
         return `大箱子另一半 ${posText(b)} 放不上去：${errorMessage(err)}（${posText(a)} 那個單箱請敲掉再試）`;
     }
@@ -794,7 +821,7 @@ async function placeDoubleChest(ctx, a, ref, face) {
 async function placeSingleChest(ctx, pos, ref, face) {
     const { bot } = ctx;
     try {
-        await placeItem(bot, items(bot).find((it) => it.name === 'chest'), ref, face);
+        await placeItem(bot, items(bot).find((it) => it.name === 'chest'), ref, face, { walk: (pos) => walkTo(ctx, pos) });
     } catch (err) {
         return `在 ${posText(pos)} 放箱子失敗：${errorMessage(err)}`;
     }
@@ -899,7 +926,7 @@ async function placeSign(ctx, base, name, { replace = false } = {}) {
             if (!already) {
                 const signItem = items(bot).find((it) => isSignItem(it.name));
                 if (!signItem) throw new Error('身上沒有告示牌');
-                await deps.placeItem(bot, signItem, bot.blockAt(base), map.dirVec(s.FACING));
+                await deps.placeItem(bot, signItem, bot.blockAt(base), map.dirVec(s.FACING), { walk: (pos) => walkTo(ctx, pos) });
                 await sleep(SORT_TIMING.signEditWaitMs);
             }
             const sign = bot.blockAt(front);
@@ -1056,7 +1083,7 @@ async function placeShulker(ctx, item, spot) {
     const before = shulkerTotal(bot);
     let error = null;
     try {
-        await deps.placeItem(bot, item, bot.blockAt(spot.offset(0, -1, 0)), UP);
+        await deps.placeItem(bot, item, bot.blockAt(spot.offset(0, -1, 0)), UP, { walk: (pos) => walkTo(ctx, pos) });
     } catch (err) {
         error = errorMessage(err);
         await sleep(deps.lagCheckMs);
@@ -2632,5 +2659,5 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 }
 
 module.exports = {
-    setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, rebuildFromSigns, syncWithSigns, autoSetup, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
+    placeItem, setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, rebuildFromSigns, syncWithSigns, autoSetup, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
     woodNeed, woodNames, batchSize, placeSign, isBlankSign, markMixedSigns, pickStash, drainStash, takeFromStorage, craftFromStorage, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, takeItemHere, storedItemNames, deps, SORT_DEFAULTS, SORT_TIMING };
