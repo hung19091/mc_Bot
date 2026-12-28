@@ -1,7 +1,7 @@
 // 自動合成（私訊或控制台：make 中繼器 256、make 儲物箱 64、make chest）：傳送到合成站 → 從告示牌箱子拿剛好夠的材料
 // → 合成 → 放進成品箱，一輪一輪做到數量（或材料用完）。合成本身沿用任務的那套（背包 2×2、工作台 3×3，一批最多 64 份）。
 //
-// 中繼器（要先做紅石火把）有專用的配方（MAKE_RECIPES）；其他物品照遊戲配方做一步合成：
+// 中繼器（要先做紅石火把）、發射器（要先做弓，弓不能疊）有專用的配方（MAKE_RECIPES）；其他物品照遊戲配方做一步合成：
 // 每輪先掃描合成區箱子上的告示牌（寫物品中文名或英文 ID），找一種材料都有箱子的做法，沒有就回覆缺哪些材料。
 //
 // 為什麼要「拿剛好夠的量」：合成一批會把能放的材料都用掉。中繼器要先把紅石做成火把，
@@ -20,7 +20,7 @@ const MAKE_DEFAULTS = {
     STATION_SIGN: '合成區',
     STATION_COMMANDS: [], // config.js 沒寫會用 WARP_BASE_COMMAND（見 configLoader）
     OUTPUT_SIGN: '成品',
-    MATERIAL_SIGNS: { stone: '石頭', redstone: '紅石', stick: '木棒' },
+    MATERIAL_SIGNS: { stone: '石頭', redstone: '紅石', stick: '木棒', cobblestone: '鵝卵石', string: '線' },
     ROUND_MAX: 128
 };
 
@@ -50,6 +50,22 @@ const MAKE_RECIPES = {
         plan(n, have) {
             const torches = Math.max(0, 2 * n - (have.redstone_torch || 0));
             return { stone: 3 * n, stick: torches, redstone: n + torches };
+        }
+    },
+    dispenser: {
+        label: '發射器',
+        aliases: ['dispenser', '發射器'],
+        made: 'dispenser',
+        craft: ['bow', 'dispenser'],
+        needsTable: true,
+        // 1 個發射器：7 鵝卵石、1 紅石、1 把弓（每把弓 3 木棒 + 3 線）
+        plan(n, have) {
+            const bows = Math.max(0, n - (have.bow || 0));
+            return { cobblestone: 7 * n, redstone: n, stick: 3 * bows, string: 3 * bows };
+        },
+        // 弓不能疊：做出來每把佔一格（fitBySpace 算背包空間用）
+        extraSlots(n, have) {
+            return Math.max(0, n - (have.bow || 0));
         }
     }
 };
@@ -131,13 +147,14 @@ function shortfall(bot, recipe, n) {
     return need;
 }
 
-/** 背包空間夠做幾個（最多 limit）：要拿的材料疊數 + 成品 + 預留，不能超過空格。 */
+/** 背包空間夠做幾個（最多 limit）：要拿的材料疊數 + 不能疊的中間材料（弓一把一格）+ 成品 + 預留，不能超過空格。 */
 function fitBySpace(bot, recipe, limit) {
     const empty = bot.inventory.emptySlotCount();
     for (let n = limit; n > 0; n -= n > 64 ? 64 : n > 16 ? 16 : 1) {
         const need = shortfall(bot, recipe, n);
         const slots = Object.entries(need).reduce((sum, [name, amount]) => sum + (amount > 0 ? stacks(amount, stackSizeOf(bot, name)) : 0), 0)
-            + stacks(n, stackSizeOf(bot, recipe.made)) + MAKE_TIMING.spareSlots;
+            + stacks(n, stackSizeOf(bot, recipe.made)) + MAKE_TIMING.spareSlots
+            + (recipe.extraSlots ? recipe.extraSlots(n, haveOf(bot, recipe)) : 0);
         if (slots <= empty) return n;
     }
     return 0;

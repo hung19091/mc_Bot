@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const registry = require('prismarine-registry')('1.20.4');
 const { EventEmitter } = require('events');
-const { craftInTable, planGrid, TABLE_CRAFT_CONFIG } = require('./tableCraft');
+const { craftInTable, planGrid, batchSize, TABLE_CRAFT_CONFIG } = require('./tableCraft');
 
 // 測試裡不用真的等 0.3 秒安靜
 TABLE_CRAFT_CONFIG.syncQuietMs = 5;
@@ -170,4 +170,16 @@ test('craftInTable：擺完結果格沒出現，失敗訊息寫出配方擺法�
     assert.match(text, /配方擺法 1:cobblestone/);
     assert.match(text, /合成格實際 1:/);
     assert.match(text, /背包材料 cobblestone×/);
+});
+
+test('batchSize：不能疊的材料（弓）一格只放得下 1 個，一批就只做 1 份', () => {
+    const BOW = registry.itemsByName.bow.id;
+    const slots = new Array(47).fill(null);
+    for (let i = 0; i < 10; i++) slots[10 + i] = { type: BOW, count: 1, stackSize: 1 };
+    slots[20] = { type: COBBLE, count: 64, stackSize: 64 };
+    slots[21] = { type: COBBLE, count: 64, stackSize: 64 };
+    const layout = { window: { slots }, start: 10, end: 46 };
+    const placements = [1, 2, 3, 4, 6, 7, 9].map((slot) => ({ slot, id: COBBLE })).concat([{ slot: 5, id: BOW }]);
+    assert.strictEqual(batchSize(layout, placements), 1);
+    assert.strictEqual(batchSize(layout, placements.filter((p) => p.id === COBBLE)), 18); // 只有鵝卵石：128 ÷ 7 格
 });

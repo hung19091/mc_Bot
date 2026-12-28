@@ -31,14 +31,15 @@ module.exports = buildConfig({
     // 自動合成（私訊或控制台：make 中繼器 256；不寫數量做到材料用完）：先看附近有沒有「SIGN_OWNER 合成區」告示牌，
     // 有就開工，沒有就依序送 STATION_COMMANDS 傳送到合成區（wait 是送出後等幾秒）。從告示牌箱子拿剛好夠的材料，
     // 合成後放進成品箱，一輪一輪做。箱子上的告示牌只要包含下面的字（石頭、紅石…），不用寫擁有者。
-    // 中繼器以外的物品（make 儲物箱 64、make chest）照遊戲配方做：告示牌寫材料的中文全名或英文 ID（例如 橡木材、oak_planks），
+    // 發射器（make 發射器 64）也有專用配方：先用木棒、線做弓再做發射器，材料箱告示牌寫 鵝卵石、紅石、木棒、線。
+    // 中繼器、發射器以外的物品（make 儲物箱 64、make chest）照遊戲配方做：告示牌寫材料的中文全名或英文 ID（例如 橡木材、oak_planks），
     // BOT 每輪先掃描合成區的告示牌，材料都有箱子才開工，不然回覆缺哪些材料
     // 3×3 合成直接點合成區放的工作台（BOT 附近 8 格內）；合成區沒放工作台才用身上的隨身工作台（沒有會從材料箱拿）
     MAKE: {
         STATION_SIGN: '合成區',              // 合成區的告示牌（不用貼在箱子上，附近 16 格內看得到就好）
         STATION_COMMANDS: null,              // 傳送到合成區的指令；沒寫就只送 WARP_BASE_COMMAND
         OUTPUT_SIGN: '成品',
-        MATERIAL_SIGNS: { stone: '石頭', redstone: '紅石', stick: '木棒' },
+        MATERIAL_SIGNS: { stone: '石頭', redstone: '紅石', stick: '木棒', cobblestone: '鵝卵石', string: '線' }, // 中繼器、發射器的材料箱
         ROUND_MAX: 128                       // 一輪最多做幾個（背包空間不夠會自動少做）
     },
 

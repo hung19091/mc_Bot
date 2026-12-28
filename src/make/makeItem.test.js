@@ -12,13 +12,15 @@ Object.assign(signChest.CHEST_RETRY_CONFIG, { settleMs: 0, verifyTimeoutMs: 50 }
 Object.assign(signChest.SIGN_CHEST_CONFIG, { afterOpenWaitMs: 0 });
 Object.assign(make.MAKE_TIMING, { actionPauseMs: 0, teleportWaitMs: 1, tableSettleMs: 0 });
 
-const TYPES = { stone: 1, redstone: 2, stick: 3, redstone_torch: 4, repeater: 5, crafting_table: 6, cooked_beef: 7 };
-const SETTINGS = { STATION_SIGN: '合成區', STATION_COMMANDS: [{ cmd: '/warp HIRO_QQX_2', wait: 0 }, { cmd: '/homes CRAFT', wait: 0 }], OUTPUT_SIGN: '成品', MATERIAL_SIGNS: { stone: '石頭', redstone: '紅石', stick: '木棒' }, ROUND_MAX: 128 };
+const TYPES = { stone: 1, redstone: 2, stick: 3, redstone_torch: 4, repeater: 5, crafting_table: 6, cooked_beef: 7, cobblestone: 8, string: 9, bow: 10, dispenser: 11 };
+const slotsOf = (name, c) => (name === 'bow' ? c : Math.ceil(c / 64)); // 弓不能疊，一把一格
+const SETTINGS = { STATION_SIGN: '合成區', STATION_COMMANDS: [{ cmd: '/warp HIRO_QQX_2', wait: 0 }, { cmd: '/homes CRAFT', wait: 0 }], OUTPUT_SIGN: '成品', MATERIAL_SIGNS: { stone: '石頭', redstone: '紅石', stick: '木棒', cobblestone: '鵝卵石', string: '線' }, ROUND_MAX: 128 };
 const REPEATER = make.findRecipe('中繼器');
+const DISPENSER = make.findRecipe('發射器');
 
 /** 背包和箱子都用 { 物品: 數量 } 表示；背包空格照每種物品佔幾疊算（36 格）。 */
 function createStation({ bag = {}, chests = {}, atStation = true, placedTable = false } = {}) {
-    const keywords = ['石頭', '紅石', '木棒', '成品'];
+    const keywords = ['石頭', '紅石', '木棒', '成品', '鵝卵石', '線'];
     const areaSign = new Vec3(20, 65, 3); // 「HIRO_NAGA 合成區」：單獨一塊，沒貼箱子
     const box = {};
     keywords.forEach((k) => { box[k] = { ...(chests[k] || {}) }; });
@@ -37,7 +39,7 @@ function createStation({ bag = {}, chests = {}, atStation = true, placedTable = 
         entity: { position: new Vec3(3, 64, 0) },
         inventory: {
             items: () => list(bag),
-            emptySlotCount: () => 36 - Object.values(bag).reduce((sum, c) => sum + Math.ceil(c / 64), 0)
+            emptySlotCount: () => 36 - Object.entries(bag).reduce((sum, [name, c]) => sum + slotsOf(name, c), 0)
         },
         pathfinder: { movements: null, setGoal() { }, goto: () => Promise.resolve() },
         chats: [],
@@ -69,6 +71,18 @@ function createStation({ bag = {}, chests = {}, atStation = true, placedTable = 
     const craftCalls = [];
     make.deps.craftAll = async (b, item, options = {}) => {
         craftCalls.push({ item, options });
+        if (item === 'bow') {
+            const n = Math.min(Math.floor((bag.stick || 0) / 3), Math.floor((bag.string || 0) / 3));
+            bag.stick -= 3 * n; bag.string -= 3 * n;
+            bag.bow = (bag.bow || 0) + n;
+            return n;
+        }
+        if (item === 'dispenser') {
+            const n = Math.min(bag.bow || 0, bag.redstone || 0, Math.floor((bag.cobblestone || 0) / 7));
+            bag.bow -= n; bag.redstone -= n; bag.cobblestone -= 7 * n;
+            bag.dispenser = (bag.dispenser || 0) + n;
+            return n;
+        }
         if (item === 'redstone_torch') {
             const n = Math.min(bag.stick || 0, bag.redstone || 0);
             bag.stick -= n; bag.redstone -= n;
@@ -108,6 +122,32 @@ test('fitBySpace：背包空的一輪做 128 個；空格少就少做', () => {
     assert.ok(n > 0 && n < 128, `做 ${n} 個`);
     const full = createStation({ bag: Object.fromEntries(Array.from({ length: 35 }, (_, i) => [`junk${i}`, 64])) });
     assert.strictEqual(make.fitBySpace(full.bot, REPEATER, 128), 0);
+});
+
+test('發射器：parseMakeArgs 認得；fitBySpace 把弓一把一格算進去，空背包一輪也只做二十幾個', () => {
+    assert.strictEqual(make.parseMakeArgs('發射器 64').recipe.made, 'dispenser');
+    assert.strictEqual(make.parseMakeArgs('dispenser').recipe, DISPENSER);
+    assert.deepStrictEqual(DISPENSER.plan(10, { bow: 4 }), { cobblestone: 70, redstone: 10, stick: 18, string: 18 });
+    const n = make.fitBySpace(createStation().bot, DISPENSER, 128);
+    // 鵝卵石 7n、紅石 n、木棒和線各 3n 的疊數 + n 把弓 + 成品 1 + 預留 2 ≤ 36
+    assert.ok(n >= 16 && n <= 26, `做 ${n} 個`);
+    const bows = n; const slots = Math.ceil(7 * n / 64) + Math.ceil(n / 64) + 2 * Math.ceil(3 * n / 64) + bows + 1 + 2;
+    assert.ok(slots <= 36, `用 ${slots} 格`);
+    // 身上已經有弓：少做弓、少拿木棒和線
+    assert.ok(make.fitBySpace(createStation({ bag: { bow: 10 } }).bot, DISPENSER, 128) > 0);
+});
+
+test('makeRound 發射器：拿鵝卵石、紅石、木棒、線 → 先做弓 → 做發射器 → 放進成品箱，材料剛好用完', async () => {
+    const { bot, bag, box, craftCalls } = createStation({
+        chests: { 鵝卵石: { cobblestone: 1000 }, 紅石: { redstone: 1000 }, 木棒: { stick: 1000, crafting_table: 1 }, 線: { string: 1000 } }
+    });
+    const result = await make.makeRound(bot, DISPENSER, 10, SETTINGS, () => true);
+    assert.deepStrictEqual(result, { made: 10, stop: undefined });
+    assert.strictEqual(box.成品.dispenser, 10);
+    assert.deepStrictEqual(craftCalls.map((c) => c.item), ['bow', 'dispenser']);
+    for (const name of ['cobblestone', 'redstone', 'stick', 'string', 'bow']) assert.strictEqual(bag[name] || 0, 0, name);
+    assert.strictEqual(box.線.string, 1000 - 30);
+    assert.strictEqual(box.鵝卵石.cobblestone, 1000 - 70);
 });
 
 test('makeRound：拿剛好的材料和工作台 → 火把 → 中繼器 → 放進成品箱；多的木棒先放回去', async () => {

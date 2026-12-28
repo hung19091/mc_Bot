@@ -150,12 +150,13 @@ function slotsById(placements) {
     return groups;
 }
 
-/** 這批每格放幾個：每種材料的總數 ÷ 用到的格數，取最小，最多一組。 */
+/** 這批每格放幾個：每種材料的總數 ÷ 用到的格數，取最小，最多一組；不能疊的材料（弓）一格只放得下 1 個。 */
 function batchSize(layout, placements) {
     let size = TABLE_CRAFT_CONFIG.maxBatch;
     for (const [id, slots] of slotsById(placements)) {
-        const total = stacksOf(layout, id).reduce((sum, { item }) => sum + item.count, 0);
-        size = Math.min(size, Math.floor(total / slots.length));
+        const stacks = stacksOf(layout, id);
+        const total = stacks.reduce((sum, { item }) => sum + item.count, 0);
+        size = Math.min(size, Math.floor(total / slots.length), ...stacks.map(({ item }) => item.stackSize || TABLE_CRAFT_CONFIG.maxBatch));
     }
     return size;
 }
@@ -296,4 +297,4 @@ async function craftInTable(bot, recipe, window, maxBatches = 16) {
     return total;
 }
 
-module.exports = { craftInTable, getLastCraftFailure, planGrid, tableLayout, TABLE_CRAFT_CONFIG };
+module.exports = { craftInTable, getLastCraftFailure, planGrid, batchSize, tableLayout, TABLE_CRAFT_CONFIG };
