@@ -167,6 +167,7 @@ function installConfigListenerCleanup(bot) {
  * @param {import('mineflayer').Bot} bot
  */
 function installBotEventHandlers(bot) {
+  let ended = false; // 這個 bot 已經斷線（end 事件會自己排重連）
   // 換維度時印一行（座標看不出現在在主世界還是地獄）
   let lastDimension = null;
   bot.on('spawn', () => {
@@ -223,8 +224,16 @@ function installBotEventHandlers(bot) {
 
   bot.on('error', (err) => {
     if (err.message && err.message.includes('Read error')) return;
-    // 登入的微軟帳號沒有 Java 版：印說明、刪掉錯的登入快取，下次啟動重新給登入代碼
-    if (handleAuthError(err, config.BOT_OPTIONS.username)) return;
+    // 拿不到 Java 版角色資料：先查原因（真的沒有 Java 版才刪登入快取，限流、網路問題保留），再重連一次
+    // 這時還沒連上伺服器，不一定會有 end 事件，等一下沒等到就自己排重連
+    if (handleAuthError(err, config.BOT_OPTIONS.username)) {
+      Promise.resolve(handleAuthError.pending).then(() => setTimeout(() => {
+        if (ended) return;
+        ended = true; // 之後才來的 end 不要再排一次
+        scheduleReconnect();
+      }, 3000));
+      return;
+    }
     console.log('❌ [BOT錯誤]：', err);
   });
 
@@ -240,6 +249,8 @@ function installBotEventHandlers(bot) {
   });
 
   bot.on('end', (reason) => {
+    const alreadyScheduled = ended;
+    ended = true;
     console.log('🔌 [斷線] 連線結束：', reason);
     if (damageRetreat) {
       // 撤退到一半斷線：原本的模式已經停了，重連後照樣恢復
@@ -268,7 +279,7 @@ function installBotEventHandlers(bot) {
     // 自動合成：斷線就停（箱子操作做到一半不好接），印出做到哪裡
     const make = makeItem.currentMake();
     if (make && makeItem.stopMake()) console.log(`🛑 [合成] 斷線，停下${make.recipe.label}（做了 ${make.made} 個），重連後要再私訊 make`);
-    scheduleReconnect();
+    if (!alreadyScheduled) scheduleReconnect();
   });
 }
 
