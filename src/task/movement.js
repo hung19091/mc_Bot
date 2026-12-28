@@ -6,7 +6,10 @@ const { TASK_CONFIG, positionText } = require('./shared');
 const { TaskMovements, jumpBoostLevel, JUMP_CONFIG } = require('./pathMoves');
 const { canFly, flyTo, FLIGHT_CONFIG } = require('./flight');
 
-async function goToBlock(bot, [x, y, z], isActive) {
+/**
+ * near：不用精準站到那一格，走到離它 near 格內就好（目標站不上去、或只是要往那邊靠近時用）。
+ */
+async function goToBlock(bot, [x, y, z], isActive, { near = 0 } = {}) {
     lastStraightWalk = null;
     lastFlightFailure = null;
     const hereText = positionText(bot);
@@ -20,6 +23,7 @@ async function goToBlock(bot, [x, y, z], isActive) {
         throw new Error(`目前在 ${hereText}，離目標還有 ${distance} 格，前面的傳送可能沒成功`);
     }
 
+    if (near > 0) return approach(bot, [x, y, z], near, isActive, hereText);
     checkStandable(bot, x, y, z);
 
     // ⓪ 伺服器准飛、距離又夠遠：直接飛過去落地；飛不成就照常用走的
@@ -64,6 +68,31 @@ async function goToBlock(bot, [x, y, z], isActive) {
         }
     }
     await centerOnBlock(bot, x, z, isActive);
+}
+
+/**
+ * goto 寫了 near：走到離 (x, y, z) near 格內就好，不站正中央、不檢查那格站不站得上去。
+ * 照路線走到一半卡住，但已經在 near + 2 格內也算到了（只是要往那個方向靠近）。
+ */
+async function approach(bot, [x, y, z], range, isActive, hereText) {
+    const target = new Vec3(x + 0.5, y, z + 0.5);
+    if (bot.entity.position.distanceTo(target) <= range) {
+        console.log(`🚶 [任務步驟] 已經在 (${x}, ${y}, ${z}) ${range} 格內了，不用走`);
+        return;
+    }
+    const walk = await planAndWalk(bot, new GoalNear(x, y, z, range), isActive);
+    if (!isActive()) return;
+    const left = Math.round(bot.entity.position.distanceTo(target) * 10) / 10;
+    if (walk.ok) {
+        console.log(`🚶 [任務步驟] 走到 (${x}, ${y}, ${z}) 附近了（差 ${left} 格），停在 ${positionText(bot)}`);
+        return;
+    }
+    if (left <= range + 2) {
+        console.log(`🚶 [任務步驟] 往 (${x}, ${y}, ${z}) 走到一半卡住（${walk.reason}），但只差 ${left} 格，算到了，停在 ${positionText(bot)}`);
+        return;
+    }
+    throw new Error(`從 ${hereText} 往 (${x}, ${y}, ${z}) 靠近失敗（${walk.reason}），停在 ${positionText(bot)}，還差 ${left} 格。`
+        + `${walk.closest ? `最接近只能到 ${walk.closest}，` : ''}請在中間加一個 goto 中繼點（站上去私訊 here）`);
 }
 
 /**
@@ -223,6 +252,14 @@ function checkStandable(bot, x, y, z) {
     if (!feet || !head || !ground) return; // 區塊還沒載入，交給 pathfinder
 
     const isSolid = (block) => block.boundingBox === 'block';
+    // 下半磚、地毯、雪片這類矮方塊（頂端在半格以下）：站上去腳還在這一格裡，here 給的就是這格，站得上去
+    const top = blockTop(feet);
+    if (isSolid(feet) && top <= 0.5) {
+        if (isSolid(head)) throw new Error(`目標 (${x}, ${y}, ${z}) 頭上是 ${head.name}，站不進去`);
+        const above = bot.blockAt(new Vec3(x, y + 2, z));
+        if (top > 0 && above && isSolid(above)) throw new Error(`目標 (${x}, ${y}, ${z}) 站在 ${feet.name} 上面，頭會撞到 ${above.name}，站不進去`);
+        return;
+    }
     if (isSolid(feet)) {
         throw new Error(`目標 (${x}, ${y}, ${z}) 是實心方塊（${feet.name}），座標要填腳站的那格，可以試 y = ${y + 1}，或站上去私訊 here`);
     }
@@ -232,6 +269,13 @@ function checkStandable(bot, x, y, z) {
     if (ground.name === 'air' || ground.name === 'cave_air') {
         console.log(`⚠️ [任務步驟] 目標 (${x}, ${y}, ${z}) 腳下是空氣，確認座標是否正確`);
     }
+}
+
+/** 方塊頂端的高度（0～1）：空氣 0、下半磚 0.5、整塊 1；沒有形狀資料當整塊。 */
+function blockTop(block) {
+    if (!block || block.boundingBox !== 'block') return 0;
+    const shapes = Array.isArray(block.shapes) && block.shapes.length > 0 ? block.shapes : [[0, 0, 0, 1, 1, 1]];
+    return Math.max(...shapes.map((shape) => shape[4]));
 }
 
 function horizontalDistance(bot, x, z) {
@@ -338,4 +382,4 @@ async function face(bot, [yawDeg, pitchDeg]) {
     console.log(`🧭 [任務步驟] 面向 ${yawDeg} / ${pitchDeg}`);
 }
 
-module.exports = { goToBlock, face, planAndWalk, watchProgress, stepOnto, isOnBlock, isCenteredOn, walkStraightTo };
+module.exports = { goToBlock, face, planAndWalk, watchProgress, stepOnto, isOnBlock, isCenteredOn, walkStraightTo, checkStandable };

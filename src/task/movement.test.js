@@ -92,3 +92,36 @@ test('watchProgress：在水裡上下浮動不算有在走', async () => {
         TASK_CONFIG.pathStuckMs = saved;
     }
 });
+
+test('checkStandable：腳那格是下半磚（站上去腳還在這格，here 給的就是它）站得上去；上半磚、整塊照樣說要填上面一格', () => {
+    const { checkStandable } = require('./movement');
+    const Block = require('prismarine-block')(registry);
+    const make = (name, props) => (props ? Block.fromProperties(name, props, 0) : Block.fromStateId(registry.blocksByName[name].defaultState, 0));
+    const botWith = (feet, { head = 'air', above = 'air' } = {}) => ({
+        blockAt: (pos) => (pos.y === 3 ? feet : pos.y === 4 ? make(head) : pos.y === 5 ? make(above) : make('stone'))
+    });
+    const bottom = make('smooth_quartz_slab', { type: 'bottom', waterlogged: false });
+    const top = make('smooth_quartz_slab', { type: 'top', waterlogged: false });
+    assert.doesNotThrow(() => checkStandable(botWith(bottom), 0, 3, 0));
+    assert.doesNotThrow(() => checkStandable(botWith(make('white_carpet')), 0, 3, 0));
+    assert.throws(() => checkStandable(botWith(bottom, { above: 'stone' }), 0, 3, 0), /頭會撞到 stone/);
+    assert.throws(() => checkStandable(botWith(top), 0, 3, 0), /是實心方塊（smooth_quartz_slab）.*y = 4/);
+    assert.throws(() => checkStandable(botWith(make('stone')), 0, 3, 0), /是實心方塊（stone）/);
+});
+
+test('goToBlock near：走到離目標 near 格內就好，不站正中央；已經夠近就不走；卡住但只差一點也算到了', async () => {
+    const { goToBlock } = require('./movement');
+    const { bot } = createBot(['success']);
+    let goal = null;
+    bot.pathfinder.goto = async (g) => { goal = g; bot.entity.position = new Vec3(5.2, 64, 0.7); };
+    await goToBlock(bot, [7, 64, 0], () => true, { near: 3 });
+    assert.ok(goal, '有走');
+    assert.strictEqual(goal.rangeSq, 9);
+    assert.deepStrictEqual(bot.entity.position, new Vec3(5.2, 64, 0.7));   // 沒有再挪到正中央
+    goal = null;
+    await goToBlock(bot, [7, 64, 0], () => true, { near: 3 });
+    assert.strictEqual(goal, null);  // 已經在 3 格內
+    const { bot: stuck } = createBot(['noPath']);
+    stuck.entity.position = new Vec3(10.5, 64, 0.5);
+    await assert.rejects(goToBlock(stuck, [30, 64, 0], () => true, { near: 2 }), /靠近失敗/);
+});

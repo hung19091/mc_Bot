@@ -138,8 +138,9 @@ async function runStepList(bot, steps, isActive, borrowed, { test = false } = {}
             faced = Boolean(step.face);
             stand.startStandLoop(bot, { standAt: step.stay, faceTo: step.face ?? null });
         } else if (step.goto) {
-            await goToBlock(bot, step.goto, isActive);
-            standAt = step.goto;
+            await goToBlock(bot, step.goto, isActive, { near: step.near });
+            // near：只是靠近，定點用實際站的那格（之後被擠開會走回這裡）
+            standAt = step.near ? (({ x, y, z }) => [x, y, z])(bot.entity.position.floored()) : step.goto;
             if (step.face) await face(bot, step.face);
             faced = Boolean(step.face);
         } else if (step.face) {
