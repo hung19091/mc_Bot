@@ -15,7 +15,11 @@ const ATTACK_CONFIG = {
     cooldownMs: 650,        // 兩次攻擊的間隔：劍的攻擊冷卻約 0.6 秒，太快傷害會大打折扣
     waitMs: 500,            // 範圍內沒有目標時，隔多久再找
     clearAfterMs: 5000,     // 超過這麼久沒看到目標，就先清打得到的雜怪
-    reportEveryMs: 30000
+    reportEveryMs: 30000,
+    // 打了沒反應：同一隻連打這麼多下都沒受傷（伺服器沒算，例如被前面擠成一坨的雜怪擋住、隔著方塊），
+    // 先略過牠 ignoreMs，馬上清擋在前面的雜怪（12/29 屍殼：打了 1840 下進度沒動，旁邊擠了十幾隻掠奪者、女巫）
+    noEffectHits: 8,
+    ignoreMs: 30000
 };
 
 // 拿得到就用的武器，前面的優先
@@ -91,6 +95,19 @@ function stopAttackLoop() {
 }
 
 async function attackLoop(bot, { names, radius, standAt }, isActive) {
+    const noEffect = new Map(); // 實體 id → 打了幾下都沒受傷
+    const ignored = new Map();  // 實體 id → 略過到什麼時候
+    const onHurt = (entity) => { if (entity) noEffect.delete(entity.id); };
+    if (typeof bot.on === 'function') bot.on('entityHurt', onHurt);
+    try {
+        await attackLoopBody(bot, { names, radius, standAt }, isActive, { noEffect, ignored });
+    } finally {
+        if (typeof bot.removeListener === 'function') bot.removeListener('entityHurt', onHurt);
+    }
+}
+
+async function attackLoopBody(bot, { names, radius, standAt }, isActive, { noEffect, ignored }) {
+    const usable = (entity) => !((ignored.get(entity.id) || 0) > Date.now()) && !blockedByBlock(bot, entity);
     let hits = 0;
     let junkHits = 0;
     let lastReportAt = Date.now();
@@ -118,13 +135,15 @@ async function attackLoop(bot, { names, radius, standAt }, isActive) {
         }
         offReported = false;
 
-        let target = findAttackTarget(bot, names, reach);
+        let target = findAttackTarget(bot, names, reach, (entity) => names.has(entity.name) && usable(entity));
+        // 目標在範圍內但都打不動（略過中、隔著方塊）：不用等，馬上清擋在前面的雜怪
+        const stuckTargets = !target && Boolean(findAttackTarget(bot, names, reach));
         let isJunk = false;
         if (target) {
             lastTargetAt = Date.now();
             if (clearing) console.log(`🎯 [定點擊殺] ${target.name} 出現了，改打目標`);
             clearing = false;
-        } else if (Date.now() - lastTargetAt >= ATTACK_CONFIG.clearAfterMs) {
+        } else if (stuckTargets || Date.now() - lastTargetAt >= ATTACK_CONFIG.clearAfterMs) {
             target = findAttackTarget(bot, names, reach, (entity) => isJunkMob(entity, names));
             isJunk = Boolean(target);
             if (target && !clearing) {
@@ -145,11 +164,22 @@ async function attackLoop(bot, { names, radius, standAt }, isActive) {
         try {
             await equipWeapon(bot);
             // 同一類（目標或雜怪）打得到的一起打，最近的那隻先、轉頭看它
-            const match = isJunk ? (entity) => isJunkMob(entity, names) : (entity) => names.has(entity.name);
+            const match = isJunk ? (entity) => isJunkMob(entity, names) && usable(entity) : (entity) => names.has(entity.name) && usable(entity);
             const others = targetsInReach(bot, match, reach, currentMaxTargets()).filter((entity) => entity !== target);
-            const sent = await strike(bot, [target, ...others].slice(0, currentMaxTargets()), { look: true });
+            const struck = [target, ...others].slice(0, currentMaxTargets());
+            const sent = await strike(bot, struck, { look: true });
             if (isJunk) junkHits += sent;
             else hits += sent;
+            if (sent > 0) {
+                for (const entity of struck) {
+                    const count = (noEffect.get(entity.id) || 0) + 1;
+                    noEffect.set(entity.id, count);
+                    if (count < ATTACK_CONFIG.noEffectHits) continue;
+                    noEffect.delete(entity.id);
+                    ignored.set(entity.id, Date.now() + ATTACK_CONFIG.ignoreMs);
+                    console.log(`🚫 [定點擊殺] ${entity.name} 打了 ${count} 下都沒受傷（可能被前面的怪擋住、隔著方塊），先略過牠 ${ATTACK_CONFIG.ignoreMs / 1000} 秒、清前面的雜怪｜附近：${describeNearby(bot, names, reach)}`);
+                }
+            }
         } catch (err) {
             if (!isActive()) return;
             console.log(`⚠️ [定點擊殺] 攻擊 ${target.name} 失敗：${errorMessage(err)}`);
@@ -190,6 +220,26 @@ function findAttackTarget(bot, names, radius, match = (entity) => names.has(enti
         }
     }
     return best;
+}
+
+/**
+ * BOT 跟怪物之間隔著方塊（玻璃、牆…）：看怪物身體中間和頭兩個點，都被方塊擋住才算。
+ * 伺服器的防作弊不算隔牆攻擊，打了也是白打。沒有 raycast（測試用的假世界）就當沒擋。
+ */
+function blockedByBlock(bot, entity) {
+    if (!bot.world || typeof bot.world.raycast !== 'function' || !entity.position) return false;
+    const eye = bot.entity.position.offset(0, bot.entity.eyeHeight || 1.62, 0);
+    const height = entity.height || 1.8;
+    return [0.5, 0.85].every((ratio) => {
+        const point = entity.position.offset(0, height * ratio, 0);
+        const toPoint = point.minus(eye);
+        const distance = toPoint.norm();
+        if (distance < 0.01) return false;
+        const hit = bot.world.raycast(eye, toPoint.scaled(1 / distance), distance);
+        if (!hit) return false;
+        const at = hit.intersect || hit.position.offset(0.5, 0.5, 0.5);
+        return eye.distanceTo(at) < distance - 0.3;
+    });
 }
 
 /** 手上不是武器時，換上背包裡最好的劍或斧頭；沒有就空手打。 */

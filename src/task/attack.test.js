@@ -67,3 +67,56 @@ test('eyeDistance：量到碰撞箱最近的一點（原版量法），比量到
     // 低一層：要算上高度差（眼睛 65.62，屍殼頭頂 64.95）
     assert.ok(Math.abs(eyeDistance(bot, husk(0.5, 63)) - (65.62 - 64.95)) < 1e-9);
 });
+
+const { EventEmitter } = require('events');
+const { startAttackLoop, stopAttackLoop, ATTACK_CONFIG } = require('./attack');
+
+/** 假 BOT：屍殼在 2 格、掠奪者擠在 1.5 格；hurtOnHit 決定打屍殼有沒有受傷。 */
+function crowdBot({ hurtOnHit }) {
+    const bot = new EventEmitter();
+    const self = { position: new Vec3(0.5, 64, 0.5), eyeHeight: 1.62, height: 1.8 };
+    const mob = (id, name, x) => ({ id, name, type: registry.entitiesByName[name].type, height: 1.95, position: new Vec3(x, 64, 0.5) });
+    Object.assign(bot, {
+        entity: self,
+        registry,
+        entities: { 1: self, 2: mob(2, 'husk', 2.5), 3: mob(3, 'pillager', 2.0) },
+        heldItem: { name: 'diamond_sword' },
+        inventory: { items: () => [] },
+        attacked: [],
+        lookAt: async () => {},
+        attack(entity) {
+            bot.attacked.push(entity.name);
+            if (entity.name === 'husk' && hurtOnHit) setImmediate(() => bot.emit('entityHurt', entity));
+        }
+    });
+    return bot;
+}
+
+async function runAttack(bot, ms) {
+    const saved = { ...ATTACK_CONFIG };
+    Object.assign(ATTACK_CONFIG, { cooldownMs: 1, waitMs: 1, noEffectHits: 3, ignoreMs: 60000 });
+    try {
+        startAttackLoop(bot, { mobs: ['husk'], radius: 3 });
+        await new Promise((resolve) => setTimeout(resolve, ms));
+    } finally {
+        stopAttackLoop();
+        Object.assign(ATTACK_CONFIG, saved);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+}
+
+test('定點擊殺：目標打了好幾下都沒受傷（被擠在前面的雜怪擋住）→ 略過牠，馬上清前面的雜怪', async () => {
+    const bot = crowdBot({ hurtOnHit: false });
+    await runAttack(bot, 150);
+    const firstJunk = bot.attacked.indexOf('pillager');
+    assert.ok(firstJunk >= 0, bot.attacked.join(','));
+    assert.ok(bot.attacked.slice(0, firstJunk).every((name) => name === 'husk'));
+    assert.strictEqual(firstJunk, 3); // 屍殼打 3 下沒反應才換
+});
+
+test('定點擊殺：目標打得到（有受傷）就一直打目標，不去打雜怪', async () => {
+    const bot = crowdBot({ hurtOnHit: true });
+    await runAttack(bot, 150);
+    assert.ok(bot.attacked.length > 5);
+    assert.ok(bot.attacked.every((name) => name === 'husk'), bot.attacked.join(','));
+});
