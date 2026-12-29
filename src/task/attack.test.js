@@ -121,22 +121,3 @@ test('定點擊殺：目標打得到（有受傷）就一直打目標，不去�
     assert.ok(bot.attacked.every((name) => name === 'husk'), bot.attacked.join(','));
 });
 
-test('blockedByBlock：刷怪塔從縫隙只看得到怪物的腳也算打得到；整隻都被擋住才算隔牆', () => {
-    const { blockedByBlock } = require('./attack');
-    const husk = { name: 'husk', height: 1.95, width: 0.6, position: new Vec3(0.5, 66, 3.5) }; // 斜上方
-    const self = { position: new Vec3(0.5, 64, 0.5), eyeHeight: 1.62 };
-    // 假世界：牆在 z=2；visible 決定哪些點從縫隙看得到（看不到的在牆上撞到方塊）
-    const world = (visible) => ({
-        raycast(from, dir, distance) {
-            const end = from.plus(dir.scaled(distance));
-            if (visible(end)) return null;
-            const t = (2 - from.z) / dir.z;
-            return { position: new Vec3(0, Math.floor(from.y + dir.y * t), 2), intersect: from.plus(dir.scaled(t)) };
-        }
-    });
-    const feetOnly = { entity: self, world: world((p) => p.y < 66 + 1.95 * 0.2) };
-    assert.strictEqual(blockedByBlock(feetOnly, husk), false);
-    const walled = { entity: self, world: world(() => false) };
-    assert.strictEqual(blockedByBlock(walled, husk), true);
-    assert.strictEqual(blockedByBlock({ entity: self }, husk), false); // 沒有 raycast 當沒擋
-});

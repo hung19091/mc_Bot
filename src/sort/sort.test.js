@@ -164,13 +164,13 @@ function blinkBot(blocks = {}, rejectAt = null) {
         set position(value) {
             position = value;
             moves += 1;
-            setImmediate(() => {
-                if (rejectAt !== null && moves === rejectAt) {
-                    position = start.clone();
-                    bot.emit('forcedMove');
-                }
-                bot.emit('physicsTick');
-            });
+            // 被拉回的那一步當下就送位置校正：放到下一輪的話，每 1 毫秒的 tick 可能先到，
+            // BOT 以為那步走完了（電腦忙、並行跑測試時常發生，結果變成「到了之後」被拉回）
+            if (rejectAt !== null && moves === rejectAt) {
+                position = start.clone();
+                bot.emit('forcedMove');
+            }
+            setImmediate(() => bot.emit('physicsTick'));
         }
     };
     // 沒移動的 tick 也要觸發（等伺服器反應那幾 tick）

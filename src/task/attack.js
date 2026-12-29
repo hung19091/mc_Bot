@@ -16,7 +16,7 @@ const ATTACK_CONFIG = {
     waitMs: 500,            // 範圍內沒有目標時，隔多久再找
     clearAfterMs: 5000,     // 超過這麼久沒看到目標，就先清打得到的雜怪
     reportEveryMs: 30000,
-    // 打了沒反應：同一隻連打這麼多下都沒受傷（伺服器沒算，例如被前面擠成一坨的雜怪擋住、隔著方塊），
+    // 打了沒反應：同一隻連打這麼多下都沒受傷（伺服器沒算，例如被前面擠成一坨的雜怪擋住），
     // 先略過牠 ignoreMs，馬上清擋在前面的雜怪（12/29 屍殼：打了 1840 下進度沒動，旁邊擠了十幾隻掠奪者、女巫）
     noEffectHits: 8,
     ignoreMs: 30000
@@ -107,7 +107,8 @@ async function attackLoop(bot, { names, radius, standAt }, isActive) {
 }
 
 async function attackLoopBody(bot, { names, radius, standAt }, isActive, { noEffect, ignored }) {
-    const usable = (entity) => !((ignored.get(entity.id) || 0) > Date.now()) && !blockedByBlock(bot, entity);
+    // 這個伺服器隔牆也砍得到（主人用 Wurst 一直沒問題），不判斷隔牆；打了沒反應的才略過
+    const usable = (entity) => !((ignored.get(entity.id) || 0) > Date.now());
     let hits = 0;
     let junkHits = 0;
     let lastReportAt = Date.now();
@@ -136,7 +137,7 @@ async function attackLoopBody(bot, { names, radius, standAt }, isActive, { noEff
         offReported = false;
 
         let target = findAttackTarget(bot, names, reach, (entity) => names.has(entity.name) && usable(entity));
-        // 目標在範圍內但都打不動（略過中、隔著方塊）：不用等，馬上清擋在前面的雜怪
+        // 目標在範圍內但都打不動（打了沒反應、略過中）：不用等，馬上清擋在前面的雜怪
         const stuckTargets = !target && Boolean(findAttackTarget(bot, names, reach));
         let isJunk = false;
         if (target) {
@@ -177,7 +178,7 @@ async function attackLoopBody(bot, { names, radius, standAt }, isActive, { noEff
                     if (count < ATTACK_CONFIG.noEffectHits) continue;
                     noEffect.delete(entity.id);
                     ignored.set(entity.id, Date.now() + ATTACK_CONFIG.ignoreMs);
-                    console.log(`🚫 [定點擊殺] ${entity.name} 打了 ${count} 下都沒受傷（可能被前面的怪擋住、隔著方塊），先略過牠 ${ATTACK_CONFIG.ignoreMs / 1000} 秒、清前面的雜怪｜附近：${describeNearby(bot, names, reach)}`);
+                    console.log(`🚫 [定點擊殺] ${entity.name} 打了 ${count} 下都沒受傷（可能被前面的怪擋住），先略過牠 ${ATTACK_CONFIG.ignoreMs / 1000} 秒、清前面的雜怪｜附近：${describeNearby(bot, names, reach)}`);
                 }
             }
         } catch (err) {
@@ -222,31 +223,6 @@ function findAttackTarget(bot, names, radius, match = (entity) => names.has(enti
     return best;
 }
 
-/**
- * BOT 跟怪物之間完全隔著方塊（玻璃、牆…）：從眼睛看怪物碰撞箱上的很多點（腳、腰、頭，四個邊和中間），
- * 全部被方塊擋住才算。刷怪塔常是人在塔底、怪在斜上方，只從縫隙看得到一部分（例如腳）也算打得到。
- * 伺服器的防作弊不算隔牆攻擊，打了也是白打。沒有 raycast（測試用的假世界）就當沒擋。
- */
-function blockedByBlock(bot, entity) {
-    if (!bot.world || typeof bot.world.raycast !== 'function' || !entity.position) return false;
-    const eye = bot.entity.position.offset(0, bot.entity.eyeHeight || 1.62, 0);
-    const height = entity.height || 1.8;
-    const half = Math.max(0.05, (entity.width || 0.6) / 2 - 0.05);
-    const offsets = [[0, 0], [half, 0], [-half, 0], [0, half], [0, -half]];
-    for (const ratio of [0.1, 0.5, 0.9]) {
-        for (const [dx, dz] of offsets) {
-            const point = entity.position.offset(dx, height * ratio, dz);
-            const toPoint = point.minus(eye);
-            const distance = toPoint.norm();
-            if (distance < 0.01) return false;
-            const hit = bot.world.raycast(eye, toPoint.scaled(1 / distance), distance);
-            const at = hit && (hit.intersect || hit.position.offset(0.5, 0.5, 0.5));
-            if (!hit || eye.distanceTo(at) >= distance - 0.05) return false; // 這一點看得到
-        }
-    }
-    return true;
-}
-
 /** 手上不是武器時，換上背包裡最好的劍或斧頭；沒有就空手打。 */
 async function equipWeapon(bot) {
     if (bot.heldItem && WEAPONS.includes(bot.heldItem.name)) return;
@@ -260,4 +236,4 @@ async function equipWeapon(bot) {
     }
 }
 
-module.exports = { blockedByBlock, startAttackLoop, stopAttackLoop, isAttackRunning, resolveAttackTargets, findAttackTarget, isJunkMob, describeNearby, eyeDistance, ATTACK_CONFIG };
+module.exports = { startAttackLoop, stopAttackLoop, isAttackRunning, resolveAttackTargets, findAttackTarget, isJunkMob, describeNearby, eyeDistance, ATTACK_CONFIG };
