@@ -3,7 +3,7 @@
 // harvest 適合一大片、位置不固定的作物（例如歌萊株）；固定一格的骨粉流用 farmingModule。
 // maxDepth、craft、rtp 只給 dig 用（tasks.js 檢查時會擋），收穫作物不會亂跑去別的地方。
 const { goals: { GoalNear, GoalBlock } } = require('mineflayer-pathfinder');
-const { safeMovements } = require('../core/safeMovements');
+const { safeMovements, applyWild, touchesLava } = require('../core/safeMovements');
 const { Vec3 } = require('vec3');
 const { sleep, withTimeout, haltBot, errorMessage } = require('../core/utils');
 const { pause } = require('./shared');
@@ -227,7 +227,8 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: sta
         try {
             if (!canReach(bot, target)) {
                 if (fixed) continue; // 定點採集不走動（findTarget 已只挑搆得到的，這裡是保險）
-                await walkAround(bot, target, isActive);
+                // rtp 到荒野的破壞方塊任務：走路可以挖開擋路的、墊腳（避開虛空和岩漿）；其他（別人的農場）不挖不墊
+                await walkAround(bot, target, isActive, { wild: Boolean(rtpCommand) });
                 if (!isActive()) return;
                 if (!canReach(bot, target)) throw new Error('走到旁邊還是搆不到');
             }
@@ -338,7 +339,8 @@ function findTarget(bot, { ids, radius, mature, notOn, origin, skipped, fixed = 
             && (rightClick ? hasFruit(block, bot.registry) : (!mature || isMature(block, bot.registry)))
             && !isOnExcludedBlock(bot, block, notOn)
             && block.position.y >= minY
-            && !isUnderFeet(bot, block));
+            && !isUnderFeet(bot, block)
+            && !touchesLava(bot, block.position)); // 貼著岩漿的不挖（挖了岩漿會流出來）
 
     const reachable = candidates.filter((block) => canReach(bot, block));
     const pool = reachable.length > 0 || fixed
@@ -561,25 +563,26 @@ class GoalReach {
  * 算不出完整路線（目標被別的植株圍住、長得太高…）就改成 pathfinder 邊算邊走，
  * 往目標靠近，走到搆得到就停；兩種都走不到才丟錯，這一格略過一陣子，先採別格。
  */
-async function walkAround(bot, block, isActive) {
+async function walkAround(bot, block, isActive, { wild = false } = {}) {
     const { x, y, z } = block.position;
     const goal = new GoalReach(block.position, HARVEST_CONFIG.walkReach);
-    const result = await planAndWalk(bot, goal, isActive, { thinkTimeoutMs: HARVEST_CONFIG.planTimeoutMs });
+    const result = await planAndWalk(bot, goal, isActive, { thinkTimeoutMs: HARVEST_CONFIG.planTimeoutMs, wild });
     if (result.ok || !isActive()) return;
     if (result.planned) throw new Error(`走不到 (${x}, ${y}, ${z})：${result.reason}`);
     try {
-        await walkNear(bot, goal);
+        await walkNear(bot, goal, 3, HARVEST_CONFIG.gotoTimeoutMs, { wild });
     } catch (err) {
         if (isActive() && !canReach(bot, block)) throw new Error(`走不到 (${x}, ${y}, ${z})：${errorMessage(err)}`);
     }
 }
 
 /** pathfinder 邊算邊走到目標附近；block 可以是方塊、座標，或直接給一個 goal。 */
-async function walkNear(bot, block, range = 3, timeoutMs = HARVEST_CONFIG.gotoTimeoutMs) {
+async function walkNear(bot, block, range = 3, timeoutMs = HARVEST_CONFIG.gotoTimeoutMs, { wild = false } = {}) {
     const movements = new TaskMovements(bot);
     movements.canDig = false; // 不能挖：別把農場結構挖壞
     movements.allow1by1towers = false;
     movements.scafoldingBlocks = [];
+    if (wild) applyWild(movements, bot); // rtp 到荒野搞破壞：可以挖、墊，避開虛空和岩漿
     bot.pathfinder.setMovements(movements);
     try {
         let goal = block;

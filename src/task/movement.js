@@ -1,7 +1,7 @@
 // 任務走位：goto 走到指定格並站到正中央；face 轉向 F3 角度。
 const { Vec3 } = require('vec3');
 const { goals: { GoalBlock, GoalNear } } = require('mineflayer-pathfinder');
-const { safeMovements } = require('../core/safeMovements');
+const { safeMovements, applyWild } = require('../core/safeMovements');
 const { withTimeout, haltBot, errorMessage, fromMinecraftAngles } = require('../core/utils');
 const { TASK_CONFIG, positionText } = require('./shared');
 const { TaskMovements, jumpBoostLevel, JUMP_CONFIG } = require('./pathMoves');
@@ -170,13 +170,14 @@ function movementInfo(bot, x, y, z) {
         + `；目標這排 (${x}, ${z})：${column(x, z)}`;
 }
 
-function createMovements(bot, { noJump2 = false } = {}) {
+function createMovements(bot, { noJump2 = false, wild = false } = {}) {
     const movements = new TaskMovements(bot); // 有跳躍提升 II 時會規劃往上跳 2 格（noJump2 就不跳）
     movements.allowJumpUp2 = !noJump2;
     movements.canDig = false;
     movements.allow1by1towers = false;
     movements.scafoldingBlocks = [];
     movements.canOpenDoors = true; // 走位常要穿過門或柵欄門
+    if (wild) applyWild(movements, bot); // rtp 到荒野搞破壞：可以挖、墊，避開虛空和岩漿
     return movements;
 }
 
@@ -188,8 +189,8 @@ function createMovements(bot, { noJump2 = false } = {}) {
  * @returns {Promise<{ok: boolean, planned?: boolean, reason?: string, closest?: string}>}
  *   planned：路線有算出來（false 代表連路線都沒有，還沒開始走）
  */
-async function planAndWalk(bot, goal, isActive, { thinkTimeoutMs = TASK_CONFIG.gotoThinkTimeoutMs, noJump2 = false } = {}) {
-    const movements = createMovements(bot, { noJump2 });
+async function planAndWalk(bot, goal, isActive, { thinkTimeoutMs = TASK_CONFIG.gotoThinkTimeoutMs, noJump2 = false, wild = false } = {}) {
+    const movements = createMovements(bot, { noJump2, wild });
     bot.pathfinder.setMovements(movements);
     const previousThinkTimeout = bot.pathfinder.thinkTimeout;
     try {
