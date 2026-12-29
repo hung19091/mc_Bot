@@ -16,7 +16,11 @@ const BORROW_CONFIG = {
     actionPauseMs: 300,
     fallbackReach: 4.5,     // 找不到告示牌時，翻眼睛到箱子中心這麼近（伸手可得）的箱子
     // 箱子裡沒有、take 又沒寫 count 時，去地下倉儲補幾個；沒列的補一疊（釣竿、剪刀這類不能疊的就是 1 個）
-    missingCount: { fishing_rod: 2 }
+    missingCount: { fishing_rod: 2 },
+    // 歸還前先把磨損嚴重的合成修好（兩個合一個，耐久加總＋5%）；只修這些、沒附魔的（合成會洗掉附魔）
+    repairItems: ['fishing_rod'],
+    repairWornRatio: 0.5,   // 剩下的耐久不到一半算磨損嚴重，找另一個合
+    repairMaxRounds: 10
 };
 
 // 測試換得掉：到地下倉儲拿材料做東西、直接拿東西、看倉儲清單
@@ -28,6 +32,8 @@ const deps = {
         return true;
     },
     craftFromStorage: (...args) => require('../sort/sortItems').craftFromStorage(...args),
+    // 背包兩格的東西合成一個（修復耐久）；回傳有沒有成功
+    combine: (bot, slotA, slotB) => require('./inventoryCraft').combineInInventory(bot, slotA, slotB),
     takeFromStorage: (...args) => require('../sort/sortItems').takeFromStorage(...args),
     // 倉儲清單記了箱子的物品（Set）；還沒設定分類倉儲回傳 null
     storedNames: () => require('../sort/sortItems').storedItemNames(),
@@ -46,6 +52,74 @@ const CONTAINER_NAMES = new Set(['chest', 'trapped_chest', 'barrel']);
 const countItems = (bot, name) => bot.inventory.items()
     .filter((item) => item.name === name)
     .reduce((sum, item) => sum + item.count, 0);
+
+/** 有耐久的東西（工具、釣竿、剪刀…）：借了幾個就只還幾個，任務中撿到的同種東西不算借的。 */
+const isDurable = (bot, name) => Boolean(bot.registry && bot.registry.itemsByName && bot.registry.itemsByName[name]
+    && bot.registry.itemsByName[name].maxDurability);
+
+/** 記下有耐久的東西各借了幾個（其他東西照舊全部還）；沒有就回傳 undefined，紀錄不加 counts。 */
+function durableCounts(bot, entries) {
+    const counts = {};
+    for (const [name, n] of entries) if (n > 0 && isDurable(bot, name)) counts[name] = (counts[name] || 0) + n;
+    return Object.keys(counts).length > 0 ? counts : undefined;
+}
+
+const withCounts = (record, counts) => (counts ? { ...record, counts } : record);
+
+/** 物品剩下的耐久（0–max）；讀不到當全新。 */
+function remainingDurability(item) {
+    const max = item.maxDurability || 0;
+    const used = Number(item.durabilityUsed) || 0;
+    return Math.max(0, max - used);
+}
+
+function isEnchanted(item) {
+    try {
+        return Array.isArray(item.enchants) && item.enchants.length > 0;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * 要合成修復的兩個：沒附魔的同種東西裡，剩最少的那個不到 repairWornRatio，
+ * 跟另一個剩最少、加起來不超過全新的合（不浪費耐久）。沒有可以合的回傳 null。
+ * @param {{slot: number, remaining: number, max: number, enchanted?: boolean}[]} list
+ * @returns {[number, number]|null} 兩個的背包槽
+ */
+function planRepair(list, wornRatio = BORROW_CONFIG.repairWornRatio) {
+    const plain = list.filter((it) => !it.enchanted && it.max > 0 && it.remaining < it.max).sort((a, b) => a.remaining - b.remaining);
+    if (plain.length < 2) return null;
+    const worst = plain[0];
+    if (worst.remaining >= worst.max * wornRatio) return null;
+    const partner = plain.slice(1).find((it) => worst.remaining + it.remaining <= worst.max);
+    return partner ? [worst.slot, partner.slot] : null;
+}
+
+/** 身上這種東西磨損嚴重的，兩兩合成修好（一次合一對，合完重看背包）。回傳合了幾次。 */
+async function repairWorn(bot, name) {
+    let merged = 0;
+    for (let round = 0; round < BORROW_CONFIG.repairMaxRounds; round++) {
+        const list = bot.inventory.items().filter((item) => item.name === name)
+            .map((item) => ({ slot: item.slot, remaining: remainingDurability(item), max: item.maxDurability || 0, enchanted: isEnchanted(item) }));
+        const pair = planRepair(list);
+        if (!pair) break;
+        const [a, b] = pair.map((slot) => list.find((it) => it.slot === slot));
+        let ok = false;
+        try {
+            ok = await deps.combine(bot, a.slot, b.slot);
+        } catch (err) {
+            console.log(`⚠️ [歸還] 合成修復${zhName(name)}出錯：${errorMessage(err)}`);
+        }
+        if (!ok) {
+            console.log(`⚠️ [歸還] 合成修復${zhName(name)}沒成功（剩 ${a.remaining}＋${b.remaining}），照原樣還`);
+            break;
+        }
+        merged++;
+        console.log(`🔧 [歸還] 兩把磨損的${zhName(name)}合成一把（耐久 ${a.remaining}＋${b.remaining} → 約 ${Math.min(a.max, a.remaining + b.remaining + Math.floor(a.max * 0.05))} / ${a.max}）`);
+    }
+    return merged;
+}
 
 /** 指定座標的那格是箱子或木桶就回傳，否則 null。 */
 function chestAt(bot, chestPos) {
@@ -137,16 +211,17 @@ async function takeFromChest(bot, { names, chest: chestPos, sign, count, need, f
         return supplyInstead(bot, { mode: plan.mode, product, count: amount, chest, sign, warp, optional }, why, isActive);
     };
     const owned = names.filter((name) => countItems(bot, name) > 0);
+    const ownedCounts = () => durableCounts(bot, owned.map((name) => [name, countItems(bot, name)]));
     if (skipIfHave && owned.length > 0) {
         const { chest: nearby } = findBorrowChest(bot, { chest: chestPos, sign });
         if (nearby) {
             const { x, y, z } = nearby.position;
             console.log(`🎒 [拿取] 身上已經有 ${owned.join('、')}，不開箱；結束後一樣還到 (${x}, ${y}, ${z}) 的箱子`);
-            return { chest: [x, y, z], sign, names: owned, warp };
+            return withCounts({ chest: [x, y, z], sign, names: owned, warp }, ownedCounts());
         }
         if (warp || chestPos) {
             console.log(`🎒 [拿取] 身上已經有 ${owned.join('、')}，不用去拿；結束後${warp ? ` ${warp} ` : ''}過去歸還`);
-            return { chest: chestPos ?? null, sign, names: owned, warp };
+            return withCounts({ chest: chestPos ?? null, sign, names: owned, warp }, ownedCounts());
         }
         console.log(`⚠️ [拿取] 身上已經有 ${owned.join('、')}，不用拿；但附近找不到箱子，結束後沒辦法歸還`);
         return null;
@@ -187,7 +262,7 @@ async function takeFromChest(bot, { names, chest: chestPos, sign, count, need, f
         return null;
     }
 
-    const { result, empty, taken } = outcome || await withdrawFrom(bot, chestBlock, { names, count, first }, isActive);
+    const { result, empty, taken, gained } = outcome || await withdrawFrom(bot, chestBlock, { names, count, first }, isActive);
     if (result.reason === 'cancelled') return null;
     const { x, y, z } = chestBlock.position;
     if (!result.ok) {
@@ -198,25 +273,28 @@ async function takeFromChest(bot, { names, chest: chestPos, sign, count, need, f
         console.log(`ℹ️ [拿取] ${text}，不拿，繼續任務`);
         return null;
     }
-    const record = { chest: [x, y, z], sign, names: [...taken], warp };
+    const record = withCounts({ chest: [x, y, z], sign, names: [...taken], warp }, durableCounts(bot, gained));
     // 箱子裡有、但不夠：差的去地下倉儲補（只補現成的，不自己做）；補不到就用拿到的繼續
     const atLeast = need ?? count;
     if (single && useStorage && atLeast > 0) {
         const got = countItems(bot, names[0]) - startCount;
-        if (got < atLeast) await topUp(bot, { product: names[0], short: atLeast - got, got, warp }, isActive);
+        if (got < atLeast) {
+            const fetched = await topUp(bot, { product: names[0], short: atLeast - got, got, warp }, isActive);
+            if (record.counts && record.counts[names[0]] != null) record.counts[names[0]] += fetched;
+        }
     }
     return isActive() ? record : null;
 }
 
 const posText = (pos) => `(${pos.x}, ${pos.y}, ${pos.z})`;
 
-/** 箱子只拿到 got 個、還差 short 個：倉儲清單有就去地下倉儲補，補完傳送回任務點。補不到只印出來，用拿到的繼續。 */
+/** 箱子只拿到 got 個、還差 short 個：倉儲清單有就去地下倉儲補，補完傳送回任務點。補不到只印出來，用拿到的繼續。回傳補了幾個。 */
 async function topUp(bot, { product, short, got, warp }, isActive) {
     const plan = supplyPlan(bot, product, { allowCraft: false });
     const head = `箱子只拿到 ${got} 個${zhName(product)}，還差 ${short} 個`;
     if (!plan.mode) {
         console.log(`ℹ️ [拿取] ${head}；${plan.why}，先用拿到的`);
-        return;
+        return 0;
     }
     console.log(`📦 [拿取] ${head}，去地下倉儲補`);
     let fetched;
@@ -225,7 +303,7 @@ async function topUp(bot, { product, short, got, warp }, isActive) {
     } catch (err) {
         fetched = { ok: false, got: 0, reason: errorMessage(err) };
     }
-    if (!isActive()) return;
+    if (!isActive()) return 0;
     if (fetched.ok) console.log(`✅ [拿取] 從倉庫補了 ${fetched.got} 個${zhName(product)}${fetched.got < short ? `（還差 ${short - fetched.got} 個，倉庫只有這些）` : ''}`);
     else console.log(`⚠️ [拿取] 倉庫也補不到${zhName(product)}（${fetched.reason}），先用拿到的 ${got} 個`);
     if (warp) {
@@ -233,6 +311,7 @@ async function topUp(bot, { product, short, got, warp }, isActive) {
         bot.chat(warp);
         await sleep(BORROW_CONFIG.warpWaitMs);
     }
+    return fetched.ok ? fetched.got || 0 : 0;
 }
 
 /**
@@ -274,7 +353,7 @@ async function supplyInstead(bot, { mode, product, count, chest, sign, warp, opt
         await sleep(BORROW_CONFIG.warpWaitMs);
         if (!isActive()) return null;
     }
-    return { chest, sign, names: [product], warp };
+    return withCounts({ chest, sign, names: [product], warp }, durableCounts(bot, [[product, crafting ? made.made : made.got]]));
 }
 
 /** 伸手可得的箱子、木桶，近的先；大箱子兩半只留一個。 */
@@ -332,7 +411,40 @@ async function withdrawFrom(bot, chestBlock, { names, count, first }, isActive) 
 
     // 拿了哪些看身上實際多了什麼：拿到一半背包滿了（destination full）會丟錯誤，但其實已經拿到一部分
     for (const name of names) if (countItems(bot, name) > before.get(name)) taken.add(name);
-    return { result, empty, taken };
+    const gained = names.map((name) => [name, countItems(bot, name) - before.get(name)]);
+    return { result, empty, taken, gained };
+}
+
+/**
+ * 開著的箱子裡放進 amount 個 name。有耐久的一個一個放、耐久剩最多的先放（留給下次任務用），
+ * 箱子視窗有背包那段的格子就直接 Shift 點那一格；沒有（舊版、測試）就照 mineflayer 的 deposit。
+ */
+async function depositName(bot, container, name, amount) {
+    if (amount <= 0) return;
+    const durable = isDurable(bot, name);
+    const windowSlots = Array.isArray(container.slots) && container.inventoryStart != null && typeof bot.clickWindow === 'function';
+    if (durable && windowSlots) {
+        const picks = container.slots
+            .map((item, slot) => ({ item, slot }))
+            .filter(({ item, slot }) => item && item.name === name && slot >= container.inventoryStart && slot < (container.inventoryEnd ?? container.slots.length))
+            .sort((a, b) => remainingDurability(b.item) - remainingDurability(a.item))
+            .slice(0, amount);
+        for (const { slot } of picks) {
+            await bot.clickWindow(slot, 0, 1);
+            await sleep(BORROW_CONFIG.actionPauseMs);
+        }
+        return;
+    }
+    let left = amount;
+    const stacks = bot.inventory.items().filter((entry) => entry.name === name)
+        .sort((a, b) => (durable ? remainingDurability(b) - remainingDurability(a) : 0));
+    for (const item of stacks) {
+        if (left <= 0) break;
+        const n = Math.min(item.count, left);
+        await container.deposit(item.type, null, n);
+        left -= n;
+        await sleep(BORROW_CONFIG.actionPauseMs);
+    }
 }
 
 /**
@@ -364,7 +476,11 @@ async function returnToChests(bot, records, isActive) {
 /** 歸還一筆紀錄；有問題就推進 problems（箱子滿了另外記在 problems.chestFull）。 */
 async function returnOne(bot, record, isActive, problems) {
     {
-        const toReturn = () => record.names.filter((name) => countItems(bot, name) > 0);
+        // 有耐久的東西只還借的數量（record.counts）：任務中撿到的同種東西（例如釣魚釣上來的釣竿）留在身上，存倉收進地下倉庫
+        const cap = (name) => (record.counts && record.counts[name] != null ? record.counts[name] : Infinity);
+        const keepOf = (name) => Math.max(0, countItems(bot, name) - cap(name));
+        let keep = new Map(record.names.map((name) => [name, keepOf(name)]));
+        const toReturn = () => record.names.filter((name) => countItems(bot, name) > keep.get(name));
         const leftover = () => (record.uncraft ? countItems(bot, record.uncraft.item) : 0);
         let names = toReturn();
         if (names.length === 0 && leftover() === 0) return; // 全部用完了（例如釣竿釣到壞）
@@ -398,21 +514,29 @@ async function returnOne(bot, record, isActive, problems) {
             problems.push(`${label}：箱子不見了`);
             return;
         }
+        for (const name of record.names) {
+            if (BORROW_CONFIG.repairItems.includes(name) && countItems(bot, name) >= 2) await repairWorn(bot, name);
+            if (!isActive()) return;
+        }
+        keep = new Map(record.names.map((name) => [name, keepOf(name)]));
+        const extras = record.names.filter((name) => keep.get(name) > 0);
+        if (extras.length > 0) {
+            console.log(`🎒 [歸還] 只還借的數量；多出來的 ${extras.map((name) => `${zhName(name)}×${keep.get(name)}`).join('、')}（任務中撿到的）留在身上，存倉時收進地下倉庫`);
+        }
 
         let fullErrors = 0; // 放的時候伺服器說 destination full 幾次：BOT 以為的背包可能跟伺服器對不上，事後要對一次
         const deposit = () => runChestTransaction(bot, chestBlock, {
             label: '歸還',
             isCancelled: () => !isActive(),
-            isDone: () => record.names.every((name) => countItems(bot, name) === 0),
+            isDone: () => record.names.every((name) => countItems(bot, name) <= keep.get(name)),
             work: async (container) => {
-                for (const item of bot.inventory.items().filter((entry) => record.names.includes(entry.name))) {
+                for (const name of record.names) {
                     try {
-                        await container.deposit(item.type, null, item.count);
+                        await depositName(bot, container, name, countItems(bot, name) - keep.get(name));
                     } catch (err) {
                         if (/destination full/i.test(errorMessage(err))) fullErrors++;
                         throw err;
                     }
-                    await sleep(BORROW_CONFIG.actionPauseMs);
                 }
                 return undefined;
             }
@@ -425,7 +549,7 @@ async function returnOne(bot, record, isActive, problems) {
         const confirmReturned = async () => {
             if (fullErrors === 0) return `📤 [歸還] 已放回：${label}`;
             if (!(await deps.syncInventory(bot))) return `📤 [歸還] 看起來放回去了：${label}（中途伺服器說箱子滿了，又沒辦法跟伺服器對背包，不確定有沒有全部放進去）`;
-            const left = record.names.map((name) => [name, countItems(bot, name)]).filter(([, n]) => n > 0);
+            const left = record.names.map((name) => [name, countItems(bot, name) - keep.get(name)]).filter(([, n]) => n > 0);
             if (left.length === 0) return `📤 [歸還] 已放回：${label}（中途伺服器說箱子滿了，跟伺服器對過背包，確認真的放進去了）`;
             problems.push(`${label}：箱子滿了，跟伺服器對過背包，身上還有 ${left.map(([name, n]) => `${zhName(name)}×${n}`).join('、')} 沒放進去（箱子可能滿了）`);
             problems.chestFull.add(record);
@@ -469,4 +593,4 @@ async function returnOne(bot, record, isActive, problems) {
     }
 }
 
-module.exports = { takeFromChest, returnToChests, findBorrowChest, supplyPlan, BORROW_CONFIG, deps };
+module.exports = { takeFromChest, returnToChests, findBorrowChest, supplyPlan, planRepair, repairWorn, BORROW_CONFIG, deps };

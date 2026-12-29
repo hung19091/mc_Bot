@@ -559,3 +559,104 @@ test('supplyPlan：清單有 → storage；沒有但材料都有（木棍不用�
     assert.match(plan(new Set(['stick']), ['stick', 'string']).why, /材料線也沒有/);
     assert.match(plan(null, null).why, /還沒設定分類倉儲/);
 });
+
+// 有耐久的釣竿：registry 標 maxDurability，箱子視窗有背包那段的格子（Shift 點那格就放進箱子）
+function rodBot(chestRods) {
+    const { bot, inventory, chestItems } = createBot({ chestItems: chestRods });
+    bot.registry.itemsByName = { fishing_rod: { name: 'fishing_rod', maxDurability: 64, stackSize: 1 } };
+    let container = null;
+    bot.openChest = async () => {
+        container = {
+            containerItems: () => chestItems,
+            inventoryStart: 0,
+            get inventoryEnd() { return inventory.length; },
+            get slots() { return inventory; },
+            async withdraw(type) {
+                inventory.push(...chestItems.filter((item) => item.type === type));
+                for (let i = chestItems.length - 1; i >= 0; i--) if (chestItems[i].type === type) chestItems.splice(i, 1);
+            },
+            close() { container = null; }
+        };
+        return container;
+    };
+    bot.clickWindow = async (slot) => { chestItems.push(inventory.splice(slot, 1)[0]); };
+    return { bot, inventory, chestItems };
+}
+const rod = (used) => ({ name: 'fishing_rod', type: 5, count: 1, maxDurability: 64, durabilityUsed: used });
+
+test('歸還釣竿：只還借的數量、耐久好的先還；釣魚釣上來多的留在身上（存倉收進地下倉庫）', async () => {
+    const saved = { ...borrow.BORROW_CONFIG };
+    borrow.BORROW_CONFIG.actionPauseMs = 0;
+    borrow.BORROW_CONFIG.repairItems = []; // 這個測試不修
+    try {
+        const { bot, inventory, chestItems } = rodBot([rod(10), rod(30)]);
+        const record = await takeFromChest(bot, { names: ['fishing_rod'] }, () => true);
+        assert.deepStrictEqual(record.counts, { fishing_rod: 2 });
+        assert.strictEqual(chestItems.length, 0);
+        inventory.push(rod(0), rod(60), rod(50)); // 釣上來 3 把
+        assert.deepStrictEqual(await returnToChests(bot, [record], () => true), []);
+        assert.deepStrictEqual(chestItems.map((it) => it.durabilityUsed).sort((a, b) => a - b), [0, 10]); // 最好的兩把還回去
+        assert.deepStrictEqual(inventory.map((it) => it.durabilityUsed).sort((a, b) => a - b), [30, 50, 60]);
+    } finally {
+        Object.assign(borrow.BORROW_CONFIG, saved);
+    }
+});
+
+test('歸還釣竿：用壞的就算了，剩幾把還幾把；身上本來就有的（skipIfHave）照身上的數量還', async () => {
+    const saved = { ...borrow.BORROW_CONFIG };
+    borrow.BORROW_CONFIG.actionPauseMs = 0;
+    borrow.BORROW_CONFIG.repairItems = [];
+    try {
+        const { bot, inventory, chestItems } = rodBot([rod(10), rod(30), rod(40)]);
+        const record = await takeFromChest(bot, { names: ['fishing_rod'] }, () => true);
+        inventory.splice(0, 2); // 釣壞兩把
+        await returnToChests(bot, [record], () => true);
+        assert.strictEqual(chestItems.length, 1);
+        assert.strictEqual(inventory.length, 0);
+
+        const other = rodBot([]);
+        other.inventory.push(rod(5), rod(6));
+        const owned = await takeFromChest(other.bot, { names: ['fishing_rod'], skipIfHave: true }, () => true);
+        assert.deepStrictEqual(owned.counts, { fishing_rod: 2 });
+    } finally {
+        Object.assign(borrow.BORROW_CONFIG, saved);
+    }
+});
+
+test('planRepair：剩不到一半的，跟另一把加起來不超過全新的合；有附魔的不合', () => {
+    const r = (slot, remaining, enchanted = false) => ({ slot, remaining, max: 64, enchanted });
+    assert.deepStrictEqual(borrow.planRepair([r(9, 60), r(10, 10), r(11, 40)]), [10, 11]);   // 10＋40 ≤ 64
+    assert.strictEqual(borrow.planRepair([r(9, 40), r(10, 50)]), null);                       // 都還剩一半以上
+    assert.strictEqual(borrow.planRepair([r(9, 20), r(10, 60)]), null);                       // 合了浪費
+    assert.strictEqual(borrow.planRepair([r(9, 5, true), r(10, 20)]), null);                  // 有附魔的不合，剩一把
+    assert.strictEqual(borrow.planRepair([r(9, 64), r(10, 10)]), null);                       // 全新的不算
+    assert.deepStrictEqual(borrow.planRepair([r(9, 5), r(10, 8), r(11, 30)]), [9, 10]);       // 最爛的先跟次爛的合
+});
+
+test('歸還釣竿：磨損嚴重的先兩把合成一把，再照借的數量還', async () => {
+    const saved = { ...borrow.BORROW_CONFIG };
+    const savedCombine = borrow.deps.combine;
+    borrow.BORROW_CONFIG.actionPauseMs = 0;
+    try {
+        const { bot, inventory, chestItems } = rodBot([rod(60), rod(50), rod(0)]);
+        const record = await takeFromChest(bot, { names: ['fishing_rod'] }, () => true);
+        inventory.forEach((it, i) => { it.slot = 9 + i; });
+        const combined = [];
+        borrow.deps.combine = async (b, slotA, slotB) => {
+            combined.push([slotA, slotB]);
+            const a = inventory.find((it) => it.slot === slotA);
+            const c = inventory.find((it) => it.slot === slotB);
+            inventory.splice(inventory.indexOf(c), 1);
+            a.durabilityUsed = Math.max(0, 64 - ((64 - a.durabilityUsed) + (64 - c.durabilityUsed) + 3));
+            return true;
+        };
+        await returnToChests(bot, [record], () => true);
+        assert.deepStrictEqual(combined, [[9, 10]]);              // 剩 4、14 的兩把合起來
+        assert.strictEqual(chestItems.length, 2);                 // 借 3 把、合成後剩 2 把，全部還
+        assert.deepStrictEqual(chestItems.map((it) => it.durabilityUsed).sort((a, b) => a - b), [0, 43]);
+        assert.strictEqual(inventory.length, 0);
+    } finally {
+        Object.assign(borrow.BORROW_CONFIG, saved);
+        borrow.deps.combine = savedCombine;
+    }
+});

@@ -44,3 +44,14 @@ test('借用紀錄：檔案壞掉當作沒借東西', () => {
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('isProtectedItem：釣竿沒借著就不留（釣上來多的存進地下倉庫），借著的時候留著', () => {
+    trackBorrowed([]);
+    assert.strictEqual(isProtectedItem('fishing_rod'), false);
+    trackBorrowed([{ chest: [1, 64, 2], names: ['fishing_rod'], warp: null }]);
+    try {
+        assert.strictEqual(isProtectedItem('fishing_rod'), true);
+    } finally {
+        trackBorrowed([]);
+    }
+});

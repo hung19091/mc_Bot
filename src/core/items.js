@@ -122,13 +122,15 @@ const isBorrowed = (name) => borrowedRecords.some((record) => Array.isArray(reco
 const GOOD_TOOL_PATTERN = /^(diamond|netherite)_(sword|axe|hoe|pickaxe|shovel)$/;
 
 /**
- * 存倉時要保留在身上的：鏟子、鎬子、牛排、釣竿、鑽石／獄髓工具、任務借來還沒還的東西。
+ * 存倉時要保留在身上的：鏟子、鎬子、牛排、鑽石／獄髓工具、任務借來還沒還的東西。
+ * 釣竿不留：釣魚任務用 take 從「釣竿飼料區」借（借著的時候算借來的，存倉不收），只還借的數量，
+ * 釣魚釣上來多的就收進地下倉庫，不然會一直留在身上、還回箱子越堆越多。
  * 舊的倉儲區存倉（mining/storage.js）、分類倉儲（sort/sortItems.js）都用這個，兩邊留的東西一樣。
  * @param {string} name
  * @returns {boolean}
  */
 function isProtectedItem(name) {
-    return name.includes('shovel') || name.includes('pickaxe') || name === 'cooked_beef' || name === 'fishing_rod'
+    return name.includes('shovel') || name.includes('pickaxe') || name === 'cooked_beef'
         || GOOD_TOOL_PATTERN.test(name) || isBorrowed(name);
 }
 

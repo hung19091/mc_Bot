@@ -333,4 +333,42 @@ async function craftBatch(bot, recipe, packets) {
     return crafted;
 }
 
-module.exports = { craftInInventory, getLastInventoryCraftFailure, planGrid, click, syncInventory, INVENTORY_CRAFT_CONFIG };
+/**
+ * 兩個同種、有耐久的東西（例如兩把磨損的釣竿）放進背包合成格合成一個：原版的修復配方，
+ * 耐久是兩個剩下的加起來、再多送 5%（上限是全新），附魔會消失（呼叫端要自己避開有附魔的）。
+ * mineflayer 不認得這種特殊配方（recipesFor 找不到），所以自己點：A 放合成格 1、B 放 2，等結果格出現再 Shift 點收進背包。
+ * @param {number} slotA 背包槽（9–44）
+ * @param {number} slotB
+ * @returns {Promise<boolean>} 有沒有真的合成（兩個變一個）
+ */
+async function combineInInventory(bot, slotA, slotB) {
+    const first = bot.inventory.slots[slotA];
+    const second = bot.inventory.slots[slotB];
+    if (!first || !second || first.type !== second.type) return false;
+    const type = first.type;
+    const countOf = () => countInInventory(bot, type);
+    if (bot.currentWindow) bot.closeWindow(bot.currentWindow);
+    await clearGrid(bot);
+    await dropCursorIntoInventory(bot);
+    const before = countOf();
+    await click(bot, slotA, 0, 0);
+    await click(bot, GRID_SLOTS[0], 0, 0);
+    await click(bot, slotB, 0, 0);
+    await click(bot, GRID_SLOTS[1], 0, 0);
+    const deadline = Date.now() + INVENTORY_CRAFT_CONFIG.resultWaitMs;
+    while (Date.now() < deadline && bot.inventory.slots[0]?.type !== type) await sleep(50);
+    if (bot.inventory.slots[0]?.type !== type) {
+        lastFailure = `修復合成：擺好兩個之後結果格沒出現：${describeInventory(bot, [{ id: type }])}`;
+        await clearGrid(bot);
+        await dropCursorIntoInventory(bot);
+        await syncInventory(bot);
+        return false;
+    }
+    await click(bot, 0, 0, 1);
+    await clearGrid(bot);
+    await dropCursorIntoInventory(bot);
+    await syncInventory(bot);
+    return countOf() === before - 1;
+}
+
+module.exports = { craftInInventory, combineInInventory, getLastInventoryCraftFailure, planGrid, click, syncInventory, INVENTORY_CRAFT_CONFIG };

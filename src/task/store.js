@@ -1,4 +1,4 @@
-// 回基地把身上雜物存進倉儲箱（有設定分類倉儲就先去分類，見 src/sort/sortItems.js）（工具、牛排、釣竿會留在身上，見 core/items.js 的 isProtectedItem）。
+// 回基地把身上雜物存進倉儲箱（有設定分類倉儲就先去分類，見 src/sort/sortItems.js）（工具、牛排會留在身上，見 core/items.js 的 isProtectedItem）。
 // 任務步驟 { store: true }、規則的 storeAfter、接任務時快捷欄塞滿都會用到。
 const config = require('../../config');
 const { warpHome } = require('./home');
