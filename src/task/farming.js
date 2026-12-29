@@ -1,7 +1,8 @@
 // 骨粉流定點採收：站在固定位置，作物一長（metadata > 0）就隔空採收。
 // 什麼時候停由任務系統決定（看側邊欄進度），這裡只負責一直採。
 const { Vec3 } = require('vec3');
-const { goals: { GoalBlock }, Movements } = require('mineflayer-pathfinder');
+const { goals: { GoalBlock } } = require('mineflayer-pathfinder');
+const { safeMovements } = require('../core/safeMovements');
 
 const FARM_CONFIG = {
     tickMs: 200,
@@ -39,9 +40,7 @@ function startFarmingLoop(bot, cropName, { at, standAt = null }) {
         if (standPos && bot.entity.position.distanceTo(standPos) > FARM_CONFIG.maxDriftBlocks) {
             if (!bot.pathfinder.isMoving()) {
                 console.log('⚠️ [定點農夫] 被推離站立點，走回去...');
-                const movements = new Movements(bot);
-                movements.canDig = false;
-                bot.pathfinder.setMovements(movements);
+                bot.pathfinder.setMovements(safeMovements(bot)); // 不挖、也不墊方塊（以前只關了挖）
                 bot.pathfinder.setGoal(new GoalBlock(standAt[0], standAt[1], standAt[2]));
             }
             return;

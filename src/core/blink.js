@@ -366,7 +366,14 @@ async function blinkTravel(bot, goal, { movements, isActive = () => true, label 
         const next = plan.path[jump.index];
         const before = bot.entity.position.clone();
         try {
-            await withTimeout(bot.pathfinder.goto(new goals.GoalBlock(next.x, next.y, next.z)), BLINK_CONFIG.walkStepTimeoutMs, '走路逾時');
+            // 用呼叫端給的走法走（不是 BOT 目前的預設），走完換回來
+            const previous = bot.pathfinder.movements;
+            if (moves !== previous) bot.pathfinder.setMovements(moves);
+            try {
+                await withTimeout(bot.pathfinder.goto(new goals.GoalBlock(next.x, next.y, next.z)), BLINK_CONFIG.walkStepTimeoutMs, '走路逾時');
+            } finally {
+                if (moves !== previous && previous) bot.pathfinder.setMovements(previous);
+            }
         } catch (err) {
             if (isActive()) console.log(`⚠️ [瞬移] 中間走一小段失敗：${errorMessage(err)}`);
         } finally {

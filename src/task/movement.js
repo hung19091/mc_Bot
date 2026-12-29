@@ -1,6 +1,7 @@
 // 任務走位：goto 走到指定格並站到正中央；face 轉向 F3 角度。
 const { Vec3 } = require('vec3');
-const { goals: { GoalBlock, GoalNear }, Movements } = require('mineflayer-pathfinder');
+const { goals: { GoalBlock, GoalNear } } = require('mineflayer-pathfinder');
+const { safeMovements } = require('../core/safeMovements');
 const { withTimeout, haltBot, errorMessage, fromMinecraftAngles } = require('../core/utils');
 const { TASK_CONFIG, positionText } = require('./shared');
 const { TaskMovements, jumpBoostLevel, JUMP_CONFIG } = require('./pathMoves');
@@ -214,7 +215,7 @@ async function planAndWalk(bot, goal, isActive, { thinkTimeoutMs = TASK_CONFIG.g
         return { ok: false, planned: true, reason: errorMessage(err) };
     } finally {
         bot.pathfinder.thinkTimeout = previousThinkTimeout;
-        bot.pathfinder.setMovements(new Movements(bot));
+        bot.pathfinder.setMovements(safeMovements(bot)); // 還原成不挖不墊的預設（不是原廠設定）
     }
 }
 

@@ -2,7 +2,8 @@
 // 在起點附近找指定方塊，搆得到就採，搆不到就走過去再採，直到任務系統叫停。
 // harvest 適合一大片、位置不固定的作物（例如歌萊株）；固定一格的骨粉流用 farmingModule。
 // maxDepth、craft、rtp 只給 dig 用（tasks.js 檢查時會擋），收穫作物不會亂跑去別的地方。
-const { goals: { GoalNear, GoalBlock }, Movements } = require('mineflayer-pathfinder');
+const { goals: { GoalNear, GoalBlock } } = require('mineflayer-pathfinder');
+const { safeMovements } = require('../core/safeMovements');
 const { Vec3 } = require('vec3');
 const { sleep, withTimeout, haltBot, errorMessage } = require('../core/utils');
 const { pause } = require('./shared');
@@ -588,7 +589,7 @@ async function walkNear(bot, block, range = 3, timeoutMs = HARVEST_CONFIG.gotoTi
         }
         await withTimeout(bot.pathfinder.goto(goal), timeoutMs, 'GotoTimeout');
     } finally {
-        bot.pathfinder.setMovements(new Movements(bot));
+        bot.pathfinder.setMovements(safeMovements(bot)); // 還原成不挖不墊的預設（不是原廠設定）
     }
 }
 

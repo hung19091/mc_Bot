@@ -1,5 +1,5 @@
 // 採礦模組：只負責挖掘流程，狀態一律透過 runtime callbacks 回報給 FSM。
-const { goals } = require('mineflayer-pathfinder');
+const { goals, Movements } = require('mineflayer-pathfinder');
 const { hasItem } = require('../core/items');
 const { withTimeout, haltBot, errorMessage } = require('../core/utils');
 
@@ -90,11 +90,19 @@ async function mineSingleTarget(bot, block, cfg, runtimeState) {
         await equipShovelIfNeeded(bot);
 
         haltBot(bot);
-        await withTimeout(
-            bot.pathfinder.goto(new goals.GoalLookAtBlock(block.position, bot.world)),
-            cfg.pathTimeoutMs,
-            'PathTimeout'
-        );
+        // 挖礦模式要挖開擋路的方塊：只有這段用原廠走法，走完換回平常不挖不墊的
+        const previous = bot.pathfinder.movements;
+        const swap = typeof bot.pathfinder.setMovements === 'function';
+        if (swap) bot.pathfinder.setMovements(new Movements(bot));
+        try {
+            await withTimeout(
+                bot.pathfinder.goto(new goals.GoalLookAtBlock(block.position, bot.world)),
+                cfg.pathTimeoutMs,
+                'PathTimeout'
+            );
+        } finally {
+            if (swap && previous) bot.pathfinder.setMovements(previous);
+        }
         if (runtimeState.shouldInterrupt()) {
             return { status: 'interrupted' };
         }

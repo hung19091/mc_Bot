@@ -4,7 +4,8 @@ require('./src/core/logFile').installLogFile();
 require('./src/core/mutf8').installMutf8Fix();
 
 const mineflayer = require('mineflayer');
-const { pathfinder, Movements } = require('mineflayer-pathfinder');
+const { pathfinder } = require('mineflayer-pathfinder');
+const { safeMovements } = require('./src/core/safeMovements');
 
 // 入口：建立 BOT、安裝事件、斷線重連。私訊指令在 src/commands，挖土在 src/mining，任務在 src/task。
 const config = require('./config');
@@ -178,7 +179,7 @@ function installBotEventHandlers(bot) {
   bot.once('spawn', () => {
     console.log('🤖 [系統] BOT 已經成功進入廢土伺服器！');
     reconnectAttempts = 0;
-    bot.pathfinder.setMovements(new Movements(bot));
+    bot.pathfinder.setMovements(safeMovements(bot)); // 預設不挖、不墊方塊（原廠設定會亂挖亂放，見 src/core/safeMovements.js）
 
     // 程式剛啟動的第一次登入照 TASK_AUTO_START 自動進任務模式；斷線重連則恢復斷線前在做的事
     // （主人私訊 stop 停下後斷線，重連也不會自己開始）
