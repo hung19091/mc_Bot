@@ -105,6 +105,16 @@ async function tryFly(bot, x, y, z, isActive, fallbackText) {
     const flight = await flyTo(bot, new Vec3(x + 0.5, y, z + 0.5), isActive);
     if (!isActive()) return false;
     if (flight.ok && isOnBlock(bot, x, y, z)) {
+        // 落地後再看一下：伺服器可能過一會兒才把 BOT 拉回去（不准飛的地方）
+        const pulled = await watchPullBack(bot, FLIGHT_CONFIG.confirmMs, isActive);
+        if (!isActive()) return false;
+        if (pulled || !isOnBlock(bot, x, y, z)) {
+            lastFlightFailure = `飛到了，但伺服器之後把 BOT 拉回 ${positionText(bot)}（這裡可能不准飛）`;
+            console.log(`🕊️ [任務步驟] ${lastFlightFailure}${fallbackText ? `，${fallbackText}` : ''}`);
+            return false;
+        }
+    }
+    if (flight.ok && isOnBlock(bot, x, y, z)) {
         console.log(`🕊️ [任務步驟] 飛到 (${x}, ${y}, ${z}) 了`);
         await centerOnBlock(bot, x, z, isActive);
         return true;
@@ -112,6 +122,20 @@ async function tryFly(bot, x, y, z, isActive, fallbackText) {
     lastFlightFailure = flight.ok ? `落地位置不對，停在 ${positionText(bot)}` : flight.reason;
     console.log(`🕊️ [任務步驟] 飛不過去（${lastFlightFailure}）${fallbackText ? `，${fallbackText}` : ''}`);
     return false;
+}
+
+/** 等 ms 毫秒，看伺服器有沒有把 BOT 拉走（forcedMove）。有回傳 true。 */
+async function watchPullBack(bot, ms, isActive = () => true) {
+    let pulled = false;
+    const onForcedMove = () => { pulled = true; };
+    bot.on('forcedMove', onForcedMove);
+    try {
+        const until = Date.now() + ms;
+        while (!pulled && isActive() && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 100));
+    } finally {
+        bot.removeListener('forcedMove', onForcedMove);
+    }
+    return pulled;
 }
 
 let lastFlightFailure = null; // 上一次 tryFly 飛不成的原因，放進錯誤訊息

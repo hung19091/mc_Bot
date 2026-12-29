@@ -13,7 +13,8 @@ const FLIGHT_CONFIG = {
     maxFlightTicks: 1200,    // 最多飛 60 秒
     maxClimb: 24,            // 最多飛到比起點、終點高這麼多的地方找直線航道
     sampleStep: 0.25,        // 檢查航道時每隔幾格看一次方塊
-    landTimeoutMs: 5000      // 關掉飛行後等落地
+    landTimeoutMs: 5000,     // 關掉飛行後等落地
+    confirmMs: 2000          // 落地後再看這麼久：伺服器有時過一會兒才把 BOT 拉回去（12/29 蒼白垂絲：飛到了、之後被拉回 11 格外，原地空剪 20 分鐘）
 };
 
 // player_abilities 封包的旗標

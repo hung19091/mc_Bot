@@ -2,7 +2,7 @@
 // 在起點附近找指定方塊，搆得到就採，搆不到就走過去再採，直到任務系統叫停。
 // harvest 適合一大片、位置不固定的作物（例如歌萊株）；固定一格的骨粉流用 farmingModule。
 // maxDepth、craft、rtp 只給 dig 用（tasks.js 檢查時會擋），收穫作物不會亂跑去別的地方。
-const { goals: { GoalNear }, Movements } = require('mineflayer-pathfinder');
+const { goals: { GoalNear, GoalBlock }, Movements } = require('mineflayer-pathfinder');
 const { Vec3 } = require('vec3');
 const { sleep, withTimeout, haltBot, errorMessage } = require('../core/utils');
 const { pause } = require('./shared');
@@ -24,7 +24,9 @@ const HARVEST_CONFIG = {
     skipMs: 60000,          // 走不到的方塊先略過這麼久
     rejectCheckTicks: 10,   // 採完等這麼久再確認方塊是否真的不見
     rejectedSkipMs: 300000, // 被伺服器擋下（方塊又長回來）的格子略過這麼久
-    fixedRetryMs: 1000,     // 定點採集（fixed）：擋下或失敗的格子只略過這麼久，先輪別格，很快再試
+    fixedRetryMs: 1000,
+    fixedDriftDistance: 1.5,   // 定點採集：離開始站的格子超過這麼遠（被伺服器拉走、被推走）就走回去
+    fixedReturnEveryMs: 10000, // 走回去失敗的話，隔這麼久再試     // 定點採集（fixed）：擋下或失敗的格子只略過這麼久，先輪別格，很快再試
     reportEveryMs: 30000,
     collectRadius: 3,       // craft 時：挖完撿這個距離內的掉落物
     collectWaitTicks: 5,    // 挖完等掉落物生成
@@ -162,7 +164,21 @@ async function harvestLoop(bot, { blockTypes, radius, mature, notOn, origin: sta
     const shouldRtp = () => rtpStep({ rtpCommand, failures, idleSince, lastRtpAt }).action === 'rtp';
 
     let waitRtpLogged = false;
+    let lastReturnAt = 0;
     while (isActive()) {
+        // 定點採集：被伺服器拉走（例如飛過去落地後才被拉回）就走回開始站的格子，不在搆不到的地方空等
+        if (fixed && Date.now() - lastReturnAt >= HARVEST_CONFIG.fixedReturnEveryMs) {
+            const here = bot.entity.position;
+            const drift = Math.hypot(here.x - (startOrigin.x + 0.5), here.z - (startOrigin.z + 0.5));
+            if (drift > HARVEST_CONFIG.fixedDriftDistance || Math.abs(here.y - startOrigin.y) > 1) {
+                lastReturnAt = Date.now();
+                console.log(`↩️ [定點採集] BOT 被移到 (${here.x.toFixed(1)}, ${here.y.toFixed(1)}, ${here.z.toFixed(1)})，離開始站的 (${startOrigin.x}, ${startOrigin.y}, ${startOrigin.z}) ${drift.toFixed(1)} 格，走回去`);
+                const back = await planAndWalk(bot, new GoalBlock(startOrigin.x, startOrigin.y, startOrigin.z), isActive);
+                if (!isActive()) return;
+                if (!back.ok) console.log(`⚠️ [定點採集] 走不回去（${back.reason}），${HARVEST_CONFIG.fixedReturnEveryMs / 1000} 秒後再試`);
+                continue;
+            }
+        }
         if (Date.now() - lastReportAt >= HARVEST_CONFIG.reportEveryMs) {
             console.log(`📊 [${label}] 已採 ${harvested} 格`);
             lastReportAt = Date.now();
