@@ -223,23 +223,28 @@ function findAttackTarget(bot, names, radius, match = (entity) => names.has(enti
 }
 
 /**
- * BOT 跟怪物之間隔著方塊（玻璃、牆…）：看怪物身體中間和頭兩個點，都被方塊擋住才算。
+ * BOT 跟怪物之間完全隔著方塊（玻璃、牆…）：從眼睛看怪物碰撞箱上的很多點（腳、腰、頭，四個邊和中間），
+ * 全部被方塊擋住才算。刷怪塔常是人在塔底、怪在斜上方，只從縫隙看得到一部分（例如腳）也算打得到。
  * 伺服器的防作弊不算隔牆攻擊，打了也是白打。沒有 raycast（測試用的假世界）就當沒擋。
  */
 function blockedByBlock(bot, entity) {
     if (!bot.world || typeof bot.world.raycast !== 'function' || !entity.position) return false;
     const eye = bot.entity.position.offset(0, bot.entity.eyeHeight || 1.62, 0);
     const height = entity.height || 1.8;
-    return [0.5, 0.85].every((ratio) => {
-        const point = entity.position.offset(0, height * ratio, 0);
-        const toPoint = point.minus(eye);
-        const distance = toPoint.norm();
-        if (distance < 0.01) return false;
-        const hit = bot.world.raycast(eye, toPoint.scaled(1 / distance), distance);
-        if (!hit) return false;
-        const at = hit.intersect || hit.position.offset(0.5, 0.5, 0.5);
-        return eye.distanceTo(at) < distance - 0.3;
-    });
+    const half = Math.max(0.05, (entity.width || 0.6) / 2 - 0.05);
+    const offsets = [[0, 0], [half, 0], [-half, 0], [0, half], [0, -half]];
+    for (const ratio of [0.1, 0.5, 0.9]) {
+        for (const [dx, dz] of offsets) {
+            const point = entity.position.offset(dx, height * ratio, dz);
+            const toPoint = point.minus(eye);
+            const distance = toPoint.norm();
+            if (distance < 0.01) return false;
+            const hit = bot.world.raycast(eye, toPoint.scaled(1 / distance), distance);
+            const at = hit && (hit.intersect || hit.position.offset(0.5, 0.5, 0.5));
+            if (!hit || eye.distanceTo(at) >= distance - 0.05) return false; // 這一點看得到
+        }
+    }
+    return true;
 }
 
 /** 手上不是武器時，換上背包裡最好的劍或斧頭；沒有就空手打。 */
@@ -255,4 +260,4 @@ async function equipWeapon(bot) {
     }
 }
 
-module.exports = { startAttackLoop, stopAttackLoop, isAttackRunning, resolveAttackTargets, findAttackTarget, isJunkMob, describeNearby, eyeDistance, ATTACK_CONFIG };
+module.exports = { blockedByBlock, startAttackLoop, stopAttackLoop, isAttackRunning, resolveAttackTargets, findAttackTarget, isJunkMob, describeNearby, eyeDistance, ATTACK_CONFIG };
