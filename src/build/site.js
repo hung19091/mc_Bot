@@ -5,6 +5,7 @@ const { surveyNoteBlocks, surveyAlignment, describeNoteSurvey } = require('./sur
 const { surveyWrongBlocks, wrongHint } = require('./wrongBlocks');
 const safeMode = require('./safeMode'); // 用 safeMode.ensureSafeMode 呼叫，測試才換得掉
 const shard = require('../core/shard'); // 用 shard.currentShard 呼叫，測試才換得掉
+const siteShard = require('./siteShard'); // 工地分流（bp ts 37 設定，沒設看 SITE_COMMANDS 的 /ts）
 
 const SITE_CONFIG = {
     siteMaxDistance: 160,     // BOT 離藍圖範圍這麼近（同維度）就算已經在工地
@@ -26,17 +27,26 @@ function distanceToSite(bot, bp) {
 }
 
 function isAtSite(bot, bp) {
-    return Boolean(bot.entity) && bot.game.dimension === bp.dimension && distanceToSite(bot, bp) <= SITE_CONFIG.siteMaxDistance;
+    if (!bot.entity || bot.game.dimension !== bp.dimension || distanceToSite(bot, bp) > SITE_CONFIG.siteMaxDistance) return false;
+    return !wrongShard(bot);
+}
+
+/** 側邊欄看得到分流、而且不是工地那個分流（同一個座標在別的分流不算在工地）；讀不到或沒設定工地分流不算錯。 */
+function wrongShard(bot) {
+    const want = siteShard.siteShard();
+    if (!want) return false;
+    const now = shard.currentShard(bot);
+    return now !== null && now !== want;
 }
 
 /**
- * 照 config.BUILD.SITE_COMMANDS 傳送到藍圖那裡。
+ * 照 config.BUILD.SITE_COMMANDS 傳送到藍圖那裡（bp ts 設了工地分流，就把裡面的 /ts 換成那個分流）。
  * 「/ts 分流」這步先讀側邊欄：已經在那個分流就不送；讀得到分流就等側邊欄變成那個分流（不用等滿秒數）；
  * 側邊欄讀不到才照舊送出後等 wait 秒。
  */
 async function travelToSite(bot, bp, isActive) {
     if (isAtSite(bot, bp)) return { ok: true, traveled: false };
-    const commands = config.BUILD.SITE_COMMANDS || [];
+    const commands = siteShard.siteCommands();
     if (commands.length === 0) {
         return { ok: false, reason: `我不在藍圖附近（要在 ${bp.dimension}），config.js 的 BUILD.SITE_COMMANDS 還沒設定，請先用 /tpahere 帶我過去` };
     }
@@ -64,6 +74,7 @@ async function travelToSite(bot, bp, isActive) {
     }
     if (!isAtSite(bot, bp)) {
         const p = bot.entity.position;
+        if (wrongShard(bot)) return { ok: false, reason: `傳送完在 ${shard.currentShard(bot)} 分流，工地在 ${siteShard.siteShard()} 分流（bp ts 可以改工地分流）` };
         return { ok: false, reason: `傳送完在 ${bot.game.dimension} (${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)})，離藍圖 ${Math.round(distanceToSite(bot, bp))} 格，不在工地` };
     }
     return { ok: true, traveled: true };
