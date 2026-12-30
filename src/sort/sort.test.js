@@ -1236,3 +1236,10 @@ test('takeItemHere：界伏盒打不開、什麼都沒拿到 → 敲回來放回
     assert.strictEqual(world.calls.deposited, 1);
     assert.strictEqual(world.chest.filter((it) => it && shulker.holdsOnly(it, 'string')).length, 3);
 });
+
+test('sortcheck identifyContents：告示牌沒字的箱子裝什麼——只有一種、空的、混著好幾種（界伏盒裡的也算）', () => {
+    const { identifyContents } = require('./sortItems');
+    assert.deepStrictEqual(identifyContents([null, { name: 'cracked_polished_blackstone_bricks', count: 64 }, { name: 'cracked_polished_blackstone_bricks', count: 3 }]), { name: 'cracked_polished_blackstone_bricks' });
+    assert.deepStrictEqual(identifyContents([null, null]), { empty: true });
+    assert.deepStrictEqual(identifyContents([{ name: 'dirt' }, { name: 'stone' }]), { mixed: ['dirt', 'stone'] });
+});

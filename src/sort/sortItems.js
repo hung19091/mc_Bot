@@ -1879,6 +1879,9 @@ async function sortCheck(bot, isActive) {
 
         const freed = unblockSlots(ctx);
         if (freed.length > 0) done.push(`重新開放之前擋住的格子：第 ${freed.join('、')} 格（新物品會先補這些）`);
+        const unlabeled = await adoptUnlabeled(ctx);
+        if (unlabeled.adopted.length > 0) done.push(`告示牌沒字的箱子，開箱認出來加回清單：${unlabeled.adopted.join('、')}（收尾補貼告示牌）`);
+        if (unlabeled.notes.length > 0) done.push(...unlabeled.notes);
         // 還是擋住的：說是什麼擋住（清掉之後再 sortcheck 一次就會開放）
         const stillBlocked = (ctx.map.blocked || []).map((index) => `第 ${index} 格（${slotProblem(bot, ctx.s, map.slotBase(ctx.s, index)) || '區塊沒載入'}）`);
         if (stillBlocked.length > 0) done.push(`還擋著不能放箱子：${stillBlocked.join('、')}`);
@@ -1899,6 +1902,79 @@ async function sortCheck(bot, isActive) {
         console.log(`📣 [分類檢查] ${summary}`);
         return { ok: true, summary };
     });
+}
+
+/**
+ * 箱子裡裝的是什麼：散裝、界伏盒裡的都算。只有一種回傳 { name }；空的 { empty: true }；好幾種 { mixed: [名稱] }。
+ * @param {Array<any>} slots 箱子的格子（不含背包那段）
+ */
+function identifyContents(slots) {
+    const names = new Set();
+    for (const it of slots) {
+        if (!it) continue;
+        if (isShulker(it.name)) (shulkerContents(it) || []).forEach((e) => names.add(e.name));
+        else names.add(it.name);
+    }
+    if (names.size === 0) return { empty: true };
+    return names.size === 1 ? { name: [...names][0] } : { mixed: [...names] };
+}
+
+/**
+ * sortcheck：記成「擋住」的格子裡有箱子、告示牌卻看不懂（12/28 實測：放完箱子貼告示牌，寫完字讀回來是空白，
+ * 之後照告示牌對齊清單就把這格當成別人的箱子擋住，東西還在裡面卻找不到）。開箱看裡面：
+ * 只有一種東西、清單又沒有它的箱子 → 照它加回清單（收尾 fixMissingSigns 會敲掉空白告示牌重貼）；
+ * 空的、混著好幾種、清單已經有別的箱子 → 回報，不動。
+ * @returns {Promise<{adopted: string[], notes: string[]}>}
+ */
+async function adoptUnlabeled(ctx) {
+    const { bot, s } = ctx;
+    const adopted = [];
+    const notes = [];
+    const owned = new Set(Object.values(ctx.map.items).map((entry) => entry.slot));
+    for (const index of [...(ctx.map.blocked || [])]) {
+        if (!ctx.isActive()) break;
+        const base = map.slotBase(s, index);
+        const block = bot.blockAt(base);
+        if (!block || block.name !== 'chest' || owned.has(index)) continue;
+        const words = getSignText(bot.blockAt(map.frontOf(s, base))).split(/\s+/).map((w) => w.trim().toLowerCase()).filter(Boolean);
+        if (words.some((w) => /^[a-z0-9_]+$/.test(w) && bot.registry.itemsByName[w])) continue; // 告示牌看得懂：是重複的箱子，不是這種
+        const chest = await openChestNearby(bot, block, () => !ctx.isActive(), { navigate: true });
+        if (!chest) {
+            notes.push(`第 ${index} 格 ${posText(base)} 告示牌沒字、箱子打不開，不知道裝什麼`);
+            continue;
+        }
+        let found;
+        try {
+            found = identifyContents(chest.slots.slice(0, chest.inventoryStart));
+        } finally {
+            chest.close();
+        }
+        await sleep(SORT_TIMING.clickPauseMs);
+        if (found.empty) {
+            notes.push(`第 ${index} 格 ${posText(base)} 是告示牌沒字的空箱子（拆掉箱子和告示牌，再 sortcheck 就會開放這格）`);
+            continue;
+        }
+        if (found.mixed) {
+            notes.push(`第 ${index} 格 ${posText(base)} 告示牌沒字、裡面混著 ${found.mixed.map(zhName).join('、')}，沒辦法自動認，要手動整理`);
+            continue;
+        }
+        const name = found.name;
+        if (ctx.map.items[name]) {
+            notes.push(`第 ${index} 格 ${posText(base)} 告示牌沒字、裝的是${zhName(name)}，但清單裡${zhName(name)}已經有第 ${ctx.map.items[name].slot} 格，先不動（要合併請手動搬）`);
+            continue;
+        }
+        let layers = 1;
+        while (layers < s.MAX_LAYERS && bot.blockAt(base.offset(0, layers, 0)) && bot.blockAt(base.offset(0, layers, 0)).name === 'chest') layers++;
+        const partner = bot.blockAt(partnerOf(s, base));
+        const double = Boolean(partner && partner.name === 'chest' && !doubleProblem(bot, base, partnerOf(s, base)));
+        ctx.map.items[name] = { slot: index, pos: [base.x, base.y, base.z], layers, partial: false, double, zh: zhName(name) };
+        ctx.map.blocked = ctx.map.blocked.filter((i) => i !== index);
+        owned.add(index);
+        adopted.push(`第 ${index} 格 ${zhName(name)}`);
+        console.log(`🔎 [分類檢查] 第 ${index} 格 ${posText(base)} 告示牌沒字，開箱看是${zhName(name)}，加回清單`);
+        save(ctx);
+    }
+    return { adopted, notes };
 }
 
 /** 倉儲清單裡每個箱子最上層上面那格，是立式告示牌的（不是 BOT 該貼的地方）：座標列表。 */
@@ -2660,4 +2736,4 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 
 module.exports = {
     placeItem, setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, rebuildFromSigns, syncWithSigns, autoSetup, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
-    woodNeed, woodNames, batchSize, placeSign, isBlankSign, markMixedSigns, pickStash, drainStash, takeFromStorage, craftFromStorage, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, takeItemHere, storedItemNames, deps, SORT_DEFAULTS, SORT_TIMING };
+    woodNeed, woodNames, batchSize, placeSign, isBlankSign, markMixedSigns, pickStash, drainStash, takeFromStorage, craftFromStorage, identifyContents, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, takeItemHere, storedItemNames, deps, SORT_DEFAULTS, SORT_TIMING };
