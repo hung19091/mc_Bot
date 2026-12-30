@@ -1363,16 +1363,20 @@ const halfOf = (layer) => Math.floor(layer.size / 2);
 
 /**
  * 盒裝混搭散裝：這一步要做什麼。
- * @param {Array<{size: number, empty: number, shulkers: number}>} layers 每一層的狀況（最下層在前）
+ * @param {Array<{size: number, empty: number, shulkers: number, loose?: number}>} layers 每一層的狀況（最下層在前）
  * @param {number} maxLayers
  * @param {boolean} holdingBoxes 身上有裝好（或裝一半）的界伏盒
- * @returns {'deposit-box'|'full'|'add-layer'|'loose'|'pack'}
+ * @returns {'deposit-box'|'make-room'|'full'|'add-layer'|'loose'|'pack'}
  */
 function planStep(layers, maxLayers, holdingBoxes) {
     const top = layers[layers.length - 1];
     const half = halfOf(top);
     if (holdingBoxes) {
-        if (layers.some((l) => l.empty > 0)) return 'deposit-box';
+        // 下面幾層放滿界伏盒才往上：最下面「還有空格或還有散裝」的那層，有空格就放；
+        // 沒空格（剩下的是散裝）就先把散裝拿出來騰位置（12/30 實測：第 1 層一半散裝一半盒子就往上疊，
+        // 之後的盒子都放第 2 層，第 1 層那一半散裝永遠佔著）
+        const target = layers.findIndex((l) => l.empty > 0 || l.loose > 0);
+        if (target >= 0) return layers[target].empty > 0 ? 'deposit-box' : 'make-room';
         return layers.length >= maxLayers ? 'full' : 'add-layer';
     }
     if (top.shulkers > half && layers.length < maxLayers) return 'add-layer';
@@ -1382,7 +1386,7 @@ function planStep(layers, maxLayers, holdingBoxes) {
 
 /**
  * 存一步（呼叫端一輪一輪叫到身上沒有這種物品）。盒裝混搭散裝，看最上層那個箱子：
- *   身上有裝好（或裝一半）的界伏盒 → 放進最下面還有空格的那層
+ *   身上有裝好（或裝一半）的界伏盒 → 放進最下面還有空格的那層；更下面的層還有散裝，就先拿幾疊散裝出來騰位置
  *   最上層的界伏盒超過一半 → 往上多疊一層，新的那層放散裝（疊到 MAX_LAYERS 就不疊了）
  *   最上層空格超過一半 → 散裝直接放，放到空格剩一半
  *   空格剩一半以下 → 身上剩下的散裝裝進界伏盒（下一步再放回去）；箱子裡已經放的散裝不動
@@ -1399,7 +1403,23 @@ async function storeOneBox(ctx, entry, name) {
     const top = scan.layers[topIndex];
     const holdingBoxes = shulkersWith(bot, name) > 0;
     if (!holdingBoxes && countOf(bot, name) === 0) return { ok: true };
-    const step = planStep(scan.layers, s.MAX_LAYERS, holdingBoxes);
+    let step = planStep(scan.layers, s.MAX_LAYERS, holdingBoxes);
+
+    if (step === 'make-room') {
+        // 這層沒空格但有散裝：背包放得下就把這層的散裝都拿出來（背包留 1 格），下一步把盒子放進去；
+        // 拿出來的散裝之後照規則放上層或裝盒。一次拿完，不要每放一盒換一疊、來回開好幾十次箱子
+        const layer = scan.layers.findIndex((l) => l.empty > 0 || l.loose > 0);
+        let want = scan.layers[layer].loose;
+        const before = countOf(bot, name);
+        await takeLooseFrom(ctx, entry, layer, name, () => want--, 1);
+        const taken = countOf(bot, name) - before;
+        if (taken > 0) {
+            console.log(`📤 [分類] ${zhName(name)} 第 ${layer + 1} 層拿出散裝 ${taken} 個，空出位置放界伏盒（下面的層放滿界伏盒才往上放）`);
+            return { ok: true };
+        }
+        // 背包滿了拿不出來：照舊放在上面有空格的層，或往上疊
+        step = scan.layers.some((l) => l.empty > 0) ? 'deposit-box' : (scan.layers.length >= s.MAX_LAYERS ? 'full' : 'add-layer');
+    }
 
     if (step === 'full') {
         ctx.alert(`🚨 ${zhName(name)} 的箱子 ${s.MAX_LAYERS} 層都滿了（${posText(base)}），該清理物資了！剩下的先留在身上`);

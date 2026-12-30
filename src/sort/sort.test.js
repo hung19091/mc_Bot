@@ -627,6 +627,13 @@ test('planStep：盒裝混搭散裝——空格過半放散裝、剩一半以下
     assert.strictEqual(sorter.planStep([layer(3, 24)], 3, true), 'deposit-box');
     assert.strictEqual(sorter.planStep([layer(0, 27)], 3, true), 'add-layer');
     assert.strictEqual(sorter.planStep([layer(0, 27), layer(0, 27), layer(0, 27)], 3, true), 'full');
+    // 下面的層放滿界伏盒才往上：第 1 層沒空格但還有散裝，先拿散裝騰位置，不放第 2 層（12/30 實測第 1 層一半散裝就開始放第 2 層）
+    const mixed = (empty, shulkers, loose) => ({ size: 27, empty, shulkers, loose });
+    assert.strictEqual(sorter.planStep([mixed(0, 14, 13), mixed(20, 0, 7)], 3, true), 'make-room');
+    assert.strictEqual(sorter.planStep([mixed(0, 14, 13)], 3, true), 'make-room');
+    assert.strictEqual(sorter.planStep([mixed(0, 14, 13), mixed(0, 14, 13), mixed(0, 14, 13)], 3, true), 'make-room'); // 3 層都塞滿也還能換
+    assert.strictEqual(sorter.planStep([mixed(0, 27, 0), mixed(5, 15, 7)], 3, true), 'deposit-box');
+    assert.strictEqual(sorter.planStep([mixed(2, 14, 11), mixed(20, 0, 7)], 3, true), 'deposit-box'); // 第 1 層還有空格就直接放
 });
 
 test('openSpot／shulkerSpot：BOT 沒站在格子中央，身體壓到的隔壁格不選（伺服器不准放在有人的地方）', () => {
