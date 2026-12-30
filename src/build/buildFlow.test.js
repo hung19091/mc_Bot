@@ -1068,7 +1068,7 @@ test('全部蓋：挑不到投影（好幾個開著）是設定問題 → 回覆
     fs.writeFileSync(path.join(dir, 'litematica_test.server_dim_minecraft_overworld.json'), JSON.stringify({ placements: { placements: [placement('C:\\a\\farm.litematic')] } }));
     fs.writeFileSync(path.join(dir, 'litematica_test.server_dim_minecraft_the_end.json'), JSON.stringify({ placements: { placements: [placement('C:\\a\\song.litematic')] } }));
     const restores = [
-        override(config.BUILD, { LITEMATICA_CONFIG_DIR: dir, LITEMATICA_WORLD: 'test.server' }),
+        override(config.BUILD, { LITEMATICA_CONFIG_DIR: dir, LITEMATICA_WORLD: 'test.server', SITE_COMMANDS: [] }), // 沒有工地設定：不能傳送過去挑
         override(buildMode.BUILD_CONFIG, { crashRestartMs: 10 })
     ];
     buildMode.useBlueprint(null);

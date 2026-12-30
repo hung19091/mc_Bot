@@ -136,7 +136,7 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
     try {
         switch (sub.toLowerCase()) {
             case 'load': {
-                const bp = await buildMode.reloadBlueprint(rest.join(' '), { dimension: bot.game && bot.game.dimension });
+                const bp = await buildMode.reloadBlueprint(rest.join(' '), { dimension: bot.game && bot.game.dimension, bot, isActive: () => !buildMode.isBuildRunning(), say, beforeTravel: stopOtherModes });
                 say(`📐 ${describeBlueprint(bp)}`);
                 return;
             }
@@ -144,7 +144,7 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
             case 'wrong':
             case '錯':
             case '蓋錯': {
-                const bp = buildMode.getBlueprint() || await buildMode.reloadBlueprint('', { dimension: bot.game && bot.game.dimension });
+                const bp = buildMode.getBlueprint() || await buildMode.reloadBlueprint('', { dimension: bot.game && bot.game.dimension, bot, isActive: () => !buildMode.isBuildRunning(), say, beforeTravel: stopOtherModes });
                 if (!buildMode.isAtSite(bot, bp)) {
                     const where = `我在 ${bot.game.dimension}，離藍圖 ${Math.round(buildMode.distanceToSite(bot, bp))} 格（藍圖在 ${bp.dimension}）`;
                     // 建築模式在跑（例如在材料站）：不插手，等它回工地

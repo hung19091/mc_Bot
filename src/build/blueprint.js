@@ -36,8 +36,17 @@ function expandBlueprint(schematic, placement) {
  *   preferDimension：開著的投影不只一個時，選在這個維度的（BOT 現在所在的維度）
  */
 async function loadBlueprint({ configDir, world, keyword = '', preferDimension = '' }) {
-    const { placement, reason } = pickPlacement(listPlacements(configDir, world), keyword, preferDimension);
-    if (!placement) throw new Error(reason);
+    const { placement, reason, candidates } = pickPlacement(listPlacements(configDir, world), keyword, preferDimension);
+    if (!placement) {
+        const err = new Error(reason);
+        if (candidates) err.candidates = candidates; // 不只一個：呼叫端可以到工地再挑最近的
+        throw err;
+    }
+    return loadFromPlacement(placement);
+}
+
+/** 讀一個投影的藍圖檔、展開成世界座標。 */
+async function loadFromPlacement(placement) {
     // 主人在遊戲裡投影的是「拿掉音階盒的副本」時，BOT 讀原檔（位置照投影），音階盒才知道要蓋在哪
     const original = originalSchematic(placement.schematic);
     const schematicFile = original || placement.schematic;
@@ -70,4 +79,4 @@ function describeBlueprint(bp) {
         + `｜${bp.blocks.size} 格方塊、音階盒 ${bp.counts.note_block || 0} 個｜設定檔存於 ${time}`;
 }
 
-module.exports = { loadBlueprint, expandBlueprint, describeBlueprint, posKey };
+module.exports = { loadBlueprint, loadFromPlacement, expandBlueprint, describeBlueprint, posKey };

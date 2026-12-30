@@ -91,7 +91,7 @@ function listPlacements(configDir, world) {
 /**
  * 挑一個投影：有關鍵字就找藍圖檔名含關鍵字的，沒有就找「開著的」那一個。
  * 符合的不只一個時，只有一個在 preferDimension（BOT 現在所在的維度）就選它。
- * @returns {{placement: any|null, reason?: string}}
+ * @returns {{placement: any|null, reason?: string, candidates?: any[]}} candidates：不只一個符合時的那幾個（呼叫端可以再挑）
  */
 function pickPlacement(placements, keyword = '', preferDimension = '') {
     const fileName = (p) => path.basename(p.schematic || '');
@@ -114,7 +114,7 @@ function pickPlacement(placements, keyword = '', preferDimension = '') {
     if (candidates.length === 0) {
         return { placement: null, reason: keyword ? `找不到檔名含「${keyword}」的投影。目前的投影：${names}` : `沒有開著的投影。目前的投影：${names}` };
     }
-    return { placement: null, reason: `有 ${candidates.length} 個投影${keyword ? '符合' : '開著'}，請私訊 bp load 檔名裡的字 指定（之後會記住），例：bp load ${path.basename(fileName(candidates[0]), '.litematic')}。目前的投影：${names}` };
+    return { placement: null, candidates, reason: `有 ${candidates.length} 個投影${keyword ? '符合' : '開著'}，請私訊 bp load 檔名裡的字 指定（之後會記住），例：bp load ${path.basename(fileName(candidates[0]), '.litematic')}。目前的投影：${names}` };
 }
 
 module.exports = { AIR_NAMES, transformPos, toWorldPos, listPlacements, pickPlacement, dimensionFromFile };

@@ -50,6 +50,19 @@ async function travelToSite(bot, bp, isActive) {
     if (commands.length === 0) {
         return { ok: false, reason: `我不在藍圖附近（要在 ${bp.dimension}），config.js 的 BUILD.SITE_COMMANDS 還沒設定，請先用 /tpahere 帶我過去` };
     }
+    const sent = await runSiteCommands(bot, isActive, commands);
+    if (!sent.ok) return sent;
+    if (!isAtSite(bot, bp)) {
+        const p = bot.entity.position;
+        if (wrongShard(bot)) return { ok: false, reason: `傳送完在 ${shard.currentShard(bot)} 分流，工地在 ${siteShard.siteShard()} 分流（bp ts 可以改工地分流）` };
+        return { ok: false, reason: `傳送完在 ${bot.game.dimension} (${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)})，離藍圖 ${Math.round(distanceToSite(bot, bp))} 格，不在工地` };
+    }
+    return { ok: true, traveled: true };
+}
+
+/** 照工地設定送一遍傳送指令（/ts 分流 → /homes…）。還不知道要蓋哪個藍圖時也用（到了再挑最近的投影）。 */
+async function runSiteCommands(bot, isActive, commands = siteShard.siteCommands()) {
+    if (commands.length === 0) return { ok: false, reason: 'config.js 的 BUILD.SITE_COMMANDS 還沒設定' };
     for (const step of commands) {
         if (!isActive()) return { ok: false, reason: '已停止' };
         const shardMatch = String(step.cmd).trim().match(/^\/ts\s+(\d+)$/i);
@@ -72,12 +85,7 @@ async function travelToSite(bot, bp, isActive) {
         bot.chat(step.cmd);
         await pause((step.wait || config.TELEPORT_WAIT_MS / 1000) * 1000, isActive);
     }
-    if (!isAtSite(bot, bp)) {
-        const p = bot.entity.position;
-        if (wrongShard(bot)) return { ok: false, reason: `傳送完在 ${shard.currentShard(bot)} 分流，工地在 ${siteShard.siteShard()} 分流（bp ts 可以改工地分流）` };
-        return { ok: false, reason: `傳送完在 ${bot.game.dimension} (${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)})，離藍圖 ${Math.round(distanceToSite(bot, bp))} 格，不在工地` };
-    }
-    return { ok: true, traveled: true };
+    return isActive() ? { ok: true } : { ok: false, reason: '已停止' };
 }
 
 /** 現場比對（只看不動）：給 bp check 和開工前用。 */
@@ -132,4 +140,4 @@ async function arriveAtSite(bot, bp, isActive, { safeMode: checkSafeMode = true 
     return { ok: true };
 }
 
-module.exports = { SITE_CONFIG, offsetText, pause, distanceToSite, isAtSite, travelToSite, inspect, describeInspect, arriveAtSite };
+module.exports = { SITE_CONFIG, offsetText, pause, distanceToSite, isAtSite, travelToSite, runSiteCommands, inspect, describeInspect, arriveAtSite };

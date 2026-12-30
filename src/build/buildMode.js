@@ -8,7 +8,8 @@
 // 每一輪都重新比對現場，所以斷線、死掉、主人幫忙蓋了一些，都能直接接著做。
 const config = require('../../config');
 const { haltBot, errorMessage, waitForCondition } = require('../core/utils');
-const { loadBlueprint, describeBlueprint, posKey } = require('./blueprint');
+const path = require('path');
+const { loadBlueprint, loadFromPlacement, describeBlueprint, posKey } = require('./blueprint');
 // materials、site、jobs 用模組物件呼叫（materials.fetchMaterial…），測試才換得掉
 const materials = require('./materials');
 const { endHover, bodyOverlapsCell } = require('./hover');
@@ -78,21 +79,57 @@ function getProgress() {
 
 /**
  * 重新讀 Litematica 設定與藍圖檔。有給關鍵字就記住，之後沒給都用上次的。
+ * 開著的投影不只一個、又沒關鍵字：給了 bot 就照工地設定傳送過去（/ts 分流 → /homes），選離 BOT 最近的那個並記住。
  * @param {string} [keyword]
- * @param {{dimension?: string}} [options] dimension：開著的投影不只一個時，優先選這個維度的
+ * @param {{dimension?: string, bot?: any, isActive?: () => boolean, say?: (text: string) => void, beforeTravel?: () => void}} [options]
+ *   dimension：開著的投影不只一個時，優先選這個維度的；beforeTravel：要傳送前先停下其他工作
  */
-async function reloadBlueprint(keyword = '', { dimension = '' } = {}) {
+async function reloadBlueprint(keyword = '', { dimension = '', bot = null, isActive = () => true, say = () => { }, beforeTravel = () => { } } = {}) {
     const { LITEMATICA_CONFIG_DIR, LITEMATICA_WORLD } = config.BUILD;
     const use = keyword || state.keyword;
-    state.blueprint = await loadBlueprint({ configDir: LITEMATICA_CONFIG_DIR, world: LITEMATICA_WORLD, keyword: use, preferDimension: dimension });
+    try {
+        state.blueprint = await loadBlueprint({ configDir: LITEMATICA_CONFIG_DIR, world: LITEMATICA_WORLD, keyword: use, preferDimension: dimension });
+    } catch (err) {
+        if (!err.candidates || use || !bot || (config.BUILD.SITE_COMMANDS || []).length === 0) throw err;
+        state.blueprint = await chooseNearestAtSite(bot, err.candidates, { isActive, say, beforeTravel });
+        state.keyword = path.basename(state.blueprint.placement.schematic, '.litematic');
+    }
     if (keyword) state.keyword = keyword;
     console.log(`📐 [建築] 讀取藍圖：${describeBlueprint(state.blueprint)}`);
     return state.blueprint;
 }
 
-/** 直接指定藍圖（測試用；平常由 reloadBlueprint 讀 Litematica）。 */
+/**
+ * 開著的投影不只一個：照工地設定傳送過去，在 BOT 所在的維度裡選離 BOT 最近的那個（要在 siteMaxDistance 內）。
+ * 例如終界設定檔還留著以前開的投影，BOT 剛好在終界（材料站）時讀藍圖就分不出來。
+ */
+async function chooseNearestAtSite(bot, candidates, { isActive, say, beforeTravel }) {
+    const names = candidates.map((p) => `${path.basename(p.schematic || '')}@${p.dimension}`).join('、');
+    say(`📐 有 ${candidates.length} 個投影開著（${names}），先照工地設定傳送過去，選離我最近的那個`);
+    beforeTravel();
+    const sent = await site.runSiteCommands(bot, isActive);
+    if (!isActive()) throw new Error('已停止');
+    if (!sent.ok) throw new Error(`有 ${candidates.length} 個投影開著，想傳送到工地再挑但失敗：${sent.reason}。請私訊 bp load 檔名裡的字 指定`);
+    const dimension = String(bot.game && bot.game.dimension || '').replace(/^minecraft:/, '');
+    let best = null;
+    for (const placement of candidates.filter((p) => p.dimension === dimension)) {
+        const bp = await loadFromPlacement(placement);
+        const distance = site.distanceToSite(bot, bp);
+        if (!best || distance < best.distance) best = { bp, distance };
+    }
+    if (!best || best.distance > site.SITE_CONFIG.siteMaxDistance) {
+        const where = best ? `最近的 ${best.bp.file} 也離我 ${Math.round(best.distance)} 格` : `這裡（${dimension}）沒有投影`;
+        throw new Error(`有 ${candidates.length} 個投影開著，傳送到工地後${where}，分不出要蓋哪個。請私訊 bp load 檔名裡的字 指定`);
+    }
+    console.log(`📐 [建築] ${candidates.length} 個投影裡離工地最近的是 ${best.bp.file}（${Math.round(best.distance)} 格），之後都用它`);
+    say(`📐 選了離工地最近的 ${best.bp.file}（${Math.round(best.distance)} 格），之後都用它；要換的話私訊 bp load 檔名裡的字`);
+    return best.bp;
+}
+
+/** 直接指定藍圖（測試用；平常由 reloadBlueprint 讀 Litematica）。null 連記住的關鍵字一起清掉。 */
 function useBlueprint(bp) {
     state.blueprint = bp;
+    if (!bp) state.keyword = '';
 }
 
 function setProgress(text) {
@@ -240,10 +277,10 @@ async function wearPumpkin(bot) {
 /**
  * 拿目前的藍圖（還沒讀就讀）。挑不到投影是設定問題，重來也一樣：回覆主人怎麼修、回傳 null（不丟錯，才不會自動重來）。
  */
-async function blueprintOrReply(bot, reply) {
+async function blueprintOrReply(bot, reply, isActive = () => true) {
     if (state.blueprint) return state.blueprint;
     try {
-        return await reloadBlueprint('', { dimension: bot.game && bot.game.dimension });
+        return await reloadBlueprint('', { dimension: bot.game && bot.game.dimension, bot, isActive, say: reply });
     } catch (err) {
         console.log(`❌ [建築] 讀不到藍圖：${errorMessage(err)}`);
         reply(`❌ 讀不到藍圖，先停下：${errorMessage(err)}`);
@@ -254,7 +291,7 @@ async function blueprintOrReply(bot, reply) {
 async function runTest(bot, options, isActive, reply) {
     const { block, count } = options;
     const name = displayName(block);
-    const bp = await blueprintOrReply(bot, reply);
+    const bp = await blueprintOrReply(bot, reply, isActive);
     if (!bp) return;
     if (!bp.counts[block]) {
         reply(`藍圖 ${bp.file} 裡沒有${name}。`);
@@ -390,7 +427,7 @@ function takeNext(bot, pool) {
  * 被打死：這一輪中斷，重生後從 1 重新開始（材料掉了會再去拿、傳送後再確認安全模式）。
  */
 async function runBuild(bot, options, isActive, reply) {
-    const bp = await blueprintOrReply(bot, reply);
+    const bp = await blueprintOrReply(bot, reply, isActive);
     if (!bp) return;
     const { blocks, unsupported, absent } = resolveBuildBlocks(bp, options);
     const name = buildName(options, blocks);
