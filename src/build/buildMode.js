@@ -647,6 +647,7 @@ module.exports = {
     resolveBuildBlocks,
     inspect: (...args) => site.inspect(...args),
     describeInspect: (...args) => site.describeInspect(...args),
+    offsetText: (...args) => site.offsetText(...args),
     isAtSite: (...args) => site.isAtSite(...args),
     travelToSite: (...args) => site.travelToSite(...args),
     pauseAtSite: (...args) => site.pause(...args),

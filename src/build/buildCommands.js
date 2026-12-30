@@ -136,7 +136,7 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
     try {
         switch (sub.toLowerCase()) {
             case 'load': {
-                const bp = await buildMode.reloadBlueprint(rest.join(' '));
+                const bp = await buildMode.reloadBlueprint(rest.join(' '), { dimension: bot.game && bot.game.dimension });
                 say(`📐 ${describeBlueprint(bp)}`);
                 return;
             }
@@ -182,6 +182,7 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
                 const report = buildMode.inspect(view, bp);
                 console.log(`🔍 [建築] bp check：${buildMode.describeInspect(report)}`);
                 const { alignment, ratio, wrong } = report;
+                if (report.offset) say(`⚠️ ${buildMode.offsetText(report.offset)}`);
                 say(`🔍 全部方塊吻合 ${alignment.matched}/${alignment.checked}（${Math.round(ratio * 100)}%）${wrong > 0 ? `｜蓋錯 ${wrong} 格（BOT 不拆，bp wrong 看座標）` : ''}`);
                 for (const text of describeShortage(surveyShortage(view, bp))) say(text);
                 return;

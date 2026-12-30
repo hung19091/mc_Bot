@@ -1,7 +1,7 @@
 // 工地：判斷 BOT 在不在藍圖旁邊、傳送過去、到了先開領地安全模式，以及開工前的比對。
 const config = require('../../config');
 const { waitForCondition } = require('../core/utils');
-const { surveyNoteBlocks, surveyAlignment, describeNoteSurvey } = require('./survey');
+const { surveyNoteBlocks, surveyAlignment, describeNoteSurvey, surveyOffset, describeOffset } = require('./survey');
 const { surveyWrongBlocks, wrongHint } = require('./wrongBlocks');
 const safeMode = require('./safeMode'); // 用 safeMode.ensureSafeMode 呼叫，測試才換得掉
 const shard = require('../core/shard'); // 用 shard.currentShard 呼叫，測試才換得掉
@@ -86,12 +86,19 @@ function inspect(bot, bp) {
     const notes = surveyNoteBlocks(bot, bp);
     const ratio = alignment.checked > 0 ? alignment.matched / alignment.checked : 0;
     const wrong = surveyWrongBlocks(bot, bp).wrong.length;
-    return { alignment, ratio, notes, wrong };
+    const offset = surveyOffset(bot, bp);
+    return { alignment, ratio, notes, wrong, offset };
 }
 
-function describeInspect({ alignment, ratio, notes, wrong = 0 }) {
+/** 現場整個跟投影錯開時給主人的說明。 */
+function offsetText(offset) {
+    return `現場的建築看起來比 BOT 讀到的投影${describeOffset(offset)}（平移後漏斗、箱子這類方塊對上 ${offset.matched} 格，原位只有 ${offset.base} 格）。`
+        + 'Litematica 只在離開伺服器或換維度時才把投影位置存檔：在遊戲裡移動過投影的話，先換一次維度或重登，再 bp load';
+}
+
+function describeInspect({ alignment, ratio, notes, wrong = 0, offset = null }) {
     const hint = wrongHint(wrong);
-    return `全部方塊吻合 ${alignment.matched}/${alignment.checked}（${Math.round(ratio * 100)}%，沒載入 ${alignment.unloaded}）｜${hint ? `${hint}｜` : ''}${describeNoteSurvey(notes)}`;
+    return `${offset ? `⚠️ ${offsetText(offset)}｜` : ''}全部方塊吻合 ${alignment.matched}/${alignment.checked}（${Math.round(ratio * 100)}%，沒載入 ${alignment.unloaded}）｜${hint ? `${hint}｜` : ''}${describeNoteSurvey(notes)}`;
 }
 
 /**
@@ -116,6 +123,7 @@ async function arriveAtSite(bot, bp, isActive, { safeMode: checkSafeMode = true 
     console.log(`🔍 [建築] 開工前比對：${describeInspect(report)}`);
     // 現場已經有一定數量的方塊，吻合度卻很低：位置多半對錯了，不要亂放。
     // 只看現場有方塊的格子：還沒蓋的空氣也算進去的話，從空地蓋起、還沒過半的建築會被誤擋
+    if (report.offset) return { ok: false, reason: `${offsetText(report.offset)}。先不蓋` };
     const { matched, occupied } = report.alignment;
     const builtRatio = occupied > 0 ? matched / occupied : 0;
     if (matched >= SITE_CONFIG.minAlignmentSample && builtRatio < SITE_CONFIG.minAlignment) {
@@ -124,4 +132,4 @@ async function arriveAtSite(bot, bp, isActive, { safeMode: checkSafeMode = true 
     return { ok: true };
 }
 
-module.exports = { SITE_CONFIG, pause, distanceToSite, isAtSite, travelToSite, inspect, describeInspect, arriveAtSite };
+module.exports = { SITE_CONFIG, offsetText, pause, distanceToSite, isAtSite, travelToSite, inspect, describeInspect, arriveAtSite };

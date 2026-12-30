@@ -35,6 +35,65 @@ function surveyAlignment(bot, bp) {
     return { checked, matched, occupied, unloaded };
 }
 
+// 地形本來就到處都有的方塊：找整體錯位時不算（只看漏斗、箱子、中繼器這類現場不會剛好有的）
+const COMMON_BLOCKS = new Set([
+    'stone', 'cobblestone', 'dirt', 'grass_block', 'coarse_dirt', 'deepslate', 'cobbled_deepslate', 'tuff', 'granite', 'diorite',
+    'andesite', 'gravel', 'sand', 'sandstone', 'netherrack', 'end_stone', 'water', 'lava', 'bedrock', 'glass', 'short_grass', 'tall_grass'
+]);
+
+const OFFSET_CONFIG = {
+    rangeY: 8,          // 上下各試幾格
+    rangeXZ: 2,         // 東西、南北各試幾格
+    maxSample: 400,     // 藍圖很大時最多拿幾格來比（照順序平均取）
+    minMatched: 8,      // 平移後至少這麼多格對得上才算數
+    factor: 2           // 而且要比原位多一倍以上（再加 minMatched）
+};
+
+/**
+ * 現場的建築是不是整個跟藍圖錯開了（例如 Litematica 的投影存檔是舊的：在遊戲裡移動投影後還沒離開伺服器或換維度，
+ * 設定檔沒寫入，BOT 讀到舊位置）。只看不常見的方塊，試著把藍圖平移，平移後明顯對得比較多就回報差多少。
+ * @returns {{dx: number, dy: number, dz: number, matched: number, base: number}|null} 沒有錯開回傳 null
+ */
+function surveyOffset(bot, bp, options = {}) {
+    const settings = { ...OFFSET_CONFIG, ...options };
+    const all = [...bp.blocks.values()].filter((t) => !COMMON_BLOCKS.has(t.name));
+    if (all.length === 0) return null;
+    const step = Math.max(1, Math.ceil(all.length / settings.maxSample));
+    const sample = all.filter((_, i) => i % step === 0);
+    const count = (dx, dy, dz) => {
+        let n = 0;
+        for (const t of sample) {
+            const block = bot.blockAt(t.pos.offset(dx, dy, dz));
+            if (block && block.name === t.name) n += 1;
+        }
+        return n;
+    };
+    const base = count(0, 0, 0);
+    let best = null;
+    for (let dy = -settings.rangeY; dy <= settings.rangeY; dy++) {
+        for (let dx = -settings.rangeXZ; dx <= settings.rangeXZ; dx++) {
+            for (let dz = -settings.rangeXZ; dz <= settings.rangeXZ; dz++) {
+                if (dx === 0 && dy === 0 && dz === 0) continue;
+                const matched = count(dx, dy, dz);
+                if (!best || matched > best.matched || (matched === best.matched && Math.abs(dx) + Math.abs(dy) + Math.abs(dz) < Math.abs(best.dx) + Math.abs(best.dy) + Math.abs(best.dz))) {
+                    best = { dx, dy, dz, matched };
+                }
+            }
+        }
+    }
+    if (!best || best.matched < settings.minMatched || best.matched < base * settings.factor + settings.minMatched) return null;
+    return { ...best, base };
+}
+
+/** 錯位說成人話：「高 3 格、偏東 1 格」。 */
+function describeOffset({ dx, dy, dz }) {
+    const parts = [];
+    if (dy) parts.push(dy > 0 ? `高 ${dy} 格` : `低 ${-dy} 格`);
+    if (dx) parts.push(dx > 0 ? `偏東 ${dx} 格` : `偏西 ${-dx} 格`);
+    if (dz) parts.push(dz > 0 ? `偏南 ${dz} 格` : `偏北 ${-dz} 格`);
+    return parts.join('、');
+}
+
 /** pos 底下那格是空氣（還沒蓋）。 */
 function isAirBelow(bot, pos) {
     const below = bot.blockAt(pos.offset(0, -1, 0));
@@ -93,4 +152,4 @@ function describeNoteSurvey(s) {
         + `懸空（底下還沒蓋）${s.floating.length}、底下方塊不對 ${s.noBase.length}、樂器不對 ${s.wrongInstrument.length}、被別的方塊佔住 ${s.blocked.length}、沒載入 ${s.unloaded.length}`;
 }
 
-module.exports = { surveyAlignment, surveyNoteBlocks, describeNoteSurvey, worldProps, isAirBelow, INTERACTIVE_BLOCKS };
+module.exports = { surveyAlignment, surveyOffset, describeOffset, OFFSET_CONFIG, surveyNoteBlocks, describeNoteSurvey, worldProps, isAirBelow, INTERACTIVE_BLOCKS };
