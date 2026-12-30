@@ -37,6 +37,7 @@ const map = require('./sortMap');
 const corner = require('./corner');
 const { findSafeClickBlock, describeBlock } = require('../core/floorClick');
 const { withSafeMovements } = require('./safeWalk');
+const { acquireStorageLock } = require('./storageLock');
 const { SHULKER_SLOTS, isShulker, shulkerContents, isEmptyShulker, shulkerRoom, holdsOnly, describeItem, describeItems } = require('./shulker');
 
 const SORT_DEFAULTS = {
@@ -90,6 +91,8 @@ const SORT_TIMING = {
     tableSearchDistance: 8,    // 原木箱旁邊的工作台：離 BOT（站在門口）多遠內算數
     queueMaxRounds: 300,
     maxSignFixes: 10,          // 每趟收尾最多補貼幾個沒貼到的告示牌       // sortqueue 最多來回幾輪（防止卡在迴圈）
+    lockWaitMs: 10 * 60 * 1000, // 另一隻 BOT 在用地下倉儲時最多等多久（同一台電腦）
+    lockPollMs: 3000,
     denialWindowMs: 5000,      // 放方塊失敗前幾秒內伺服器說「沒有許可」就附在錯誤裡
     workSlots: 4               // 分類要空的背包格數（做箱子、告示牌的原木木板木棍，放儲物箱、告示牌、界伏盒）
 };
@@ -2024,15 +2027,24 @@ async function withTrip(bot, isActive, work, label = '存倉') {
             return last && Date.now() - last.at <= SORT_TIMING.denialWindowMs ? last.text : null;
         }
     };
+    // 同一台電腦另一隻 BOT 在用倉儲就等它用完（一起分類會把對方放在地上的界伏盒撿走、互相蓋掉倉儲清單）
+    const lock = await acquireStorageLock(ctx.file, {
+        owner: bot.username || '?', label, isActive, waitMs: SORT_TIMING.lockWaitMs, pollMs: SORT_TIMING.lockPollMs,
+        onWait: (holder) => console.log(`⏳ [分類] ${holder.owner || '另一隻 BOT'} 正在用地下倉儲（${holder.label || '?'}），等它用完再去`)
+    });
+    if (lock.cancelled) return { ok: false, reason: 'cancelled' };
+    if (lock.busy) return { ok: false, reason: `${lock.busy.owner || '另一隻 BOT'} 在用地下倉儲，等了 ${Math.round(SORT_TIMING.lockWaitMs / 60000)} 分鐘還沒用完` };
     try {
         ctx.map = map.loadMap(ctx.file);
     } catch (err) {
+        lock.release();
         return { ok: false, reason: errorMessage(err) };
     }
     if (typeof bot.on === 'function') bot.on('messagestr', onMessage);
     try {
         return await work(ctx);
     } finally {
+        lock.release();
         if (typeof bot.removeListener === 'function') bot.removeListener('messagestr', onMessage);
         try {
             writeLedger(ctx, ctx.tripLabel || label);
