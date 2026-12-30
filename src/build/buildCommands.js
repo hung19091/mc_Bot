@@ -9,7 +9,7 @@
 //                     沒寫方塊、或寫「全部」：藍圖裡 BOT 會放的全部；缺貨的材料先跳過、蓋其他的。
 //                     例：bp build、bp 全部、bp build 音階盒、bp 音階盒、bp build 石頭 玻璃
 //   bp status         目前進度
-//   bp ts [分流]      工地在第幾分流（bp 分流 也可以）：bp ts 37 設定、bp ts 這裡 用 BOT 現在的分流、bp ts 清除 改回照 SITE_COMMANDS、
+//   bp ts [分流]      工地在第幾分流（bp 分流 也可以）：bp ts 37 設定、bp ts 這裡（或 bp ts here）用 BOT 現在的分流、bp ts 清除 改回照 SITE_COMMANDS、
 //                     bp ts 看目前設定。存在 build-site.json，馬上生效、重開 BOT 還記得
 //   bp stop           停止建築模式（stop 也會停）
 const config = require('../../config');
@@ -23,7 +23,7 @@ const siteShard = require('./siteShard');
 const shard = require('../core/shard');
 
 const USAGE = 'bp 指令：bp load [關鍵字]（讀 Litematica 投影）、bp check（比對現場、列出還缺的材料，不動手）、bp wrong（蓋錯的座標）、bp test [方塊] [個數] [懸空]（只做一種方塊，沒寫是音階盒，例：bp test 沙子 1）、'
-    + 'bp build [方塊…]（全部蓋；沒寫或寫「全部」是 BOT 會放的全部，例：bp 全部、bp 音階盒、bp build 石頭 玻璃）、bp status（進度）、bp stop、bp ts [分流]（工地在第幾分流，例：bp ts 37、bp ts 這裡）';
+    + 'bp build [方塊…]（全部蓋；沒寫或寫「全部」是 BOT 會放的全部，例：bp 全部、bp 音階盒、bp build 石頭 玻璃）、bp status（進度）、bp stop、bp ts [分流]（工地在第幾分流，例：bp ts 37、bp ts here）';
 const MAX_TEST_COUNT = 64;
 
 const FLOATING_WORDS = ['懸空', 'air', 'float'];
@@ -102,7 +102,7 @@ function handleSiteShard(bot, word) {
         const saved = siteShard.savedShard();
         return saved
             ? `🧭 工地分流：${saved}（bp ts 設的）${configText}。改：bp ts 分流編號，改回設定檔：bp ts 清除`
-            : `🧭 工地分流：${fromConfig ? `${fromConfig}（照 SITE_COMMANDS）` : '沒設定，不切分流'}。改：bp ts 分流編號、bp ts 這裡`;
+            : `🧭 工地分流：${fromConfig ? `${fromConfig}（照 SITE_COMMANDS）` : '沒設定，不切分流'}。改：bp ts 分流編號、bp ts here`;
     }
     if (CLEAR_WORDS.includes(word.toLowerCase())) {
         const result = siteShard.setSiteShard(null);
