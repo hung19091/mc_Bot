@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>三格寬卸盒機</title>
+<meta name="claude:search" content="一台 Minecraft 紅石卸盒機的互動說明：三格寬、可以一片片並排，用北、中、南三排的橫切面一步一步播放盒子空了之後怎麼鎖漏斗、打掉空盒、擺下一盒。可以按上一步、下一步或自動播放，下面附上設計規則、跟單片材料站卸盒機的差別，以及整台全自動合成機（卸盒、合成、裝盒）怎麼接。類似紅石教學、機關原理圖解。">
+<style>
+:root{color-scheme:dark;--bg:#17181c;--panel:#22242a;--line:#34373f;--ink:#eceae4;--dim:#a9a69d;--red:#ff3b2f;--emerald:#2fbf71;--purple:#a77bd0}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4.4vw,48px);line-height:1.08;margin:0 0 10px;font-weight:800}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.15;margin:0 0 18px}
+h3{font-size:18px;margin:0 0 6px}
+p{margin:0 0 10px}
+.lead{color:var(--dim);max-width:62ch;margin-bottom:22px}
+.stage{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:clamp(16px,3vw,36px);align-items:start}
+@media(max-width:860px){.stage{grid-template-columns:minmax(0,1fr)}}
+figure{margin:0;background:#101114;border:1px solid var(--line);border-radius:14px;padding:10px}
+figure svg{display:block;width:100%;height:auto}
+figcaption{color:var(--dim);font-size:13px;padding:6px 6px 2px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:8px 16px;cursor:pointer}
+button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+button[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
+button:disabled{opacity:.4;cursor:default}
+.ctrl{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 10px}
+.dots{display:flex;gap:6px;flex-wrap:wrap}
+.dots button{min-width:44px;padding:8px 0}
+.num{color:var(--red);font-weight:800;font-size:14px}
+.step h3{font-size:clamp(20px,2.4vw,26px);line-height:1.2;margin:4px 0 10px}
+.step p{font-size:17px}
+.why{color:var(--dim);font-size:15px;border-top:1px solid var(--line);padding-top:10px;margin-top:12px}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
+.card p{color:var(--dim);margin:0}
+.card b{color:var(--ink)}
+.chain{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:15px}
+.chain span{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:6px 12px}
+.chain i{color:var(--red);font-style:normal;font-weight:800}
+.alt{background:#1d1f24}
+.faq{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px}
+.note{color:var(--dim);font-size:13px;margin-top:16px}
+kbd{border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:13px}
+.stack3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px}
+.big{font-size:clamp(28px,4vw,40px);font-weight:800;line-height:1.1;color:var(--ink)}
+.big small{font-size:15px;color:var(--dim);font-weight:400;display:block;margin-top:4px}
+</style>
+</head>
+<body>
+<section class="band">
+<div class="wrap">
+<h1>三格寬卸盒機：通電怎麼走</h1>
+<p class="lead">盒子裡的材料被漏斗抽光，它就先鎖住漏斗、打掉空盒、再擺下一盒。一片只有三格寬（北、中、南三排），一種材料一片，可以一直並排。下面三張是同一片的三排橫切面（從南邊看過去），紅色＝有電，黃框＝這一步在動的方塊。</p>
+<div class="stage">
+<figure>
+<svg id="pic" viewBox="0 0 494 862" role="img" aria-label="卸盒機北排、中排、南排三張橫切面，顯示目前步驟哪些方塊有電、哪些活塞伸出"></svg>
+<figcaption>由上到下：北排、中排（主平面）、南排。三排疊在一起就是一片；下一片的北排緊貼這片的南排。</figcaption>
+</figure>
+<div>
+<div class="tabs" role="group" aria-label="情境">
+<button id="tab-cycle" aria-pressed="true">換盒循環</button>
+<button id="tab-start" aria-pressed="false">按鈕放第一盒</button>
+</div>
+<div class="step" aria-live="polite">
+<div class="num" id="num"></div>
+<h3 id="title"></h3>
+<p id="text"></p>
+<p class="why" id="why"></p>
+</div>
+<div class="ctrl">
+<button id="prev">上一步</button>
+<button id="next">下一步</button>
+<button id="play" aria-pressed="false">自動播放</button>
+</div>
+<div class="dots" id="dots"></div>
+<p class="note">鍵盤可用 <kbd>←</kbd> <kbd>→</kbd> 切換步驟。</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band alt">
+<div class="wrap">
+<h2>看懂它要 4 個規則</h2>
+<div class="rules">
+<div class="card"><h3>盒子下面的漏斗會吸走空盒</h3><p>活塞推界伏盒，盒子直接變成掉落物，往推的方向飛、落在比較器上，被比較器下面的漏斗收走。但<b>盒子正下方的抽料漏斗也吸得到它</b>（已實測）。所以盒子一空就要先<b>鎖住抽料漏斗</b>，換下一盒才解鎖。</p></div>
+<div class="card"><h3>拉回偵測器：只在「變空」時發脈衝</h3><p>偵測器被活塞移動會發一次脈衝。黏性活塞在盒子有東西時把偵測器推開，盒子空了才拉回原位；<b>偵測器只在原位時屁股對著觸發線</b>。所以放下新盒時偵測器被推開，也只會打在沒接東西的方塊上。這招學自材料站卸盒機。</p></div>
+<div class="card"><h3>沒有紅石粉也能把電往下送</h3><p>中繼器只能前後走、不能往下。這台用<b>黏性活塞推紅石磚</b>：盒子有東西時把紅石磚推到下面，空了拉回上面，紅石磚一回來，旁邊的中繼器就有電、鎖住漏斗。活塞正面那顆紅石磚不會讓活塞自己通電。</p></div>
+<div class="card"><h3>強充能只走一格</h3><p>中繼器、比較器、偵測器打進實心方塊，那塊被強充能，<b>貼著它的機件</b>（活塞、發射器、漏斗）會動作或被鎖，但不會傳給旁邊的實心方塊。北排那塊石頭就是這樣隔著一格觸發中排的活塞。</p></div>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>為什麼是三格寬</h2>
+<p class="lead">片和片緊貼著排，同位置的方塊就貼在一起。能不能做窄，取決於訊號能不能只在自己片裡走。</p>
+<div class="stack3">
+<div class="card"><div class="big">1 格寬<small>做不出來</small></div><p>不能放紅石粉（會跟隔壁連起來），中繼器只能前後走。比較器在盒子東邊、活塞在西邊、漏斗在下面，「盒子空了」的訊號要繞到另一邊又要往下，鎖漏斗、觸發活塞、觸發發射器、材料出口四條線搶同一小塊空間。</p></div>
+<div class="card"><div class="big">2 格寬<small>一樣做不出來</small></div><p>兩格之間要傳訊號，只能用朝側邊的中繼器或偵測器，但它們的前面或後面一定落在隔壁片；用帶電方塊去觸發另一格的元件，也會連隔壁片同位置的元件一起觸發。</p></div>
+<div class="card"><div class="big">3 格寬<small>可以</small></div><p>中間那排兩側都是自己片的格子：放一個<b>南北向的中繼器</b>，北進南出，前後都在自己片裡。這台就靠中排 x1 那一顆，把觸發訊號從北排送到南排的發射器。</p></div>
+</div>
+<p class="note">跟單片材料站卸盒機的根本差別：材料站的盒子是給玩家開的，盒子下面是發射器；這台要自動抽料，盒子下面一定是漏斗，於是多了「抽料漏斗要上鎖」這件事，所有線路才擠不進一格。</p>
+</div>
+</section>
+
+<section class="band alt">
+<div class="wrap">
+<h2>一句話：把「盒子空了」送到三個地方</h2>
+<div class="chain">
+<span>盒子空了</span><i>→</i><span>比較器熄</span><i>→</i><span>紅石磚回來，鎖抽料漏斗</span><i>→</i><span>偵測器被拉回，發脈衝</span><i>→</i><span>北排送到活塞，打掉空盒</span><i>→</i><span>繞到南排，晚一點觸發發射器</span><i>→</i><span>擺下一盒、解鎖</span>
+</div>
+<p class="lead" style="margin-top:16px">鎖漏斗約 4 遊戲刻就完成，活塞約 12 遊戲刻才推，發射器再晚 14 遊戲刻才射。先鎖、再打、最後擺，順序靠中繼器的延遲排好。</p>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>整台全自動合成機怎麼接</h2>
+<p class="lead">卸盒機是上層。中間換成哪一台合成機，就做哪一種東西；下層的裝盒機把成品裝進界伏盒。發射器版和音階盒版都已實測成功。</p>
+<div class="chain">
+<span>上層：卸盒機，一種材料一片</span><i>→</i><span>漏斗線送進材料箱</span><i>→</i><span>中間：合成機（換產品只換這台）</span><i>→</i><span>成品箱往下</span><i>→</i><span>下層：裝盒機</span>
+</div>
+<div class="faq" style="margin-top:18px">
+<div class="card"><h3>裝盒機怎麼知道盒子滿了</h3><p>比較器改成<b>減法模式</b>，側邊接固定 14 的訊號（紅石磚旁邊兩格紅石粉：15 → 14）。盒子讀數最高 15，只有 27 格都裝到堆疊上限才是 15，扣掉 14 才有輸出。64 個一疊、16 個一疊、不能疊的成品都適用。</p></div>
+<div class="card"><h3>中間的合成機有什麼限制</h3><p>一台合成器最多接 <b>4 種材料</b>（正面出成品、正下方不能放漏斗）。材料都能疊時，九格先塞滿、邊補邊做就好；有<b>不能疊的材料</b>（像做發射器的弓），合成前要先鎖住其他材料的漏斗，等九格都滿才放行。速度看用量最多的那種材料：一個漏斗 8 遊戲刻送 1 個。</p></div>
+<div class="card"><h3>體積</h3><p>一片卸盒機 3 寬 × 9 長 × 6 高（不含出料漏斗）。發射器版四片並排，整台 22×17×13；音階盒版兩片，整台 18×15×10。</p></div>
+</div>
+</div>
+</section>
+
+<section class="band alt">
+<div class="wrap">
+<h2>常見問題</h2>
+<div class="faq">
+<div class="card"><h3>剛蓋好要做什麼？</h3><p>把裝滿材料的界伏盒放進南排最上面的箱子（一盒只裝一種），按一下<b>發射器東面的按鈕</b>擺出第一盒。之後每空一盒會自己換下一盒。箱子用完再補時，要再按一次。</p></div>
+<div class="card"><h3>可以混裝嗎？</h3><p>不行。卸盒機不分辨盒子裡是什麼，盒裡的東西全部送進這片的材料線。混裝會把別的材料送進錯的材料箱。</p></div>
+<div class="card"><h3>空盒去哪？</h3><p>三排的 x5 第 3 層都是往南的漏斗，串成一條穿過所有片的空盒線，最後一片外面接一個箱子，全部的空盒都收在那裡。空盒可以拿去裝盒機當裝成品用的空盒。</p></div>
+<div class="card"><h3>放下新盒時，偵測器也被推動了，為什麼不會打掉新盒？</h3><p>偵測器被推開後，屁股對著北排 x9 那塊石頭，那塊石頭旁邊沒接任何東西。只有被<b>拉回 x8</b> 時，屁股才對著北排的觸發線。</p></div>
+<div class="card"><h3>隔壁那片會被觸發嗎？</h3><p>不會。這片的南排緊貼下一片的北排，每個貼在一起的位置都檢查過：南排只有中繼器、發射器、按鈕和普通方塊，北排對應的位置也都不會被觸發。發射器被中繼器打到時，隔壁北排那格剛好是中繼器，中繼器只從屁股收電，不受影響。</p></div>
+<div class="card"><h3>為什麼盒子空了要先鎖漏斗、不能只在破盒那一下鎖？</h3><p>掉落物可能留在盒子原來的位置好幾刻，短脈衝鎖完漏斗又打開，就會被吸進材料線。這台在盒子空的整段時間都鎖著，直到下一盒擺好、比較器重新亮起才解鎖。</p></div>
+<div class="card"><h3>剛貼上就有中繼器掉下來？</h3><p>中繼器、比較器底下一定要有方塊。早期測試版漏了中排 x5 第 2 層那顆中繼器的墊腳石，貼上後第一次方塊更新就掉了，漏斗鎖不住，空盒跑進材料線。現在的藍圖已補上。</p></div>
+<div class="card"><h3>為什麼發射器朝北？</h3><p>盒子在中排，發射器在南排緊貼盒子，朝北把盒子放進中排。盒子正上方沒有放東西，所以活塞頭頂那格（半連接檢查的格子）附近沒有電源，不會誤動作。</p></div>
+</div>
+<p class="note">以上是 Java 版規則（1.21.11 實測）；基岩版沒有半連接，有些細節不同。</p>
+</div>
+</section>
+
+<script>
+{
+const S = 42, L0 = 64, GAP = 30, ROWS = [6, 5, 4, 3, 2, 1];
+const PH = ROWS.length * S;
+const planes = ['北排', '中排', '南排'];
+const py = (k) => 10 + k * (PH + GAP);
+const cx = (x) => L0 + x * S;
+const cy = (k, y) => py(k) + (6 - y) * S;
+
+const steps = {
+  cycle: [
+    { t: '待機：盒子裡還有東西', d: '中排的抽料漏斗正從盒子把材料往下抽，往西送出去。比較器讀到盒子有東西，強充能東邊的 Bk；Bk 讓下面的黏性活塞把紅石磚壓在最下面、東邊的黏性活塞把偵測器推到 x9。',
+      w: '比較器從西邊讀盒子，訊號從東邊出去。', s: { box: 'full', cmp: 1, bk: 1, spd: 1, spa: 1 }, hot: ['h1', 'cmp'] },
+    { t: '盒子被抽空', d: '材料抽完，比較器讀不到東西就熄掉，Bk 跟著沒電，兩顆黏性活塞都失去電源。', w: '這是整串反應的起點。', s: { box: 'empty', spd: 1, spa: 1 }, hot: ['box', 'cmp'] },
+    { t: '紅石磚回來，鎖住抽料漏斗', d: '下面的黏性活塞縮回，把紅石磚拉回第 2 層。紅石磚旁邊的中繼器有電，強充能抽料漏斗下面那塊石頭 L，漏斗被鎖住。之後盒子打掉、掉落物落下來，漏斗也吸不到。',
+      w: '規則 1、3：先鎖漏斗，再打盒子。這一步約 4 遊戲刻。', s: { box: 'empty', rep: 1, lock: 1 }, hot: ['rb', 'lockrep', 'L'] },
+    { t: '偵測器被拉回，發出脈衝', d: '東邊的黏性活塞同時縮回，把偵測器拉回 x8。偵測器被移動就發一個短脈衝，屁股朝北，強充能北排 x8 的石頭 Q。',
+      w: '規則 2：只有拉回時屁股才對著 Q。', s: { box: 'empty', rep: 1, lock: 1, oaP: 1, q: 1 }, hot: ['oa', 'q'] },
+    { t: '北排把脈衝送到活塞，打掉空盒', d: '脈衝沿北排的中繼器往西走，強充能北排 x3 的石頭。那塊石頭貼著中排的活塞，活塞往東推，空盒被推到直接打掉，往東飛、落在比較器上，被下面的空盒線漏斗收走。',
+      w: '規則 4：強充能的石頭帶動隔一排、貼著它的活塞。', s: { box: 'broken', rep: 1, lock: 1, nrow: 1, n3: 1, pi: 1, drop: 1 }, hot: ['pi', 'n3', 'box', 'hbox'] },
+    { t: '繞到南排，晚一點觸發發射器', d: '北排 x3 的石頭再往西經過 x2 的中繼器到 x1，中排 x1 那顆南北向中繼器把訊號送到南排，南排的兩顆中繼器（後面那顆調到 4 檔）往東打進發射器。這時活塞早就縮回了。',
+      w: '中排的南北向中繼器北進南出，前後都在自己片裡，三格寬才放得下它。', s: { box: 'none', rep: 1, lock: 1, n1: 1, mrep: 1, srow: 1, d: 1 }, hot: ['mrep', 'd'] },
+    { t: '發射器擺出新盒', d: '發射器朝北，把南排箱子送下來的下一個界伏盒直接放成方塊，就在舊盒的位置。', w: '發射器射出界伏盒會直接放成方塊。', s: { box: 'new', rep: 1, lock: 1, d: 1 }, hot: ['d', 'box'] },
+    { t: '回到待機、解鎖', d: '比較器讀到新盒子亮起，Bk 有電：下面的黏性活塞再把紅石磚推下去，漏斗解鎖開始抽料；東邊的黏性活塞把偵測器推到 x9，偵測器發的脈衝打在北排 x9 那塊沒接東西的石頭上，什麼都不會發生。',
+      w: '回到第 1 步，一盒接一盒。', s: { box: 'full', cmp: 1, bk: 1, spd: 1, spa: 1, oaP2: 1 }, hot: ['cmp', 'spd', 'spa', 'oa'] }
+  ],
+  start: [
+    { t: '一開始：還沒有盒子', d: '盒子的位置是空的，比較器沒訊號，兩顆黏性活塞縮著，抽料漏斗被鎖住。換盒要靠偵測器被拉回，現在什麼都不會動。', w: '把裝滿材料的界伏盒放進南排最上面的箱子，漏斗會送進發射器。', s: { box: 'none', rep: 1, lock: 1 }, hot: ['box'] },
+    { t: '按下發射器東面的按鈕', d: '按鈕直接觸發發射器，擺出第一盒。', w: '盒子還有東西時按按鈕沒用：前面被盒子擋住，發射器什麼都不做，也不會把盒子噴出來。', s: { box: 'new', rep: 1, lock: 1, btn: 1, d: 1 }, hot: ['btn', 'd'] },
+    { t: '開始運轉', d: '比較器讀到盒子有東西，Bk 有電，紅石磚被推下去，漏斗解鎖開始抽料。接下來跟「換盒循環」一樣。', w: '之後每空一盒會自己換，箱子用完再補時才要再按。', s: { box: 'full', cmp: 1, bk: 1, spd: 1, spa: 1 }, hot: ['cmp', 'h1'] }
+  ]
+};
+
+const state = { sc: 'cycle', i: 0 };
+let timer = null;
+const $ = (id) => document.getElementById(id);
+const rect = (x, y, w, h, fill, extra = '') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="${fill}" ${extra}/>`;
+
+function cell(k, x, y, fill, text, { on = 0, hot = 0, dashed = 0 } = {}) {
+  const X = cx(x) + 2, Y = cy(k, y) + 2, W = S - 4;
+  let g = dashed ? rect(X + 3, Y + 3, W - 6, W - 6, 'none', `stroke="${fill}" stroke-width="2" stroke-dasharray="4 3"`)
+    : rect(X, Y, W, W, fill, 'stroke="#000" stroke-opacity=".35"') + rect(X, Y, W, 6, '#fff', 'opacity=".12"');
+  if (on) g += rect(X, Y, W, W, '#ff3b2f', 'opacity=".38"') + rect(X, Y, W, W, 'none', 'stroke="#ff3b2f" stroke-width="3"');
+  if (hot) g += rect(X - 3, Y - 3, W + 6, W + 6, 'none', 'stroke="#ffd23f" stroke-width="3" stroke-dasharray="7 4"');
+  return g + text.split('\n').map((t, i, a) => `<text x="${X + W / 2}" y="${Y + W / 2 + 4 + (i - (a.length - 1) / 2) * 12}" text-anchor="middle" class="lb">${t}</text>`).join('');
+}
+
+const STONE = '#77767a', HOP = '#4b4b52', REP = '#b9b9b4', PIST = '#8a8a86', OBS = '#5b5b5b', BOX = '#9b6fc4', CHEST = '#9c6a32';
+
+function draw() {
+  const st = steps[state.sc][state.i], s = st.s, h = (key) => st.hot.includes(key) ? 1 : 0;
+  let g = '';
+  planes.forEach((name, k) => {
+    g += `<text x="8" y="${py(k) + PH / 2}" class="pl">${name}</text>`;
+    for (const y of ROWS) for (let x = 0; x <= 9; x++) g += `<rect x="${cx(x)}" y="${cy(k, y)}" width="${S}" height="${S}" fill="none" stroke="#2b2d33"/>`;
+    for (let x = 0; x <= 9; x++) g += `<text x="${cx(x) + S / 2}" y="${py(k) + PH + 14}" text-anchor="middle" class="ax">x${x}</text>`;
+  });
+  // 北排 (k=0)
+  g += cell(0, 8, 4, STONE, 'Q', { on: s.q, hot: h('q') }) + cell(0, 9, 4, STONE, '石', { on: s.oaP2 });
+  for (const x of [7, 6, 5, 4]) g += cell(0, x, 4, REP, '←中繼', { on: s.nrow });
+  for (const x of [7, 6, 4]) g += cell(0, x, 3, STONE, '');
+  g += cell(0, 5, 3, HOP, '空盒線', { hot: h('hbox') });
+  g += cell(0, 3, 4, STONE, '石→活塞', { on: s.n3, hot: h('n3') }) + cell(0, 2, 4, REP, '←中繼', { on: s.n1 }) + cell(0, 2, 3, STONE, '') + cell(0, 1, 4, STONE, '石', { on: s.n1 });
+  // 中排 (k=1)
+  for (const x of [0, 1, 2, 3]) g += cell(1, x, 3, HOP, '漏斗←');
+  g += cell(1, 4, 3, HOP, '抽料\n漏斗', { on: s.lock, hot: h('h1') }) + cell(1, 4, 2, STONE, 'L', { on: s.lock, hot: h('L') });
+  g += cell(1, 5, 1, STONE, '') + cell(1, 5, 2, REP, '←中繼', { on: s.rep, hot: h('lockrep') });
+  g += cell(1, 3, 4, PIST, '活塞\n→', { hot: h('pi') });
+  if (s.pi) g += rect(cx(4) + 4, cy(1, 4) + S / 2 - 6, S - 10, 12, '#c8a46a');
+  if (s.box === 'full' || s.box === 'empty' || s.box === 'new') g += cell(1, 4, 4, BOX, s.box === 'empty' ? '盒(空)' : (s.box === 'new' ? '新盒' : '盒'), { hot: h('box') });
+  else if (s.box === 'broken') g += cell(1, 4, 4, BOX, '打掉', { dashed: 1, hot: h('box') });
+  else g += cell(1, 4, 4, '#555', '空位', { dashed: 1, hot: h('box') });
+  if (s.drop) g += rect(cx(5) + S / 2 - 8, cy(1, 4) + 6, 16, 16, BOX);
+  g += cell(1, 5, 4, REP, '比較器', { on: s.cmp, hot: h('cmp') }) + cell(1, 6, 4, STONE, 'Bk', { on: s.bk });
+  g += cell(1, 5, 3, HOP, '空盒線', { hot: h('hbox') });
+  g += cell(1, 6, 3, PIST, '黏活塞\n↓', { hot: h('spd') });
+  g += s.spd ? cell(1, 6, 2, '#c8a46a', '活塞頭') + cell(1, 6, 1, '#c0392b', '紅石磚', { hot: h('rb') }) : cell(1, 6, 2, '#c0392b', '紅石磚', { hot: h('rb') });
+  g += cell(1, 7, 4, PIST, '黏活塞\n→', { hot: h('spa') });
+  g += s.spa ? cell(1, 8, 4, '#79c25a', '活塞頭') + cell(1, 9, 4, OBS, '偵測器', { hot: h('oa') }) : cell(1, 8, 4, OBS, '偵測器', { on: s.oaP, hot: h('oa') });
+  g += cell(1, 1, 4, REP, '南北\n中繼', { on: s.mrep, hot: h('mrep') });
+  // 南排 (k=2)
+  g += cell(2, 8, 4, STONE, '') + cell(2, 9, 4, STONE, '');
+  g += cell(2, 1, 4, STONE, '石', { on: s.mrep }) + cell(2, 2, 4, REP, '中繼→', { on: s.srow }) + cell(2, 3, 4, REP, '中繼→\n4檔', { on: s.srow });
+  g += cell(2, 2, 3, STONE, '') + cell(2, 3, 3, STONE, '') + cell(2, 4, 3, STONE, '');
+  g += cell(2, 4, 4, '#77767a', '發射器\n朝北', { on: s.d, hot: h('d') }) + cell(2, 4, 5, HOP, '漏斗↓') + cell(2, 4, 6, CHEST, '進盒箱');
+  g += cell(2, 5, 4, '#cdb57c', '按鈕', { on: s.btn, hot: h('btn') }) + cell(2, 5, 3, HOP, '空盒線', { hot: h('hbox') });
+  $('pic').innerHTML = `<style>.lb{font:600 11px "Noto Sans TC","Microsoft JhengHei",sans-serif;fill:#fff;paint-order:stroke;stroke:#000;stroke-width:3px}.ax{font:11px sans-serif;fill:#8d8a82}.pl{font:700 14px "Noto Sans TC","Microsoft JhengHei",sans-serif;fill:#eceae4}</style>${g}`;
+  const list = steps[state.sc];
+  $('num').textContent = `第 ${state.i + 1} / ${list.length} 步`;
+  $('title').textContent = st.t;
+  $('text').textContent = st.d;
+  $('why').textContent = st.w;
+  $('prev').disabled = state.i === 0;
+  $('next').disabled = state.i === list.length - 1 && state.sc === 'start';
+  $('dots').innerHTML = list.map((_, k) => `<button data-k="${k}" aria-pressed="${k === state.i}" aria-label="第 ${k + 1} 步">${k + 1}</button>`).join('');
+  $('tab-cycle').setAttribute('aria-pressed', state.sc === 'cycle');
+  $('tab-start').setAttribute('aria-pressed', state.sc === 'start');
+  window.claude?.hot?.snapshot?.(() => ({ ...state }));
+}
+
+function go(i) {
+  const n = steps[state.sc].length;
+  state.i = state.sc === 'cycle' ? (i + n) % n : Math.max(0, Math.min(n - 1, i));
+  draw();
+}
+function stop() { clearInterval(timer); timer = null; $('play').setAttribute('aria-pressed', 'false'); $('play').textContent = '自動播放'; }
+function setScene(sc) { stop(); state.sc = sc; state.i = 0; draw(); }
+
+$('prev').addEventListener('click', () => { stop(); go(state.i - 1); });
+$('next').addEventListener('click', () => { stop(); go(state.i + 1); });
+$('play').addEventListener('click', () => {
+  if (timer) return stop();
+  $('play').setAttribute('aria-pressed', 'true'); $('play').textContent = '暫停';
+  timer = setInterval(() => {
+    if (state.sc === 'start' && state.i === steps.start.length - 1) return stop();
+    go(state.i + 1);
+  }, 3600);
+});
+$('dots').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { stop(); go(Number(b.dataset.k)); } });
+$('tab-cycle').addEventListener('click', () => setScene('cycle'));
+$('tab-start').addEventListener('click', () => setScene('start'));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowRight') { stop(); go(state.i + 1); }
+  if (e.key === 'ArrowLeft') { stop(); go(state.i - 1); }
+});
+
+const start = (d) => { if (d && steps[d.sc]) { state.sc = d.sc; state.i = Math.min(d.i | 0, steps[d.sc].length - 1); } draw(); };
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>
