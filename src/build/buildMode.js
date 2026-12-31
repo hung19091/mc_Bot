@@ -686,6 +686,7 @@ module.exports = {
     describeInspect: (...args) => site.describeInspect(...args),
     offsetText: (...args) => site.offsetText(...args),
     isAtSite: (...args) => site.isAtSite(...args),
+    isAtSiteForSure: (...args) => site.isAtSiteForSure(...args),
     travelToSite: (...args) => site.travelToSite(...args),
     pauseAtSite: (...args) => site.pause(...args),
     SITE_CONFIG: site.SITE_CONFIG,

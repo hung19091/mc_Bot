@@ -24,7 +24,8 @@ const ATTACHED_CONFIG = {
     lookTicks: 2,      // 轉向、蹲下後等幾個 tick，確定已經送給伺服器再放
     // 放好後要跟藍圖一樣的狀態（沒列的像 lit、powered、waterlogged 是遊戲自己算的，不比）
     stateKeys: ['facing', 'face', 'shape', 'orientation'],
-    signWaitMs: 500    // 告示牌放好後等一下再寫字（伺服器先開編輯畫面）
+    signWaitMs: 500,   // 告示牌放好後等一下再寫字（伺服器先開編輯畫面）
+    equipRetryMs: 400  // 換到手上後手上卻是空的（伺服器把點擊退回），等這麼久再換一次
 };
 
 const DIRECTIONS = {
@@ -179,7 +180,7 @@ async function placeAttached(bot, target) {
     const centerOf = (face) => new Vec3(0.5 + face.x * 0.5, 0.5 + face.y * 0.5, 0.5 + face.z * 0.5);
     let sneaking = false;
     try {
-        if (!bot.heldItem || bot.heldItem.name !== info.item) await bot.equip(item, 'hand');
+        if (!(await holdItem(bot, info.item))) return { ok: false, reason: `${info.item} 換不到手上（伺服器一直退回）` };
         if (mount.look || mount.pitch !== undefined) {
             const yaw = mount.look ? YAW[mount.look] : bot.entity.yaw;
             await bot.look(yaw, mount.pitch !== undefined ? mount.pitch : (mount.face === DIRECTIONS.down ? 0.5 : -0.5), true);
@@ -230,15 +231,32 @@ async function placeAttached(bot, target) {
 }
 
 /**
- * 告示牌放好後照藍圖寫字（藍圖沒字就不寫）。失敗不算放失敗，回傳 signProblem 給呼叫端附在說明裡。
+ * 把 name 拿到手上，確認真的拿著了。12/31 22:32 放完告示牌馬上放發射器，兩次都「must be holding an item to place」：
+ * 換手的點擊被伺服器退回、手上變空的。沒拿到就等一下再換一次。
+ * @returns {Promise<boolean>}
+ */
+async function holdItem(bot, name, tries = 3) {
+    for (let i = 0; i < tries; i++) {
+        if (bot.heldItem && bot.heldItem.name === name) return true;
+        const item = bot.inventory.items().find((it) => it.name === name);
+        if (!item) return false;
+        if (i > 0) await new Promise((resolve) => setTimeout(resolve, ATTACHED_CONFIG.equipRetryMs));
+        await bot.equip(item, 'hand');
+    }
+    return Boolean(bot.heldItem && bot.heldItem.name === name);
+}
+
+/**
+ * 告示牌放好後照藍圖寫字。藍圖沒字也送一次空白：伺服器放下告示牌會開編輯畫面，不送的話畫面一直開著，
+ * 接著換手上的方塊會被退回（見 holdItem）。失敗不算放失敗，回傳 signProblem 給呼叫端附在說明裡。
  * @returns {Promise<{signProblem?: string}>}
  */
 async function writeSign(bot, target) {
     const info = attachedInfo(target.name);
-    if (!info || !info.sign || !target.text) return {};
+    if (!info || !info.sign || typeof bot.updateSign !== 'function') return {};
     try {
         await new Promise((resolve) => setTimeout(resolve, ATTACHED_CONFIG.signWaitMs));
-        bot.updateSign(bot.blockAt(target.pos), target.text.slice(0, 4).map((line) => String(line).slice(0, 45)).join('\n')); // mineflayer 一行最多 45 字，超過會丟錯誤事件
+        bot.updateSign(bot.blockAt(target.pos), (target.text || ['', '', '', '']).slice(0, 4).map((line) => String(line).slice(0, 45)).join('\n')); // mineflayer 一行最多 45 字，超過會丟錯誤事件
         return {};
     } catch (err) {
         return { signProblem: `字沒寫上去：${errorMessage(err)}` };

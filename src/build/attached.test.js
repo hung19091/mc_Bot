@@ -324,3 +324,27 @@ test('牆上的告示牌：點撐它的方塊（蹲著）放好，照藍圖寫�
         bot.close();
     }
 });
+
+test('放東西前確認手上真的拿著：換手被伺服器退回就再換一次；告示牌沒字也送空白關掉編輯畫面', async () => {
+    const config = { ...attached.ATTACHED_CONFIG };
+    Object.assign(attached.ATTACHED_CONFIG, { placeWaitMs: 30, signWaitMs: 1, equipRetryMs: 1 });
+    const pos = new Vec3(0, 1, 0);
+    const bot = fakeBot({ '0,1,1': state('chest', { facing: 'north' }, 'block') }, [{ name: 'dispenser', count: 1 }, { name: 'oak_sign', count: 1 }]);
+    let equips = 0;
+    bot.equip = async (item) => { equips += 1; bot.heldItem = equips === 1 ? null : item; }; // 第一次被退回
+    const signs = [];
+    bot.updateSign = (block, text) => signs.push(text);
+    bot._genericPlace = async (ref) => {
+        if (key(ref.position) === '0,1,1') bot.world[key(pos)] = state('oak_wall_sign', { facing: 'north' });
+        else bot.world['0,2,0'] = state('dispenser', { facing: 'north' }, 'block');
+    };
+    try {
+        assert.strictEqual((await attached.placeAttached(bot, { pos: new Vec3(0, 2, 0), name: 'dispenser', props: { facing: 'north' } })).ok, true);
+        assert.strictEqual(equips, 2);
+        assert.strictEqual((await attached.placeAttached(bot, { pos, name: 'oak_wall_sign', props: { facing: 'north' } })).ok, true);
+        assert.deepStrictEqual(signs, ['\n\n\n']);
+    } finally {
+        Object.assign(attached.ATTACHED_CONFIG, config);
+        bot.close();
+    }
+});

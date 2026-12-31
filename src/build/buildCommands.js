@@ -145,7 +145,7 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
             case '錯':
             case '蓋錯': {
                 const bp = buildMode.getBlueprint() || await buildMode.reloadBlueprint('', { dimension: bot.game && bot.game.dimension, bot, isActive: () => !buildMode.isBuildRunning(), say, beforeTravel: stopOtherModes });
-                if (!buildMode.isAtSite(bot, bp)) {
+                if (!(await buildMode.isAtSiteForSure(bot, bp, () => !buildMode.isBuildRunning()))) {
                     const where = `我在 ${bot.game.dimension}，離藍圖 ${Math.round(buildMode.distanceToSite(bot, bp))} 格（藍圖在 ${bp.dimension}）`;
                     // 建築模式在跑（例如在材料站）：不插手，等它回工地
                     if (buildMode.isBuildRunning()) {

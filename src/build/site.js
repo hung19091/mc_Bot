@@ -11,7 +11,8 @@ const SITE_CONFIG = {
     siteMaxDistance: 160,     // BOT 離藍圖範圍這麼近（同維度）就算已經在工地
     chunkWaitMs: 4000,        // 到工地後等區塊載入
     minAlignment: 0.5,        // 現場已有的方塊，吻合比例低於這個就不蓋（位置可能對錯了）
-    minAlignmentSample: 20    // 現場至少有這麼多格對的才看吻合比例（全新空地不擋）
+    minAlignmentSample: 20,   // 現場至少有這麼多格對的才看吻合比例（全新空地不擋）
+    shardWaitMs: 5000         // 設了工地分流、側邊欄卻讀不到分流（剛登入、在聽音樂盒換成別的側邊欄）：最多等這麼久
 };
 
 function pause(ms, isActive) {
@@ -31,6 +32,25 @@ function isAtSite(bot, bp) {
     return !wrongShard(bot);
 }
 
+/**
+ * 確定在工地：座標在工地附近，而且（設了工地分流的話）側邊欄讀得到、是工地那個分流。
+ * 讀不到分流就等一下；一直讀不到當作不確定（回傳 false，呼叫端照工地設定重新傳送一次）。
+ * 12/31 22:29：剛登入側邊欄還沒出來、22:30 在基地聽音樂盒側邊欄被換掉，BOT 都在 88 分流同座標的地底（全是石頭）
+ * 卻當成在工地，比對出 233 格「蓋錯」。
+ */
+async function isAtSiteForSure(bot, bp, isActive = () => true, timing = {}) {
+    if (!isAtSite(bot, bp)) return false;
+    const want = siteShard.siteShard();
+    if (!want) return true;
+    if (!bot.scoreboard) return !wrongShard(bot); // 沒有計分板功能（測試用的假 BOT）：照舊只看讀得到的
+    const waitMs = timing.shardWaitMs ?? SITE_CONFIG.shardWaitMs;
+    const since = Date.now();
+    while (shard.currentShard(bot) === null && isActive() && Date.now() - since < waitMs) await pause(250, isActive);
+    const now = shard.currentShard(bot);
+    if (now === null) console.log(`🧭 [建築] 側邊欄讀不到分流（等了 ${Math.round(waitMs / 1000)} 秒），不確定在不在 ${want} 分流，照工地設定重新傳送`);
+    return now === want;
+}
+
 /** 側邊欄看得到分流、而且不是工地那個分流（同一個座標在別的分流不算在工地）；讀不到或沒設定工地分流不算錯。 */
 function wrongShard(bot) {
     const want = siteShard.siteShard();
@@ -45,7 +65,8 @@ function wrongShard(bot) {
  * 側邊欄讀不到才照舊送出後等 wait 秒。
  */
 async function travelToSite(bot, bp, isActive) {
-    if (isAtSite(bot, bp)) return { ok: true, traveled: false };
+    if (await isAtSiteForSure(bot, bp, isActive)) return { ok: true, traveled: false };
+    if (!isActive()) return { ok: false, reason: '已停止' };
     const commands = siteShard.siteCommands();
     if (commands.length === 0) {
         return { ok: false, reason: `我不在藍圖附近（要在 ${bp.dimension}），config.js 的 BUILD.SITE_COMMANDS 還沒設定，請先用 /tpahere 帶我過去` };
@@ -140,4 +161,4 @@ async function arriveAtSite(bot, bp, isActive, { safeMode: checkSafeMode = true 
     return { ok: true };
 }
 
-module.exports = { SITE_CONFIG, offsetText, pause, distanceToSite, isAtSite, travelToSite, runSiteCommands, inspect, describeInspect, arriveAtSite };
+module.exports = { SITE_CONFIG, offsetText, pause, distanceToSite, isAtSite, isAtSiteForSure, travelToSite, runSiteCommands, inspect, describeInspect, arriveAtSite };

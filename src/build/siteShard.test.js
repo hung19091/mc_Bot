@@ -103,3 +103,19 @@ test('bp ts：設定、這裡、清除、看目前、寫錯', withFile(() => {
     assert.match(handleSiteShard(bot, '清除'), /已清除/);
     assert.strictEqual(siteShard.siteShard(), 97);
 }));
+
+test('isAtSiteForSure：設了工地分流、側邊欄讀不到（剛登入、聽音樂盒）→ 等一下，還是讀不到就不算在工地', withFile(async () => {
+    siteShard.setSiteShard(37);
+    const bot = { entity: { position: new Vec3(5, 1, 5) }, game: { dimension: 'overworld' }, scoreboard: {} };
+    let now = null;
+    shard.currentShard = () => now;
+    assert.strictEqual(await site.isAtSiteForSure(bot, bp, () => true, { shardWaitMs: 50 }), false);
+    setTimeout(() => { now = 37; }, 30); // 等的時候側邊欄出來了
+    assert.strictEqual(await site.isAtSiteForSure(bot, bp, () => true, { shardWaitMs: 2000 }), true);
+    now = 88;
+    assert.strictEqual(await site.isAtSiteForSure(bot, bp, () => true, { shardWaitMs: 50 }), false);
+    siteShard.setSiteShard(null);
+    config.BUILD.SITE_COMMANDS = [{ cmd: '/homes HIRO' }];
+    now = null;
+    assert.strictEqual(await site.isAtSiteForSure(bot, bp, () => true, { shardWaitMs: 50 }), true); // 沒設工地分流：只看座標
+}));
