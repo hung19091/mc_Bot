@@ -684,6 +684,7 @@ module.exports = {
     resolveBuildBlocks,
     inspect: (...args) => site.inspect(...args),
     inspectFresh: (...args) => site.inspectFresh(...args),
+    refreshIfHidden: (...args) => site.refreshIfHidden(...args),
     describeInspect: (...args) => site.describeInspect(...args),
     offsetText: (...args) => site.offsetText(...args),
     isAtSite: (...args) => site.isAtSite(...args),

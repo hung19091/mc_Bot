@@ -130,15 +130,23 @@ function offsetText(offset) {
  * @param {(text: string) => void} [say] 要告訴主人的話
  */
 async function inspectFresh(bot, bp, isActive = () => true, say = () => { }) {
-    if (looksHidden(bot, bp) && siteShard.siteCommands().length > 0) {
-        const text = '現場的漏斗、中繼器、箱子這類方塊一個都沒對上、幾乎全是石頭，像是還沒收到真的方塊（剛登入常這樣），重新傳送一次再比對';
-        console.log(`🔄 [建築] ${text}`);
-        say(`🔄 ${text}`);
-        const sent = await runSiteCommands(bot, isActive);
-        if (!isActive()) return inspect(bot, bp);
-        if (sent.ok) await pause(SITE_CONFIG.chunkWaitMs, isActive);
-    }
+    await refreshIfHidden(bot, bp, isActive, say);
     return inspect(bot, bp);
+}
+
+/**
+ * 現場像是還沒收到真的方塊（全是石頭）就照工地設定重新傳送一次、等區塊載入（只試一次）。
+ * 1/1 01:20 分類完 /warp 回基地（工地正上方約 40 格）後 bp wrong、bp check：石頭全吻合、其他 131 格全是石頭。
+ * @returns {Promise<boolean>} 有沒有重新傳送
+ */
+async function refreshIfHidden(bot, bp, isActive = () => true, say = () => { }) {
+    if (!looksHidden(bot, bp) || siteShard.siteCommands().length === 0) return false;
+    const text = '現場的漏斗、中繼器、箱子這類方塊一個都沒對上、幾乎全是石頭，像是還沒收到真的方塊（剛登入、剛從遠處傳送過來常這樣），重新傳送一次再比對';
+    console.log(`🔄 [建築] ${text}`);
+    say(`🔄 ${text}`);
+    const sent = await runSiteCommands(bot, isActive);
+    if (isActive() && sent.ok) await pause(SITE_CONFIG.chunkWaitMs, isActive);
+    return true;
 }
 
 function describeInspect({ alignment, ratio, notes, wrong = 0, offset = null }) {
@@ -178,4 +186,4 @@ async function arriveAtSite(bot, bp, isActive, { safeMode: checkSafeMode = true 
     return { ok: true };
 }
 
-module.exports = { SITE_CONFIG, offsetText, pause, distanceToSite, isAtSite, isAtSiteForSure, travelToSite, runSiteCommands, inspect, inspectFresh, describeInspect, arriveAtSite };
+module.exports = { SITE_CONFIG, offsetText, pause, distanceToSite, isAtSite, isAtSiteForSure, travelToSite, runSiteCommands, inspect, inspectFresh, refreshIfHidden, describeInspect, arriveAtSite };

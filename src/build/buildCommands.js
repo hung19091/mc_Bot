@@ -175,12 +175,13 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
                     view = loaded.view;
                     if (loaded.unloaded > 0 && loaded.reason) say(`⚠️ 還有 ${loaded.unloaded} 格沒載入：${loaded.reason}，先比對看得到的`);
                 }
+                // 現場像是還沒收到真的方塊（全是石頭）就重新傳送一次再比（已經飛去載入、讀快照的不用）
+                if (view === bot) await buildMode.refreshIfHidden(bot, bp, () => !buildMode.isBuildRunning(), say);
                 if (sub.toLowerCase() !== 'check') {
                     say(reportWrongBlocks(view, bp).text);
                     return;
                 }
-                // 現場像是還沒收到真的方塊（全是石頭）就重新傳送一次再比（已經飛去載入、讀快照的不用）
-                const report = view === bot ? await buildMode.inspectFresh(bot, bp, () => !buildMode.isBuildRunning(), say) : buildMode.inspect(view, bp);
+                const report = buildMode.inspect(view, bp);
                 console.log(`🔍 [建築] bp check：${buildMode.describeInspect(report)}`);
                 const { alignment, ratio, wrong } = report;
                 if (report.offset) say(`⚠️ ${buildMode.offsetText(report.offset)}`);
