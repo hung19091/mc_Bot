@@ -34,3 +34,39 @@ test('surveyOffset：現場整個高 3 格 → 回報 dy=3；位置對的、空�
     assert.strictEqual(surveyOffset({ blockAt: () => ({ name: 'air' }) }, bp), null);       // 空地
     assert.strictEqual(surveyOffset({ blockAt: () => ({ name: 'stone' }) }, bp), null);     // 整片石頭（地形）不算
 });
+
+test('looksHidden：不常見的方塊一個都沒對上、幾乎全是石頭 → 像是還沒收到真的方塊；有對上的、空地都不算', () => {
+    const { looksHidden } = require('./survey');
+    const bp = blueprint(); // 20 格不常見的方塊（漏斗、中繼器、箱子）
+    assert.strictEqual(looksHidden({ blockAt: () => ({ name: 'stone' }) }, bp), true);
+    assert.strictEqual(looksHidden({ blockAt: () => ({ name: 'air' }) }, bp), false);
+    assert.strictEqual(looksHidden(world(bp, [0, 0, 0]), bp), false);
+});
+
+test('inspectFresh：像是還沒收到真的方塊就照工地設定重新傳送一次再比對', async () => {
+    const config = require('../../config');
+    const site = require('./site');
+    const shard = require('../core/shard');
+    const bp = blueprint();
+    let real = false;
+    const bot = { blockAt: (p) => (real ? world(bp, [0, 0, 0]).blockAt(p) : { name: 'stone' }), chat: (text) => { if (text.startsWith('/homes')) real = true; } };
+    const saved = { cmds: config.BUILD.SITE_COMMANDS, wait: site.SITE_CONFIG.chunkWaitMs, read: shard.currentShard, file: process.env.MC_BOT_BUILD_SITE_FILE };
+    config.BUILD.SITE_COMMANDS = [{ cmd: '/homes site', wait: 0.01 }];
+    site.SITE_CONFIG.chunkWaitMs = 1;
+    shard.currentShard = () => null;
+    process.env.MC_BOT_BUILD_SITE_FILE = require('path').join(require('os').tmpdir(), `inspect-fresh-${process.pid}.json`);
+    const says = [];
+    const origLog = console.log;
+    console.log = () => { };
+    try {
+        const report = await site.inspectFresh(bot, bp, () => true, (t) => says.push(t));
+        assert.strictEqual(report.alignment.matched, bp.blocks.size);
+        assert.match(says[0], /重新傳送一次/);
+    } finally {
+        console.log = origLog;
+        config.BUILD.SITE_COMMANDS = saved.cmds;
+        site.SITE_CONFIG.chunkWaitMs = saved.wait;
+        shard.currentShard = saved.read;
+        process.env.MC_BOT_BUILD_SITE_FILE = saved.file;
+    }
+});

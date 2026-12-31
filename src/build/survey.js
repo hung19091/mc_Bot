@@ -85,6 +85,29 @@ function surveyOffset(bot, bp, options = {}) {
     return { ...best, base };
 }
 
+// 剛登入時伺服器送來的地底方塊可能全是石頭（真的方塊傳送一次重新收區塊才看得到）
+const HIDDEN_AS = new Set(['stone', 'deepslate', 'tuff', 'dirt', 'netherrack', 'end_stone']);
+
+/**
+ * 現場看起來還沒收到真的方塊：藍圖裡漏斗、中繼器、箱子這類不常見的方塊一個都沒對上，而且八成以上現場是石頭。
+ * 12/31 22:29、22:30 重開 BOT 後兩次比對：石頭全吻合、其他 233 格全是「蓋錯」；用 /homes 傳送一次後吻合 423/541。
+ * @returns {boolean}
+ */
+function looksHidden(bot, bp, { minSample = 20, ratio = 0.8 } = {}) {
+    let checked = 0;
+    let matched = 0;
+    let asStone = 0;
+    for (const t of bp.blocks.values()) {
+        if (COMMON_BLOCKS.has(t.name)) continue;
+        const block = bot.blockAt(t.pos);
+        if (!block) continue;
+        checked += 1;
+        if (block.name === t.name) matched += 1;
+        else if (HIDDEN_AS.has(block.name)) asStone += 1;
+    }
+    return checked >= minSample && matched === 0 && asStone >= checked * ratio;
+}
+
 /** 錯位說成人話：「高 3 格、偏東 1 格」。 */
 function describeOffset({ dx, dy, dz }) {
     const parts = [];
@@ -152,4 +175,4 @@ function describeNoteSurvey(s) {
         + `懸空（底下還沒蓋）${s.floating.length}、底下方塊不對 ${s.noBase.length}、樂器不對 ${s.wrongInstrument.length}、被別的方塊佔住 ${s.blocked.length}、沒載入 ${s.unloaded.length}`;
 }
 
-module.exports = { surveyAlignment, surveyOffset, describeOffset, OFFSET_CONFIG, surveyNoteBlocks, describeNoteSurvey, worldProps, isAirBelow, INTERACTIVE_BLOCKS };
+module.exports = { surveyAlignment, surveyOffset, looksHidden, describeOffset, OFFSET_CONFIG, surveyNoteBlocks, describeNoteSurvey, worldProps, isAirBelow, INTERACTIVE_BLOCKS };

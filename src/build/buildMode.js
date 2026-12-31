@@ -683,6 +683,7 @@ module.exports = {
     allocateMaterials,
     resolveBuildBlocks,
     inspect: (...args) => site.inspect(...args),
+    inspectFresh: (...args) => site.inspectFresh(...args),
     describeInspect: (...args) => site.describeInspect(...args),
     offsetText: (...args) => site.offsetText(...args),
     isAtSite: (...args) => site.isAtSite(...args),

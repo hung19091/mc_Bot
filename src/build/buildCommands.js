@@ -179,7 +179,8 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
                     say(reportWrongBlocks(view, bp).text);
                     return;
                 }
-                const report = buildMode.inspect(view, bp);
+                // 現場像是還沒收到真的方塊（全是石頭）就重新傳送一次再比（已經飛去載入、讀快照的不用）
+                const report = view === bot ? await buildMode.inspectFresh(bot, bp, () => !buildMode.isBuildRunning(), say) : buildMode.inspect(view, bp);
                 console.log(`🔍 [建築] bp check：${buildMode.describeInspect(report)}`);
                 const { alignment, ratio, wrong } = report;
                 if (report.offset) say(`⚠️ ${buildMode.offsetText(report.offset)}`);

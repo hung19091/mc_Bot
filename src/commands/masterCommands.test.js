@@ -279,3 +279,12 @@ test('觀察者模式中下會換工作的指令：先停建築、切回來，�
         require('../core/utils').setMasterNotify(false);
     }
 });
+
+test('isPassiveCommand：bp check、bp wrong 會取消「建築結束後自動開始任務」；bp status、bp ts 不會', () => {
+    const { isPassiveCommand } = require('./masterCommands');
+    assert.strictEqual(isPassiveCommand({ command: 'bp', args: 'check' }), false);
+    assert.strictEqual(isPassiveCommand({ command: 'bp', args: 'wrong' }), false);
+    assert.strictEqual(isPassiveCommand({ command: 'bp', args: 'status' }), true);
+    assert.strictEqual(isPassiveCommand({ command: 'bp', args: 'ts here' }), true);
+    assert.strictEqual(isPassiveCommand({ command: 'here' }), true);
+});

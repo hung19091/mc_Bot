@@ -1,7 +1,7 @@
 // 工地：判斷 BOT 在不在藍圖旁邊、傳送過去、到了先開領地安全模式，以及開工前的比對。
 const config = require('../../config');
 const { waitForCondition } = require('../core/utils');
-const { surveyNoteBlocks, surveyAlignment, describeNoteSurvey, surveyOffset, describeOffset } = require('./survey');
+const { surveyNoteBlocks, surveyAlignment, describeNoteSurvey, surveyOffset, describeOffset, looksHidden } = require('./survey');
 const { surveyWrongBlocks, wrongHint } = require('./wrongBlocks');
 const safeMode = require('./safeMode'); // 用 safeMode.ensureSafeMode 呼叫，測試才換得掉
 const shard = require('../core/shard'); // 用 shard.currentShard 呼叫，測試才換得掉
@@ -125,6 +125,22 @@ function offsetText(offset) {
         + 'Litematica 只在離開伺服器或換維度時才把投影位置存檔：在遊戲裡移動過投影的話，先換一次維度或重登，再 bp load';
 }
 
+/**
+ * 比對前先看現場是不是還沒收到真的方塊（全是石頭）：是的話照工地設定重新傳送一次、等區塊載入再比（只重試一次）。
+ * @param {(text: string) => void} [say] 要告訴主人的話
+ */
+async function inspectFresh(bot, bp, isActive = () => true, say = () => { }) {
+    if (looksHidden(bot, bp) && siteShard.siteCommands().length > 0) {
+        const text = '現場的漏斗、中繼器、箱子這類方塊一個都沒對上、幾乎全是石頭，像是還沒收到真的方塊（剛登入常這樣），重新傳送一次再比對';
+        console.log(`🔄 [建築] ${text}`);
+        say(`🔄 ${text}`);
+        const sent = await runSiteCommands(bot, isActive);
+        if (!isActive()) return inspect(bot, bp);
+        if (sent.ok) await pause(SITE_CONFIG.chunkWaitMs, isActive);
+    }
+    return inspect(bot, bp);
+}
+
 function describeInspect({ alignment, ratio, notes, wrong = 0, offset = null }) {
     const hint = wrongHint(wrong);
     return `${offset ? `⚠️ ${offsetText(offset)}｜` : ''}全部方塊吻合 ${alignment.matched}/${alignment.checked}（${Math.round(ratio * 100)}%，沒載入 ${alignment.unloaded}）｜${hint ? `${hint}｜` : ''}${describeNoteSurvey(notes)}`;
@@ -148,7 +164,8 @@ async function arriveAtSite(bot, bp, isActive, { safeMode: checkSafeMode = true 
     await pause(SITE_CONFIG.chunkWaitMs, isActive);
     if (!isActive()) return { ok: false, reason: '已停止' };
 
-    const report = inspect(bot, bp);
+    const report = await inspectFresh(bot, bp, isActive);
+    if (!isActive()) return { ok: false, reason: '已停止' };
     console.log(`🔍 [建築] 開工前比對：${describeInspect(report)}`);
     // 現場已經有一定數量的方塊，吻合度卻很低：位置多半對錯了，不要亂放。
     // 只看現場有方塊的格子：還沒蓋的空氣也算進去的話，從空地蓋起、還沒過半的建築會被誤擋
@@ -161,4 +178,4 @@ async function arriveAtSite(bot, bp, isActive, { safeMode: checkSafeMode = true 
     return { ok: true };
 }
 
-module.exports = { SITE_CONFIG, offsetText, pause, distanceToSite, isAtSite, isAtSiteForSure, travelToSite, runSiteCommands, inspect, describeInspect, arriveAtSite };
+module.exports = { SITE_CONFIG, offsetText, pause, distanceToSite, isAtSite, isAtSiteForSure, travelToSite, runSiteCommands, inspect, inspectFresh, describeInspect, arriveAtSite };

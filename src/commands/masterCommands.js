@@ -545,7 +545,8 @@ function runPanelCommand(bot, text) {
 
 /** 只是查詢、設定，不會動到工作的指令（bp status／check／wrong 只是查詢）。 */
 function isPassiveCommand(parsed) {
-  return PASSIVE_COMMANDS.has(parsed.command) || (parsed.command === 'bp' && /^(status|check|wrong|錯|蓋錯)(\s|$)/i.test(String(parsed.args || '').trim()));
+  // bp check、bp wrong 不算：下了通常接著要蓋（12/31 22:30 建築結束後下 bp check，60 秒一到任務模式照樣開始、BOT 被 /warp 帶走）
+  return PASSIVE_COMMANDS.has(parsed.command) || (parsed.command === 'bp' && /^(status|ts|分流)(\s|$)/i.test(String(parsed.args || '').trim()));
 }
 
 /** 執行解析好的指令（私訊和控制台共用）。 */
@@ -706,4 +707,4 @@ function dispatchCommand(bot, parsed) {
   }
 }
 
-module.exports = { parseStorageTake, handleChatMessage, runPanelCommand, replyMaster, announceTaskReload, storeNow, payMaster, PAY_CONFIG, afterBuildEnded, cancelAfterBuild };
+module.exports = { parseStorageTake, handleChatMessage, runPanelCommand, replyMaster, announceTaskReload, storeNow, payMaster, PAY_CONFIG, afterBuildEnded, cancelAfterBuild, isPassiveCommand };
