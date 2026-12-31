@@ -271,3 +271,23 @@ test('挑投影：好幾個開著時選 BOT 現在所在維度的那個；同維
     assert.match(reason, /2 個投影開著/);
     assert.match(reason, /bp load 合成器\(音階盒\)/); // 告訴主人怎麼指定
 });
+
+test('告示牌的字：1.20 的 front_text（純文字或 JSON）、舊版 Text1～4；全空白當沒字', () => {
+    const { signLines } = require('./litematic');
+    assert.deepStrictEqual(signLines({ front_text: { messages: ['線', '{"text":"滿的","extra":[{"text":"界伏盒"}]}', '"放這裡"', ''] } }), ['線', '滿的界伏盒', '放這裡', '']);
+    assert.deepStrictEqual(signLines({ Text1: '{"text":"a"}', Text2: '""', Text3: '""', Text4: '""' }), ['a', '', '', '']);
+    assert.strictEqual(signLines({ front_text: { messages: ['""', '', '', ''] } }), null);
+    assert.strictEqual(signLines({ Items: [] }), null);
+});
+
+test('展開藍圖：活塞頭不列入（活塞伸出會自己出現）；告示牌帶上字', () => {
+    const palette = [{ name: 'air', props: {} }, { name: 'sticky_piston', props: { facing: 'south', extended: 'true' } },
+        { name: 'piston_head', props: { facing: 'south' } }, { name: 'oak_wall_sign', props: { facing: 'north' } }];
+    const cells = [1, 2, 3]; // x = 0 活塞、1 活塞頭、2 告示牌
+    const region = { name: 'R', position: { x: 0, y: 0, z: 0 }, size: { x: 3, y: 1, z: 1 }, palette, bits: 2, longs: toBigLongs(packValues(cells, 2)),
+        tiles: [{ x: 2, y: 0, z: 0, front_text: { messages: ['"甲"', '"乙"', '""', '""'] } }] };
+    const placement = { origin: [10, 20, 30], rotation: 'NONE', mirror: 'NONE', subs: [] };
+    const { blocks } = expandBlueprint({ regions: [region] }, placement);
+    assert.deepStrictEqual([...blocks.values()].map((b) => b.name), ['sticky_piston', 'oak_wall_sign']);
+    assert.deepStrictEqual(blocks.get('12,20,30').text, ['甲', '乙', '', '']);
+});

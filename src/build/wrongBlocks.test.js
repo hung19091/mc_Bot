@@ -125,7 +125,7 @@ test('surveyShortage：每種方塊還缺幾個（還沒蓋＋蓋錯），不限
         { pos: new Vec3(1, 0, 0), name: 'note_block' },  // 空氣 → 還沒蓋
         { pos: new Vec3(2, 0, 0), name: 'note_block' },  // 石頭 → 蓋錯
         { pos: new Vec3(3, 0, 0), name: 'note_block' },  // 對
-        { pos: new Vec3(4, 0, 0), name: 'oak_wall_sign' }, // BOT 不會放，還沒蓋
+        { pos: new Vec3(4, 0, 0), name: 'red_bed' }, // BOT 不會放，還沒蓋
         { pos: new Vec3(5, 0, 0), name: 'repeater', props: { facing: 'east' } }, // 方向不對：不用多拿材料
         { pos: new Vec3(6, 0, 0), name: 'glass' }        // 沒載入
     ]);
@@ -134,7 +134,7 @@ test('surveyShortage：每種方塊還缺幾個（還沒蓋＋蓋錯），不限
     assert.strictEqual(unloaded, 1);
     assert.deepStrictEqual(list, [
         { block: 'note_block', missing: 1, wrong: 1, buildable: true },
-        { block: 'oak_wall_sign', missing: 1, wrong: 0, buildable: false }
+        { block: 'red_bed', missing: 1, wrong: 0, buildable: false }
     ]);
 });
 
@@ -145,12 +145,12 @@ test('describeShortage：多的排前面、BOT 不會放的後面寫「要你蓋
     try {
         const list = [
             { block: 'cobblestone', missing: 10, wrong: 2, buildable: true },
-            { block: 'oak_wall_sign', missing: 3, wrong: 0, buildable: false }
+            { block: 'red_bed', missing: 3, wrong: 0, buildable: false }
         ];
         const itemNames = require('../core/itemNames');
-        itemNames.setItemNames({ oak_wall_sign: '牆上的橡木告示牌' }); // 自己的名稱表沒有的用遊戲的繁中名稱
+        itemNames.setItemNames({ red_bed: '紅色床' }); // 自己的名稱表沒有的用遊戲的繁中名稱
         try {
-            assert.deepStrictEqual(wrongBlocks.describeShortage({ list, unloaded: 0 }), ['📋 還缺 2 種、共 15 個：鵝卵石 12（蓋錯 2）、牆上的橡木告示牌 3（要你蓋）']);
+            assert.deepStrictEqual(wrongBlocks.describeShortage({ list, unloaded: 0 }), ['📋 還缺 2 種、共 15 個：鵝卵石 12（蓋錯 2）、紅色床 3（要你蓋）']);
         } finally {
             itemNames.setItemNames({});
         }

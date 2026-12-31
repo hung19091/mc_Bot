@@ -6,6 +6,11 @@
 //   wall（牆上的火把、梯子）：點撐它的那個方塊朝外的那一面（facing 的反方向那格，點 facing 那面）
 //   face（拉桿、按鈕）：face=wall 跟 wall 一樣；floor 點底下的頂面、ceiling 點上面的底面，這兩種的 facing = 玩家面向，所以先轉向
 //   look（箱子、熔爐、雕刻南瓜）：facing = 玩家面向的反方向（正面朝向玩家），先轉向再隔空放
+//   look6（活塞、黏性活塞、發射器、投擲器）：一樣正面朝向玩家，但六個方向都可以：往下看放的朝上、往上看放的朝下；
+//         偵測器（same）反過來，看的那面跟玩家面向同一邊
+//   crafter（合成器）：orientation = 正面_頂面。正面跟 look6 一樣；正面朝上下時，頂面看玩家水平面向
+//   hopper（漏斗）：facing = 點的那一面的反方向（朝向被點的那格），點頂面、底面都是朝下；隔空放時也照「點哪一面」算
+//   牆上的告示牌：跟 wall 一樣放，放好照藍圖寫字
 // 點真的方塊時一律蹲著：底下是音階盒、中繼器、箱子這種右鍵會有反應的方塊，不蹲會變成調音／開箱而不是放方塊。
 // 箱子不蹲（蹲著放不會跟旁邊的箱子接成大箱子），所以用隔空放。
 const { Vec3 } = require('vec3');
@@ -18,21 +23,31 @@ const ATTACHED_CONFIG = {
     placeWaitMs: 1500, // 放了之後等伺服器回報那格變成目標方塊
     lookTicks: 2,      // 轉向、蹲下後等幾個 tick，確定已經送給伺服器再放
     // 放好後要跟藍圖一樣的狀態（沒列的像 lit、powered、waterlogged 是遊戲自己算的，不比）
-    stateKeys: ['facing', 'face', 'shape']
+    stateKeys: ['facing', 'face', 'shape', 'orientation'],
+    signWaitMs: 500    // 告示牌放好後等一下再寫字（伺服器先開編輯畫面）
 };
 
 const DIRECTIONS = {
     north: new Vec3(0, 0, -1), south: new Vec3(0, 0, 1), west: new Vec3(-1, 0, 0), east: new Vec3(1, 0, 0),
     up: new Vec3(0, 1, 0), down: new Vec3(0, -1, 0)
 };
-const OPPOSITE = { north: 'south', south: 'north', east: 'west', west: 'east' };
+const OPPOSITE = { north: 'south', south: 'north', east: 'west', west: 'east', up: 'down', down: 'up' };
+const STEEP = 1.5; // 往上／往下看的仰角（弧度，接近垂直；最接近的面向才會是上下）
 // mineflayer 的 yaw：面向北（-z）是 0，西 π/2，南 π，東 -π/2
 const YAW = { north: 0, west: Math.PI / 2, south: Math.PI, east: -Math.PI / 2 };
 
+/** 面向 dir（north…、up、down）要怎麼轉頭：水平的轉 yaw、仰角 0；上下的不轉 yaw、抬頭或低頭。 */
+function lookToward(dir) {
+    if (dir === 'up') return { look: null, pitch: STEEP };
+    if (dir === 'down') return { look: null, pitch: -STEEP };
+    return { look: dir, pitch: 0 };
+}
+
 /**
- * 這格要怎麼放：support 撐它的方塊在哪個方向、face 點那個方塊的哪一面、look 放之前面向哪邊（null 不用轉）、
- * air 可以隔空放（點這格本身）。
- * @returns {{support: Vec3|null, face: Vec3, look: string|null, air: boolean}}
+ * 這格要怎麼放：support 撐它的方塊在哪個方向、face 點那個方塊的哪一面、look 放之前面向哪邊（null 不用轉 yaw）、
+ * pitch 仰角（沒寫照舊微微低頭）、air 可以隔空放（點這格本身，face 就是告訴伺服器點了哪一面）、
+ * fallback 隔空放沒反應時改點哪個方塊（漏斗：點它要送進去的那格）。
+ * @returns {{support: Vec3|null, face: Vec3, look: string|null, pitch?: number, air: boolean, fallback?: {support: Vec3, face: Vec3}}}
  */
 function mountFor(target) {
     const info = attachedInfo(target.name);
@@ -40,6 +55,20 @@ function mountFor(target) {
     const facing = props.facing;
     const wall = () => ({ support: DIRECTIONS[OPPOSITE[facing]], face: DIRECTIONS[facing], look: OPPOSITE[facing], air: false });
     switch (info && info.mount) {
+        case 'look6':
+            return { support: null, face: DIRECTIONS.up, ...lookToward(info.same ? facing : OPPOSITE[facing]), air: true };
+        case 'crafter': {
+            const [front, top] = String(props.orientation || 'north_up').split('_');
+            // 正面朝下：抬頭看，頂面 = 水平面向的反方向；正面朝上：低頭看，頂面 = 水平面向
+            if (front === 'down') return { support: null, face: DIRECTIONS.up, look: OPPOSITE[top] || null, pitch: STEEP, air: true };
+            if (front === 'up') return { support: null, face: DIRECTIONS.up, look: DIRECTIONS[top] ? top : null, pitch: -STEEP, air: true };
+            return { support: null, face: DIRECTIONS.up, ...lookToward(OPPOSITE[front]), air: true };
+        }
+        case 'hopper': {
+            if (facing === 'down' || !DIRECTIONS[facing]) return { support: null, face: DIRECTIONS.up, look: null, air: true };
+            // 點的面 = 從被點的那格指向漏斗（朝向的反方向）；隔空放也送這一面
+            return { support: null, face: DIRECTIONS[OPPOSITE[facing]], look: null, air: true, fallback: { support: DIRECTIONS[facing], face: DIRECTIONS[OPPOSITE[facing]] } };
+        }
         case 'wall':
             return wall();
         case 'face':
@@ -151,11 +180,26 @@ async function placeAttached(bot, target) {
     let sneaking = false;
     try {
         if (!bot.heldItem || bot.heldItem.name !== info.item) await bot.equip(item, 'hand');
-        if (mount.look) await bot.look(YAW[mount.look], mount.face === DIRECTIONS.down ? 0.5 : -0.5, true);
+        if (mount.look || mount.pitch !== undefined) {
+            const yaw = mount.look ? YAW[mount.look] : bot.entity.yaw;
+            await bot.look(yaw, mount.pitch !== undefined ? mount.pitch : (mount.face === DIRECTIONS.down ? 0.5 : -0.5), true);
+        }
         if (mount.air) {
             await waitTicks(bot, ATTACHED_CONFIG.lookTicks);
-            await bot._genericPlace(bot.blockAt(pos), DIRECTIONS.up, { swingArm: 'right', delta: new Vec3(0.5, 0.5, 0.5), forceLook: 'ignore' });
-            if (await waitForCondition(isPlaced, ATTACHED_CONFIG.placeWaitMs)) return { ok: true, method: 'air' };
+            await bot._genericPlace(bot.blockAt(pos), mount.face, { swingArm: 'right', delta: mount.face === DIRECTIONS.up ? new Vec3(0.5, 0.5, 0.5) : centerOf(mount.face), forceLook: 'ignore' });
+            if (await waitForCondition(isPlaced, ATTACHED_CONFIG.placeWaitMs)) return { ok: true, method: 'air', ...(await writeSign(bot, target)) };
+            if (mount.fallback) {
+                // 漏斗朝側面：點它要送進去的那格朝漏斗的那一面（蹲著，那格常是箱子、漏斗）
+                const into = bot.blockAt(pos.plus(mount.fallback.support));
+                if (!into || AIR_NAMES.has(into.name)) return { ok: false, reason: `隔空放沒反應，${name} 要送進去的那格（${pos.plus(mount.fallback.support)}）還沒蓋` };
+                console.log(`⚠️ [建築] ${pos} 隔空放 ${name} 沒反應，改點它要送進去的 ${into.name}`);
+                setSneak(bot, true);
+                sneaking = true;
+                await waitTicks(bot, ATTACHED_CONFIG.lookTicks);
+                await bot._genericPlace(into, mount.fallback.face, { swingArm: 'right', delta: centerOf(mount.fallback.face), forceLook: 'ignore' });
+                if (await waitForCondition(isPlaced, ATTACHED_CONFIG.placeWaitMs)) return { ok: true, method: 'support' };
+                return { ok: false, reason: `隔空放、點 ${into.name} 都沒反應` };
+            }
             // 隔空放沒反應：蹲著點底下方塊的頂面（箱子這樣不會接成大箱子，方向一樣看面向）
             const below = bot.blockAt(pos.offset(0, -1, 0));
             if (!isSturdy(below)) return { ok: false, reason: '隔空放沒反應，底下也沒有方塊可以點' };
@@ -164,14 +208,18 @@ async function placeAttached(bot, target) {
             sneaking = true;
             await waitTicks(bot, ATTACHED_CONFIG.lookTicks);
             await bot._genericPlace(below, DIRECTIONS.up, { swingArm: 'right', delta: centerOf(DIRECTIONS.up), forceLook: 'ignore' });
-            if (await waitForCondition(isPlaced, ATTACHED_CONFIG.placeWaitMs)) return { ok: true, method: 'support' };
+            if (await waitForCondition(isPlaced, ATTACHED_CONFIG.placeWaitMs)) return { ok: true, method: 'support', ...(await writeSign(bot, target)) };
             return { ok: false, reason: '隔空放、點底下都沒反應' };
         }
         setSneak(bot, true);
         sneaking = true;
         await waitTicks(bot, ATTACHED_CONFIG.lookTicks);
         await bot._genericPlace(support, mount.face, { swingArm: 'right', delta: centerOf(mount.face), forceLook: 'ignore' });
-        if (await waitForCondition(isPlaced, ATTACHED_CONFIG.placeWaitMs)) return { ok: true, method: 'support' };
+        if (await waitForCondition(isPlaced, ATTACHED_CONFIG.placeWaitMs)) {
+            if (sneaking) setSneak(bot, false);
+            sneaking = false;
+            return { ok: true, method: 'support', ...(await writeSign(bot, target)) };
+        }
     } catch (err) {
         if (isPlaced()) return { ok: true, method: 'support' };
         return { ok: false, reason: `放不下去：${errorMessage(err)}` };
@@ -179,6 +227,22 @@ async function placeAttached(bot, target) {
         if (sneaking) setSneak(bot, false);
     }
     return { ok: false, reason: `點了撐它的方塊（${support.name}）沒反應` };
+}
+
+/**
+ * 告示牌放好後照藍圖寫字（藍圖沒字就不寫）。失敗不算放失敗，回傳 signProblem 給呼叫端附在說明裡。
+ * @returns {Promise<{signProblem?: string}>}
+ */
+async function writeSign(bot, target) {
+    const info = attachedInfo(target.name);
+    if (!info || !info.sign || !target.text) return {};
+    try {
+        await new Promise((resolve) => setTimeout(resolve, ATTACHED_CONFIG.signWaitMs));
+        bot.updateSign(bot.blockAt(target.pos), target.text.slice(0, 4).map((line) => String(line).slice(0, 45)).join('\n')); // mineflayer 一行最多 45 字，超過會丟錯誤事件
+        return {};
+    } catch (err) {
+        return { signProblem: `字沒寫上去：${errorMessage(err)}` };
+    }
 }
 
 /** 放好後檢查方向、鐵軌形狀；對的回傳空字串。 */

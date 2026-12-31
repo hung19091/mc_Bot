@@ -54,7 +54,7 @@ test('名稱：鐵軌、紅石火把、梯子、拉桿、按鈕、箱子、比�
     for (const id of ['rail', 'powered_rail', 'redstone_torch', 'redstone_wall_torch', 'ladder', 'lever', 'stone_button', 'oak_button', 'chest', 'comparator', 'red_wool', 'oak_log', 'white_concrete']) {
         assert.ok(isBuildable(id), `${id} 應該會放`);
     }
-    for (const id of ['oak_wall_sign', 'oak_sign', 'potted_bamboo', 'red_bed']) {
+    for (const id of ['oak_sign', 'potted_bamboo', 'red_bed', 'oak_hanging_sign']) {
         assert.ok(!isBuildable(id), `${id} 還不會放`);
     }
 });
@@ -247,4 +247,80 @@ test('材料站：火把的樣品可以是地上或牆上的火把，不是完�
     };
     assert.strictEqual(findMaterialBox(bot, 'redstone_torch').box, box);
     assert.match(findMaterialBox(bot, 'rail').reason, /Y=40\/41 找不到 rail 樣品/);
+});
+
+test('漏斗、活塞、發射器、偵測器、合成器、牆上告示牌：認得中文、會放；活塞頭不用蓋', () => {
+    assert.strictEqual(resolveBlockName('漏斗'), 'hopper');
+    assert.strictEqual(resolveBlockName('黏性活塞'), 'sticky_piston');
+    assert.strictEqual(resolveBlockName('偵測器'), 'observer');
+    assert.strictEqual(resolveBlockName('合成器'), 'crafter');
+    for (const id of ['hopper', 'piston', 'sticky_piston', 'dispenser', 'dropper', 'observer', 'crafter', 'oak_wall_sign', 'birch_wall_sign']) {
+        assert.ok(isBuildable(id), `${id} 應該會放`);
+    }
+    assert.strictEqual(itemForBlock('oak_wall_sign'), 'oak_sign');
+    assert.strictEqual(itemForBlock('hopper'), 'hopper');
+});
+
+test('怎麼放：活塞正面朝向 BOT（六個方向）、偵測器反過來、合成器看 orientation、漏斗看點哪一面', () => {
+    const m = (name, props) => attached.mountFor({ name, props });
+    // 活塞朝東：BOT 面向西、平視；朝上：低頭看；朝下：抬頭看
+    assert.deepStrictEqual([m('piston', { facing: 'east' }).look, m('piston', { facing: 'east' }).pitch], ['west', 0]);
+    assert.ok(m('sticky_piston', { facing: 'up' }).pitch < -1.4);
+    assert.ok(m('dispenser', { facing: 'down' }).pitch > 1.4);
+    assert.ok(m('piston', { facing: 'east' }).air);
+    // 偵測器看南邊：BOT 面向南
+    assert.strictEqual(m('observer', { facing: 'south' }).look, 'south');
+    assert.ok(m('observer', { facing: 'down' }).pitch < -1.4);
+    // 合成器正面朝東、頂面朝上：面向西平視；正面朝下、頂面朝北：抬頭，面向南
+    assert.deepStrictEqual([m('crafter', { orientation: 'east_up' }).look, m('crafter', { orientation: 'east_up' }).pitch], ['west', 0]);
+    const down = m('crafter', { orientation: 'down_north' });
+    assert.deepStrictEqual([down.look, down.pitch > 1.4], ['south', true]);
+    // 漏斗朝下：點頂面；朝西：告訴伺服器點的是東面（從西邊那格指向漏斗），沒反應改點西邊那格的東面
+    assert.strictEqual(key(m('hopper', { facing: 'down' }).face), '0,1,0');
+    const west = m('hopper', { facing: 'west' });
+    assert.deepStrictEqual([key(west.face), key(west.fallback.support), key(west.fallback.face)], ['1,0,0', '-1,0,0', '1,0,0']);
+});
+
+test('放漏斗朝側面：隔空放沒反應就蹲著點它要送進去的那格；放活塞先轉向', async () => {
+    const config = { ...attached.ATTACHED_CONFIG };
+    attached.ATTACHED_CONFIG.placeWaitMs = 30;
+    const pos = new Vec3(0, 1, 0);
+    const bot = fakeBot({ '-1,1,0': state('chest', { facing: 'north' }, 'block') }, [{ name: 'hopper', count: 1 }, { name: 'piston', count: 1 }]);
+    const calls = [];
+    bot._genericPlace = async (ref, face) => {
+        calls.push({ ref: key(ref.position), face: key(face), sneaking: bot.sneaks.at(-1) === true });
+        if (calls.length === 2) bot.world[key(pos)] = state('hopper', { facing: 'west' }, 'block');
+        if (calls.length === 3) bot.world['0,2,0'] = state('piston', { facing: 'up' }, 'block');
+    };
+    try {
+        assert.deepStrictEqual(await attached.placeAttached(bot, { pos, name: 'hopper', props: { facing: 'west' } }), { ok: true, method: 'support' });
+        assert.deepStrictEqual(calls, [
+            { ref: '0,1,0', face: '1,0,0', sneaking: false },  // 隔空放，告訴伺服器點東面 → 朝西
+            { ref: '-1,1,0', face: '1,0,0', sneaking: true }   // 點西邊箱子的東面
+        ]);
+        const piston = await attached.placeAttached(bot, { pos: new Vec3(0, 2, 0), name: 'piston', props: { facing: 'up' } });
+        assert.strictEqual(piston.ok, true);
+        assert.ok(bot.entity.pitch < -1.4); // 朝上：低頭放
+    } finally {
+        Object.assign(attached.ATTACHED_CONFIG, config);
+        bot.close();
+    }
+});
+
+test('牆上的告示牌：點撐它的方塊（蹲著）放好，照藍圖寫字', async () => {
+    const config = { ...attached.ATTACHED_CONFIG };
+    Object.assign(attached.ATTACHED_CONFIG, { placeWaitMs: 30, signWaitMs: 1 });
+    const pos = new Vec3(0, 1, 0);
+    const bot = fakeBot({ '0,1,1': state('chest', { facing: 'north' }, 'block') }, [{ name: 'oak_sign', count: 1 }]);
+    const signs = [];
+    bot.updateSign = (block, text) => signs.push([key(block.position), text]);
+    bot._genericPlace = async () => { bot.world[key(pos)] = state('oak_wall_sign', { facing: 'north' }, 'empty'); };
+    try {
+        const result = await attached.placeAttached(bot, { pos, name: 'oak_wall_sign', props: { facing: 'north' }, text: ['線', '滿的界伏盒', '放這裡', ''] });
+        assert.strictEqual(result.ok, true);
+        assert.deepStrictEqual(signs, [['0,1,0', '線\n滿的界伏盒\n放這裡\n']]);
+    } finally {
+        Object.assign(attached.ATTACHED_CONFIG, config);
+        bot.close();
+    }
 });

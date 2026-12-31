@@ -4,7 +4,10 @@
 //             其他同類的（各色羊毛、混凝土、原木…）也會放，名稱用英文 ID
 //   靠著別的方塊的（ATTACHED_BLOCKS）：火把、鐵軌、梯子、拉桿、按鈕、箱子…，見 attachedBlock.js
 //   形狀會變的（shapedKind）：樓梯、半磚、柵欄、玻璃片、牆、門、地板門、柵欄門、燈籠、木桶、樹葉、草地…，見 shapedBlock.js
-// 還不會放的：告示牌（要寫字）、盆栽（要兩種材料）、床之類，列給主人自己蓋。
+//   照面向放的（mount: 'look6'、'crafter'、'hopper'）：活塞、黏性活塞、發射器、投擲器、偵測器、合成器、漏斗，見 attachedBlock.js
+//   牆上的告示牌：照藍圖寫字
+// 還不會放的：立著的告示牌（16 個方向）、盆栽（要兩種材料）、床之類，列給主人自己蓋。
+// 活塞頭：活塞通電伸出就會自己出現，不用蓋（讀藍圖時就拿掉，見 blueprint.js）。
 
 // 簡單方塊：中文名稱（第一個是回報用的）
 const SIMPLE_BLOCKS = {
@@ -51,7 +54,17 @@ const ATTACHED_BLOCKS = {
     blast_furnace: { names: ['高爐'], item: 'blast_furnace', mount: 'look' },
     smoker: { names: ['煙燻爐'], item: 'smoker', mount: 'look' },
     carved_pumpkin: { names: ['雕刻南瓜'], item: 'carved_pumpkin', mount: 'look' },
-    jack_o_lantern: { names: ['南瓜燈'], item: 'jack_o_lantern', mount: 'look' }
+    jack_o_lantern: { names: ['南瓜燈'], item: 'jack_o_lantern', mount: 'look' },
+    // look6：六個方向都可以，正面朝向 BOT（BOT 面向的反方向；往上看、往下看就是朝下、朝上）
+    piston: { names: ['活塞'], item: 'piston', mount: 'look6' },
+    sticky_piston: { names: ['黏性活塞', '黏活塞'], item: 'sticky_piston', mount: 'look6' },
+    dispenser: { names: ['發射器'], item: 'dispenser', mount: 'look6' },
+    dropper: { names: ['投擲器'], item: 'dropper', mount: 'look6' },
+    // 偵測器：看的那面（facing）跟 BOT 面向同一邊，屁股（輸出）朝 BOT
+    observer: { names: ['偵測器', '觀察者'], item: 'observer', mount: 'look6', same: true },
+    crafter: { names: ['合成器', '自動合成器'], item: 'crafter', mount: 'crafter' },
+    // 漏斗：方向看點的是哪一面（朝向被點的那格），不看 BOT 面向
+    hopper: { names: ['漏斗'], item: 'hopper', mount: 'hopper' }
 };
 
 const NOTE_BLOCK = 'note_block';
@@ -106,6 +119,11 @@ const own = (table, id) => Object.prototype.hasOwnProperty.call(table, id);
 function attachedInfo(id) {
     if (own(ATTACHED_BLOCKS, id)) return ATTACHED_BLOCKS[id];
     if (typeof id === 'string' && id.endsWith('_button') && blockRegistry().blocksByName[id]) return { names: [id], item: id, mount: 'face' };
+    // 各種木頭的牆上告示牌：物品是立著的那種（oak_wall_sign → oak_sign），放好照藍圖寫字
+    if (typeof id === 'string' && id.endsWith('_wall_sign') && !id.endsWith('_hanging_wall_sign') && blockRegistry().blocksByName[id]) {
+        const item = id.replace(/_wall_sign$/, '_sign');
+        if (blockRegistry().itemsByName[item]) return { names: [id], item, mount: 'wall', sign: true };
+    }
     return null;
 }
 

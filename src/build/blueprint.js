@@ -1,11 +1,14 @@
 // 藍圖 = .litematic 的內容 + Litematica 擺放設定 → 每一格的世界座標與方塊。
 const path = require('path');
 const { Vec3 } = require('vec3');
-const { readLitematic, forEachBlock } = require('./litematic');
+const { readLitematic, forEachBlock, signLines } = require('./litematic');
 const { AIR_NAMES, toWorldPos, listPlacements, pickPlacement } = require('./placement');
 const { originalSchematic } = require('./litematicEdit');
 
 const posKey = (x, y, z) => `${x},${y},${z}`;
+
+// 不用蓋的方塊：活塞頭（活塞通電伸出就會自己出現）、移動中的活塞。也不算缺、不算蓋錯
+const AUTO_BLOCKS = new Set(['piston_head', 'moving_piston']);
 
 /**
  * 依擺放設定把藍圖展開成世界座標。只記非空氣的格子。
@@ -19,12 +22,14 @@ function expandBlueprint(schematic, placement) {
         const sub = placement.subs.find((s) => s.name === region.name)
             || { pos: region.position, rotation: 'NONE', mirror: 'NONE', enabled: true };
         if (!sub.enabled) continue;
+        const texts = new Map((region.tiles || []).map((t) => [posKey(t.x, t.y, t.z), signLines(t)]).filter(([, lines]) => lines));
         forEachBlock(region, (x, y, z, state) => {
             const w = toWorldPos({ x, y, z }, region, placement, sub);
             min = min ? new Vec3(Math.min(min.x, w.x), Math.min(min.y, w.y), Math.min(min.z, w.z)) : new Vec3(w.x, w.y, w.z);
             max = max ? new Vec3(Math.max(max.x, w.x), Math.max(max.y, w.y), Math.max(max.z, w.z)) : new Vec3(w.x, w.y, w.z);
-            if (AIR_NAMES.has(state.name)) return;
-            blocks.set(posKey(w.x, w.y, w.z), { pos: new Vec3(w.x, w.y, w.z), name: state.name, props: state.props });
+            if (AIR_NAMES.has(state.name) || AUTO_BLOCKS.has(state.name)) return;
+            const text = texts.get(posKey(x, y, z));
+            blocks.set(posKey(w.x, w.y, w.z), { pos: new Vec3(w.x, w.y, w.z), name: state.name, props: state.props, ...(text ? { text } : {}) });
         });
     }
     return { blocks, min, max };

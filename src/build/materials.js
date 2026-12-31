@@ -93,7 +93,9 @@ function watchPickups(bot) {
  * @returns {{box: any|null, boxPos?: any, reason?: string}} boxPos：找到樣品時盒子應該在的位置（盒子不在也有）
  */
 function findMaterialBox(bot, name) {
-    const markerNames = (MARKER_BLOCKS[name] || { blocks: [name] }).blocks;
+    // 告示牌的樣品可能立著也可能貼在牆上（oak_sign、oak_wall_sign 都算）
+    const signMarkers = /_sign$/.test(name) && !/_hanging_sign$/.test(name) ? [name, name.replace(/_sign$/, '_wall_sign')] : null;
+    const markerNames = (MARKER_BLOCKS[name] || { blocks: signMarkers || [name] }).blocks;
     const blockTypes = markerNames.map((n) => bot.registry.blocksByName[n]).filter(Boolean);
     if (blockTypes.length === 0) return { box: null, reason: `${name} 不是方塊，材料站用不了樣品方塊找` };
     const { markerY, boxY } = station();

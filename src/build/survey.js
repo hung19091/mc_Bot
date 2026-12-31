@@ -3,7 +3,7 @@ const { AIR_NAMES } = require('./placement');
 
 // 拿來當放置依靠的方塊如果是這些，右鍵會打開或觸發它，而不是放方塊
 const INTERACTIVE_BLOCKS = new Set([
-    'note_block', 'chest', 'trapped_chest', 'barrel', 'crafting_table', 'furnace', 'hopper', 'dispenser', 'dropper',
+    'note_block', 'chest', 'trapped_chest', 'barrel', 'crafting_table', 'furnace', 'hopper', 'dispenser', 'dropper', 'crafter',
     'repeater', 'comparator', 'lever', 'stone_button', 'oak_button', 'oak_door', 'oak_trapdoor', 'oak_fence_gate'
 ]);
 

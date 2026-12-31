@@ -49,8 +49,11 @@ async function readLitematic(file) {
             name: stripNamespace(entry.Name),
             props: Object.fromEntries(Object.entries(entry.Properties || {}).map(([key, value]) => [key, String(value)]))
         }));
+        // 方塊實體（告示牌的字、箱子內容…）：x、y、z 跟 forEachBlock 一樣從區域的最小角算起
+        const tiles = region.TileEntities ? nbt.simplify(region.TileEntities) : [];
         return {
             name,
+            tiles: Array.isArray(tiles) ? tiles : [],
             position: nbt.simplify(region.Position),
             size: nbt.simplify(region.Size),
             palette,
@@ -80,4 +83,26 @@ function forEachBlock(region, visit) {
     }
 }
 
-module.exports = { readLitematic, forEachBlock, readPacked, bitsForPalette, toBigLongs };
+/**
+ * 告示牌正面的四行字（1.20 起是 front_text.messages，以前是 Text1～4）；每行可能是 JSON 文字元件或純文字。
+ * @returns {string[]|null} 不是告示牌、或四行都空白回傳 null
+ */
+function signLines(tile) {
+    if (!tile) return null;
+    const raw = (tile.front_text && Array.isArray(tile.front_text.messages)) ? tile.front_text.messages
+        : ['Text1', 'Text2', 'Text3', 'Text4'].map((k) => tile[k]).filter((v) => v !== undefined);
+    if (raw.length === 0) return null;
+    const plain = (value) => {
+        if (value && typeof value === 'object') return [value.text || '', ...(value.extra || []).map(plain)].join('');
+        const text = String(value ?? '');
+        try {
+            return plain(JSON.parse(text));
+        } catch {
+            return text;
+        }
+    };
+    const lines = raw.slice(0, 4).map(plain);
+    return lines.some((line) => line.trim()) ? lines : null;
+}
+
+module.exports = { readLitematic, forEachBlock, readPacked, bitsForPalette, toBigLongs, signLines };

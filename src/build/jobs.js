@@ -220,7 +220,7 @@ function planJob(bot, bp, { block, onlyFloating = false }) {
         const survey = surveyAttached(bot, bp, block);
         // 這些都要靠著別的方塊（箱子類雖然可以隔空放，「只做懸空的」還是不做）
         const places = onlyFloating ? [] : survey.placeable;
-        const facingText = (t) => [t.props.face, t.props.facing, t.props.shape].filter(Boolean).join(' ');
+        const facingText = (t) => [t.props.face, t.props.facing, t.props.shape, t.props.orientation].filter(Boolean).join(' ');
         return {
             summary: describeAttachedSurvey(survey, displayName(block)),
             pool: places.map((t) => ({ ...t, action: 'place' })),
