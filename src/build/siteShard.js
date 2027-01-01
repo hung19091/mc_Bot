@@ -2,6 +2,7 @@
 // 設了就蓋掉 config.BUILD.SITE_COMMANDS 裡的「/ts 分流」那步（沒有那步就補在最前面）；
 // 沒設就照 SITE_COMMANDS 原本寫的。存在 build-site.json（不進 git），重開 BOT 還記得。
 // 也拿來判斷「在不在工地」：同一個座標在別的分流不算在工地。
+// 同一個檔也記「空中建築模式」開關（bp air）。
 const fs = require('fs');
 const path = require('path');
 const config = require('../../config');
@@ -13,12 +14,44 @@ const SWITCH_WAIT_S = 10; // 換分流比一般傳送久
 
 const filePath = () => process.env.MC_BOT_BUILD_SITE_FILE || path.join(ROOT, 'build-site.json');
 
-function load() {
+function readFile() {
     try {
         const data = JSON.parse(fs.readFileSync(filePath(), 'utf8'));
-        return Number.isInteger(data.shard) && data.shard > 0 ? data.shard : null;
+        return data && typeof data === 'object' ? data : {};
     } catch {
-        return null;
+        return {};
+    }
+}
+
+function load() {
+    const data = readFile();
+    return Number.isInteger(data.shard) && data.shard > 0 ? data.shard : null;
+}
+
+/** 改檔案裡的一些欄位（null 是刪掉），其他的留著；全部刪光就刪檔。 */
+function writeFields(fields) {
+    const data = { ...readFile(), ...fields };
+    for (const key of Object.keys(data)) if (data[key] === null || data[key] === undefined) delete data[key];
+    delete data.updatedAt;
+    if (Object.keys(data).length === 0) {
+        if (fs.existsSync(filePath())) fs.unlinkSync(filePath());
+        return;
+    }
+    fs.writeFileSync(filePath(), JSON.stringify({ ...data, updatedAt: new Date().toISOString() }, null, 2));
+}
+
+/** 空中建築模式開著嗎（bp air on）：放完不落地，除非腳下近處就有地板。 */
+function airMode() {
+    return readFile().airMode === true;
+}
+
+/** @returns {{ok: boolean, reason?: string}} */
+function setAirMode(on) {
+    try {
+        writeFields({ airMode: on ? true : null });
+        return { ok: true };
+    } catch (err) {
+        return { ok: false, reason: errorMessage(err) };
     }
 }
 
@@ -47,11 +80,7 @@ function siteShard() {
  */
 function setSiteShard(shard) {
     try {
-        if (shard === null) {
-            if (fs.existsSync(filePath())) fs.unlinkSync(filePath());
-        } else {
-            fs.writeFileSync(filePath(), JSON.stringify({ shard, updatedAt: new Date().toISOString() }, null, 2));
-        }
+        writeFields({ shard });
         return { ok: true };
     } catch (err) {
         return { ok: false, reason: errorMessage(err) };
@@ -67,4 +96,4 @@ function siteCommands(commands = config.BUILD.SITE_COMMANDS || []) {
     return [{ cmd: `/ts ${saved}`, wait: (old && old.wait) || SWITCH_WAIT_S }, ...rest];
 }
 
-module.exports = { siteShard, savedShard, configShard, setSiteShard, siteCommands };
+module.exports = { siteShard, savedShard, configShard, setSiteShard, siteCommands, airMode, setAirMode };

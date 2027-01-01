@@ -11,6 +11,8 @@
 //   bp status         目前進度
 //   bp ts [分流]      工地在第幾分流（bp 分流 也可以）：bp ts 37 設定、bp ts 這裡（或 bp ts here）用 BOT 現在的分流、bp ts 清除 改回照 SITE_COMMANDS、
 //                     bp ts 看目前設定。存在 build-site.json，馬上生效、重開 BOT 還記得
+//   bp air [on|off]   空中建築模式（bp 空中 也可以）：開著時放完不落地，除非腳下 1 格內就有地板；浮著直接飛去下一格
+//                     （懸空的建築只能這樣蓋，比較耗飛行時間）。每一輪做完、去材料站、停下時照樣落地。沒寫 on/off 看目前設定，重開 BOT 還記得
 //   bp stop           停止建築模式（stop 也會停）
 const config = require('../../config');
 const buildMode = require('./buildMode');
@@ -23,7 +25,7 @@ const siteShard = require('./siteShard');
 const shard = require('../core/shard');
 
 const USAGE = 'bp 指令：bp load [關鍵字]（讀 Litematica 投影）、bp check（比對現場、列出還缺的材料，不動手）、bp wrong（蓋錯的座標）、bp test [方塊] [個數] [懸空]（只做一種方塊，沒寫是音階盒，例：bp test 沙子 1）、'
-    + 'bp build [方塊…]（全部蓋；沒寫或寫「全部」是 BOT 會放的全部，例：bp 全部、bp 音階盒、bp build 石頭 玻璃）、bp status（進度）、bp stop、bp ts [分流]（工地在第幾分流，例：bp ts 37、bp ts here）';
+    + 'bp build [方塊…]（全部蓋；沒寫或寫「全部」是 BOT 會放的全部，例：bp 全部、bp 音階盒、bp build 石頭 玻璃）、bp status（進度）、bp stop、bp ts [分流]（工地在第幾分流，例：bp ts 37、bp ts here）、bp air [on|off]（空中建築：放完不落地）';
 const MAX_TEST_COUNT = 64;
 
 const FLOATING_WORDS = ['懸空', 'air', 'float'];
@@ -219,6 +221,10 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
             case '分流':
                 reply(handleSiteShard(bot, rest[0] || ''));
                 return;
+            case 'air':
+            case '空中':
+                reply(handleAirMode(rest[0] || ''));
+                return;
             default: {
                 // bp 音階盒、bp 全部、bp 石頭 玻璃：直接當成全部蓋
                 const words = [sub, ...rest];
@@ -235,4 +241,22 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
     }
 }
 
-module.exports = { handleBuildCommand, handleSiteShard, parseTestArgs, parseBuildArgs, USAGE };
+const AIR_ON = ['on', '開', '開啟', '1', 'true'];
+const AIR_OFF = ['off', '關', '關閉', '0', 'false'];
+
+/** bp air [on|off]：空中建築模式。 */
+function handleAirMode(arg) {
+    const word = String(arg).trim().toLowerCase();
+    const describe = (on) => (on
+        ? '🕊️ 空中建築模式：開。放完不落地（除非腳下 1 格內就有地板），浮著直接飛去下一格；每輪做完、去材料站、停下時才落地。比較耗飛行時間'
+        : '🧱 空中建築模式：關。放完就落地（省飛行時間）');
+    if (!word) return `${describe(siteShard.airMode())}（bp air on／bp air off 切換）`;
+    const on = AIR_ON.includes(word) ? true : AIR_OFF.includes(word) ? false : null;
+    if (on === null) return '用法：bp air on（開）、bp air off（關）、bp air（看目前設定）';
+    const saved = siteShard.setAirMode(on);
+    if (!saved.ok) return `❌ 存不了設定：${saved.reason}`;
+    console.log(`🕊️ [建築] 空中建築模式改成${on ? '開' : '關'}`);
+    return `${describe(on)}${buildMode.isBuildRunning() ? '（下一格就照新設定）' : ''}`;
+}
+
+module.exports = { handleBuildCommand, handleSiteShard, handleAirMode, parseTestArgs, parseBuildArgs, USAGE };

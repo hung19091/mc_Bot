@@ -25,6 +25,7 @@ const HOVER_CONFIG = {
     landSearchDown: 8,     // 找落地點時往下找幾層
     landSearchUp: 3,       // 往上找幾層
     landSpotCount: 12,     // 交給航道規劃的候選落地點數（最近的幾個）
+    airLandDrop: 1,        // 空中建築模式：放完只有腳下這麼近（格）就有地板才落地，不然浮著直接飛去下一格
     teleportSettleMs: 1500 // 浮著等傳送：被傳送後等這麼久（區塊載入）再看底下有沒有地板
 };
 
@@ -165,6 +166,33 @@ async function endHover(bot) {
     await waitForCondition(() => !bot.entity || bot.entity.onGround || bot.entity.isInWater, HOVER_CONFIG.landTimeoutMs);
     const seconds = ((Date.now() - saved.since) / 1000).toFixed(1);
     console.log(`🕊️ [建築] 落地，這趟飛了 ${seconds} 秒${bot.entity ? `，站在 ${bot.entity.position.floored()}` : ''}`);
+    return { landed: true };
+}
+
+/** 正在懸停（浮在空中）。 */
+function isHovering(bot) {
+    return hoverState.has(bot);
+}
+
+/** 腳下 airLandDrop 格內就有地板（關掉飛行馬上站穩、不用找落地點）。 */
+function floorRightBelow(bot) {
+    if (!bot.entity) return false;
+    const floor = floorBelow(bot, bot.entity.position);
+    return Boolean(floor) && !floor.unknown && bot.entity.position.y - floor.feetY <= HOVER_CONFIG.airLandDrop + 1e-6;
+}
+
+/**
+ * 做完一格之後：一般是飛過去的就落地（飛行有時間限制）。
+ * 空中建築模式（bp air on）：腳下近處就有地板才落地，不然浮著，下一格直接從空中飛過去（懸空的建築只能這樣蓋）。
+ * 每一輪做完、停下時 buildMode 一定會落地。
+ * @param {{flying?: boolean}} reach getWithinReach 的結果
+ */
+async function afterPlace(bot, reach = {}) {
+    if (require('./siteShard').airMode()) {
+        if (isHovering(bot) && floorRightBelow(bot)) return endHover(bot);
+        return { landed: !isHovering(bot) };
+    }
+    if (reach.flying) return endHover(bot);
     return { landed: true };
 }
 
@@ -413,4 +441,4 @@ async function hoverNear(bot, cell, isActive, nav = {}) {
     return last || { ok: false, reason: `${cell} 旁邊沒有身體塞得下又搆得到的位置` };
 }
 
-module.exports = { GoalReachCell, beginHover, endHover, flyRoute, isHovering: (bot) => hoverState.has(bot), floorBelow, isOverVoid, landingSpots, hoverNear, getWithinReach, spectateNear, hasFloor, canReachFrom, bodyOverlapsCell, hoverSpots, findBlocking, HOVER_CONFIG };
+module.exports = { GoalReachCell, beginHover, endHover, flyRoute, isHovering, afterPlace, floorRightBelow, floorBelow, isOverVoid, landingSpots, hoverNear, getWithinReach, spectateNear, hasFloor, canReachFrom, bodyOverlapsCell, hoverSpots, findBlocking, HOVER_CONFIG };

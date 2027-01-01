@@ -1,6 +1,6 @@
 // 每種方塊「列出要做的格子」和「做一格」的方法。測試模式和全部蓋共用。
 const { surveyNoteBlocks, describeNoteSurvey, isAirBelow, worldProps } = require('./survey');
-const { endHover, getWithinReach } = require('./hover');
+const { afterPlace, getWithinReach } = require('./hover');
 const { placeNoteBlock, tuneNoteBlock, readNote } = require('./noteBlock');
 const { surveySimpleBlocks, describeSimpleSurvey, placeSimpleBlock, describeStateProblem } = require('./simpleBlock');
 const { surveyRedstone, describeRedstoneSurvey, placeRedstone, setRepeaterDelay, setComparatorMode, describeFacingProblem } = require('./redstoneBlock');
@@ -26,7 +26,7 @@ async function buildOneNote(bot, target, isActive, nav = {}) {
         if (!reach.ok) return reach;
         moveText = travelText(reach);
         const placed = await placeNoteBlock(bot, target.pos);
-        if (reach.flying) await endHover(bot);
+        await afterPlace(bot, reach);
         if (!placed.ok) return placed;
         method = placed.method === 'air' ? ' 隔空放' : ' 點底下放';
     }
@@ -40,7 +40,7 @@ async function buildOneNote(bot, target, isActive, nav = {}) {
     try {
         tuned = await tuneNoteBlock(bot, target.pos, target.props.note, isActive);
     } finally {
-        if (reach.flying) await endHover(bot);
+        await afterPlace(bot, reach);
     }
     if (!tuned.ok) return tuned;
     const now = readNote(bot, target.pos);
@@ -64,7 +64,7 @@ async function buildOneSimple(bot, target, isActive, nav = {}) {
     try {
         placed = await placeSimpleBlock(bot, target);
     } finally {
-        if (reach.flying) await endHover(bot);
+        await afterPlace(bot, reach);
     }
     if (!placed.ok) return placed;
     // 會掉的方塊放完再看一次還在不在
@@ -87,7 +87,7 @@ async function buildOneRedstone(bot, target, isActive, nav = {}) {
         if (!reach.ok) return reach;
         moveText = travelText(reach);
         const placed = await placeRedstone(bot, target);
-        if (reach.flying) await endHover(bot);
+        await afterPlace(bot, reach);
         if (!placed.ok) return placed;
         method = placed.method === 'air' ? ' 隔空放' : ' 點底下放';
     }
@@ -103,7 +103,7 @@ async function buildOneRedstone(bot, target, isActive, nav = {}) {
     try {
         tuned = await setRepeaterDelay(bot, target.pos, target.props.delay, isActive);
     } finally {
-        if (reach.flying) await endHover(bot);
+        await afterPlace(bot, reach);
     }
     if (!tuned.ok) return tuned;
     return {
@@ -125,7 +125,7 @@ async function finishComparator(bot, target, isActive, nav, method, moveText) {
     try {
         switched = await setComparatorMode(bot, target.pos, want, isActive);
     } finally {
-        if (reach.flying) await endHover(bot);
+        await afterPlace(bot, reach);
     }
     if (!switched.ok) return switched;
     return { ok: true, text: `${method}、模式 ${want}（按 ${switched.clicks} 下）${moveText || travelText(reach)}${describeFacingProblem(bot, target)}` };
@@ -142,7 +142,7 @@ async function buildOneAttached(bot, target, isActive, nav = {}) {
     try {
         placed = await placeAttached(bot, target);
     } finally {
-        if (reach.flying) await endHover(bot);
+        await afterPlace(bot, reach);
     }
     if (!placed.ok) return placed;
     return { ok: true, text: `${placed.method === 'air' ? ' 隔空放' : ' 點旁邊的方塊放'}${travelText(reach)}${describeAttachedProblem(bot, target)}` };
@@ -168,7 +168,7 @@ async function buildOneShaped(bot, target, isActive, nav = {}) {
             if (!toggled.ok) return toggled;
         }
     } finally {
-        if (reach.flying) await endHover(bot);
+        await afterPlace(bot, reach);
     }
     return { ok: true, text: `${method}${travelText(reach)}${describeShapedProblem(bot, target)}` };
 }
