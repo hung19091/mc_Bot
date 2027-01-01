@@ -79,16 +79,26 @@ test('落地：底下 3 格內有地板就直接關掉飛行', async () => {
     }
 });
 
-test('落地：地板在 10 格下面，先往下飛到地板上方再關（不摔傷）', async () => {
-    const bot = voidBot({ solid: platform(-2, 2, 10, -2, 2), start: new Vec3(0.5, 21, 0.5) });
+test('落地：地板在 10 格下面，防摔傷關著先往下飛到地板上方再關；開著直接關飛行（不多花飛行時間）', async () => {
+    const config = require('../../config');
+    const saved = config.NO_FALL;
     try {
-        assert.ok(hover.beginHover(bot));
-        bot.entity.onGround = true;
-        await quiet(() => hover.endHover(bot));
-        assert.ok(bot.entity.position.y <= 11.5 + 1e-6, `還在 ${bot.entity.position.y}`);
-        assert.strictEqual(bot.physics.gravity, 0.08);
+        for (const enabled of [false, true]) {
+            config.NO_FALL = { ...(saved || {}), enabled };
+            const bot = voidBot({ solid: platform(-2, 2, 10, -2, 2), start: new Vec3(0.5, 21, 0.5) });
+            try {
+                assert.ok(hover.beginHover(bot));
+                bot.entity.onGround = true;
+                await quiet(() => hover.endHover(bot));
+                if (enabled) assert.strictEqual(bot.entity.position.y, 21, '防摔傷開著不該往下飛');
+                else assert.ok(bot.entity.position.y <= 11.5 + 1e-6, `還在 ${bot.entity.position.y}`);
+                assert.strictEqual(bot.physics.gravity, 0.08);
+            } finally {
+                bot.stop();
+            }
+        }
     } finally {
-        bot.stop();
+        config.NO_FALL = saved;
     }
 });
 

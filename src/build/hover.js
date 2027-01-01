@@ -20,7 +20,7 @@ const HOVER_CONFIG = {
     arriveDistance: 0.05,
     maxTicks: 1200,
     landTimeoutMs: 5000,
-    safeDrop: 3,           // 關掉飛行往下掉最多掉幾格（原版掉超過 3 格會摔傷，受傷撤退會以為被打）
+    safeDrop: 3,           // 關掉飛行往下掉最多掉幾格（原版掉超過 3 格會摔傷，受傷撤退會以為被打）；防摔傷（config.NO_FALL）開著就不限
     landSearchRadius: 8,   // 底下是虛空時，往旁邊找幾格內有地板的位置先飛過去再落地
     landSearchDown: 8,     // 找落地點時往下找幾層
     landSearchUp: 3,       // 往上找幾層
@@ -105,7 +105,8 @@ async function prepareLanding(bot, saved) {
     const floor = floorBelow(bot, here);
     if (floor && floor.unknown) return { ok: true };
     if (floor) {
-        if (here.y - floor.feetY <= HOVER_CONFIG.safeDrop) return { ok: true };
+        // 防摔傷開著：直接關飛行掉下去（不多花飛行時間往下飛）
+        if (here.y - floor.feetY <= HOVER_CONFIG.safeDrop || require('../core/noFall').noFallSettings().enabled) return { ok: true };
         // 地板在很下面：先往下飛到地板上方半格，免得摔傷（飛不下去就算了，照樣落地）
         const down = new Vec3(here.x, floor.feetY + 0.5, here.z);
         const flown = await flyRoute(bot, [down], isActive);
