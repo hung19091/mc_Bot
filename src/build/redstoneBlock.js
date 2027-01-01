@@ -11,6 +11,7 @@ const { AIR_NAMES } = require('./placement');
 const { worldProps } = require('./survey');
 const { sleep, waitForCondition, errorMessage } = require('../core/utils');
 const { withSneak } = require('./attachedBlock');
+const { holdItem } = require('./holdItem');
 
 const REDSTONE_CONFIG = {
     placeWaitMs: 1500,     // 放了之後等伺服器回報那格變成目標方塊
@@ -116,7 +117,7 @@ async function placeRedstone(bot, target) {
     const item = bot.inventory.items().find((it) => it.name === itemName);
     if (!item) return { ok: false, reason: `身上沒有 ${itemName}` };
     try {
-        if (!bot.heldItem || bot.heldItem.name !== itemName) await bot.equip(item, 'hand');
+        if (!(await holdItem(bot, itemName))) return { ok: false, reason: `${itemName} 換不到手上（伺服器一直退回）` };
         if (DIODES.has(name)) await faceDirection(bot, lookDirectionFor(target.props.facing));
         await bot._genericPlace(bot.blockAt(pos), UP, { swingArm: 'right', delta: new Vec3(0.5, 0.5, 0.5), forceLook: 'ignore' });
         if (await waitForCondition(isPlaced, REDSTONE_CONFIG.placeWaitMs)) return { ok: true, method: 'air' };

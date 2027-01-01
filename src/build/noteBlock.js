@@ -4,6 +4,7 @@
 const { Vec3 } = require('vec3');
 const { sleep, waitForCondition, errorMessage } = require('../core/utils');
 const { worldProps } = require('./survey');
+const { holdItem } = require('./holdItem');
 
 const NOTE_CONFIG = {
     clickGapMs: 120,       // 每次右鍵之間等一下，太快伺服器可能漏掉
@@ -43,7 +44,7 @@ async function placeNoteBlock(bot, pos) {
     const item = bot.inventory.items().find((it) => it.name === 'note_block');
     if (!item) return { ok: false, reason: '身上沒有音階盒' };
     try {
-        if (!bot.heldItem || bot.heldItem.name !== 'note_block') await bot.equip(item, 'hand');
+        if (!(await holdItem(bot, 'note_block'))) return { ok: false, reason: `音階盒 換不到手上（伺服器一直退回）` };
         if (NOTE_CONFIG.airPlace) {
             if (await airPlace(bot, pos)) return { ok: true, method: 'air' };
             console.log(`⚠️ [建築] ${pos} 隔空放沒反應，改點底下的方塊`);

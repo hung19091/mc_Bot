@@ -6,6 +6,7 @@ const { isGravityBlock } = require('./blockNames');
 const { worldProps } = require('./survey');
 const { waitForCondition, errorMessage } = require('../core/utils');
 const { withSneak } = require('./attachedBlock');
+const { holdItem, placedInstead } = require('./holdItem');
 
 const SIMPLE_CONFIG = {
     placeWaitMs: 1500 // 放了之後等伺服器回報那格變成目標方塊
@@ -72,7 +73,7 @@ async function placeSimpleBlock(bot, target) {
     if (!item) return { ok: false, reason: `身上沒有 ${name}` };
     const face = FACE_FOR_AXIS[target.props.axis] || FACE_FOR_AXIS.y;
     try {
-        if (!bot.heldItem || bot.heldItem.name !== name) await bot.equip(item, 'hand');
+        if (!(await holdItem(bot, name))) return { ok: false, reason: `${name} 換不到手上（伺服器一直退回）` };
         await bot._genericPlace(bot.blockAt(pos), face, { swingArm: 'right', delta: new Vec3(0.5, 0.5, 0.5) });
         if (await waitForCondition(isPlaced, SIMPLE_CONFIG.placeWaitMs)) return { ok: true, method: 'air' };
         console.log(`⚠️ [建築] ${pos} 隔空放 ${name} 沒反應，改點旁邊的方塊`);
@@ -89,7 +90,7 @@ async function placeSimpleBlock(bot, target) {
         if (isPlaced()) return { ok: true, method: 'neighbour' };
         return { ok: false, reason: `放不下去：${errorMessage(err)}` };
     }
-    return isPlaced() ? { ok: true, method: 'neighbour' } : { ok: false, reason: '隔空放沒反應，旁邊也沒有方塊可以點' };
+    return isPlaced() ? { ok: true, method: 'neighbour' } : { ok: false, reason: `隔空放沒反應，旁邊也沒有方塊可以點${placedInstead(bot, pos, name, AIR_NAMES)}` };
 }
 
 /** 放好後檢查方向（只有有軸向的方塊要看）；對的回傳空字串。 */

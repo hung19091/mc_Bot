@@ -327,8 +327,9 @@ test('牆上的告示牌：點撐它的方塊（蹲著）放好，照藍圖寫�
 
 test('放東西前確認手上真的拿著：換手被伺服器退回就再換一次；告示牌沒字也送空白關掉編輯畫面', async () => {
     const config = { ...attached.ATTACHED_CONFIG };
-    Object.assign(attached.ATTACHED_CONFIG, { placeWaitMs: 30, signWaitMs: 1, equipRetryMs: 1 });
+    Object.assign(attached.ATTACHED_CONFIG, { placeWaitMs: 30, signWaitMs: 1 });
     const pos = new Vec3(0, 1, 0);
+    Object.assign(require('./holdItem').HOLD_CONFIG, { retryMs: 1 });
     const bot = fakeBot({ '0,1,1': state('chest', { facing: 'north' }, 'block') }, [{ name: 'dispenser', count: 1 }, { name: 'oak_sign', count: 1 }]);
     let equips = 0;
     bot.equip = async (item) => { equips += 1; bot.heldItem = equips === 1 ? null : item; }; // 第一次被退回

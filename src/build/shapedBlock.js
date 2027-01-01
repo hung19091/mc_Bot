@@ -14,6 +14,7 @@ const { worldProps } = require('./survey');
 const { shapedKind, countsAsBuilt } = require('./blockNames');
 const { withSneak } = require('./attachedBlock');
 const { waitForCondition, errorMessage } = require('../core/utils');
+const { holdItem } = require('./holdItem');
 
 const SHAPED_CONFIG = {
     placeWaitMs: 1500, // 放了之後等伺服器回報
@@ -194,7 +195,7 @@ async function placeShaped(bot, target) {
     const click = async (ref, face, delta) => {
         const item = bot.inventory.items().find((it) => it.name === name);
         if (!item) throw new Error(`身上沒有 ${name}`);
-        if (!bot.heldItem || bot.heldItem.name !== name) await bot.equip(item, 'hand');
+        if (!(await holdItem(bot, name))) throw new Error(`${name} 換不到手上（伺服器一直退回）`);
         if (plan.look) {
             await bot.look(YAW[plan.look], plan.pitch, true);
             await waitTicks(bot, SHAPED_CONFIG.lookTicks);

@@ -18,14 +18,14 @@ const { AIR_NAMES } = require('./placement');
 const { worldProps } = require('./survey');
 const { attachedInfo } = require('./blockNames');
 const { waitForCondition, errorMessage } = require('../core/utils');
+const { holdItem, placedInstead } = require('./holdItem');
 
 const ATTACHED_CONFIG = {
     placeWaitMs: 1500, // 放了之後等伺服器回報那格變成目標方塊
     lookTicks: 2,      // 轉向、蹲下後等幾個 tick，確定已經送給伺服器再放
     // 放好後要跟藍圖一樣的狀態（沒列的像 lit、powered、waterlogged 是遊戲自己算的，不比）
     stateKeys: ['facing', 'face', 'shape', 'orientation'],
-    signWaitMs: 500,   // 告示牌放好後等一下再寫字（伺服器先開編輯畫面）
-    equipRetryMs: 400  // 換到手上後手上卻是空的（伺服器把點擊退回），等這麼久再換一次
+    signWaitMs: 500    // 告示牌放好後等一下再寫字（伺服器先開編輯畫面）
 };
 
 const DIRECTIONS = {
@@ -172,6 +172,7 @@ async function placeAttached(bot, target) {
         const block = bot.blockAt(pos);
         return Boolean(block) && block.name === name;
     };
+    const instead = () => placedInstead(bot, pos, name, AIR_NAMES);
     const item = bot.inventory.items().find((it) => it.name === info.item);
     if (!item) return { ok: false, reason: `身上沒有 ${info.item}` };
     const mount = mountFor(target);
@@ -192,25 +193,25 @@ async function placeAttached(bot, target) {
             if (mount.fallback) {
                 // 漏斗朝側面：點它要送進去的那格朝漏斗的那一面（蹲著，那格常是箱子、漏斗）
                 const into = bot.blockAt(pos.plus(mount.fallback.support));
-                if (!into || AIR_NAMES.has(into.name)) return { ok: false, reason: `隔空放沒反應，${name} 要送進去的那格（${pos.plus(mount.fallback.support)}）還沒蓋` };
+                if (!into || AIR_NAMES.has(into.name)) return { ok: false, reason: `隔空放沒反應，${name} 要送進去的那格（${pos.plus(mount.fallback.support)}）還沒蓋${instead()}` };
                 console.log(`⚠️ [建築] ${pos} 隔空放 ${name} 沒反應，改點它要送進去的 ${into.name}`);
                 setSneak(bot, true);
                 sneaking = true;
                 await waitTicks(bot, ATTACHED_CONFIG.lookTicks);
                 await bot._genericPlace(into, mount.fallback.face, { swingArm: 'right', delta: centerOf(mount.fallback.face), forceLook: 'ignore' });
                 if (await waitForCondition(isPlaced, ATTACHED_CONFIG.placeWaitMs)) return { ok: true, method: 'support' };
-                return { ok: false, reason: `隔空放、點 ${into.name} 都沒反應` };
+                return { ok: false, reason: `隔空放、點 ${into.name} 都沒反應${instead()}` };
             }
             // 隔空放沒反應：蹲著點底下方塊的頂面（箱子這樣不會接成大箱子，方向一樣看面向）
             const below = bot.blockAt(pos.offset(0, -1, 0));
-            if (!isSturdy(below)) return { ok: false, reason: '隔空放沒反應，底下也沒有方塊可以點' };
+            if (!isSturdy(below)) return { ok: false, reason: `隔空放沒反應，底下也沒有方塊可以點${instead()}` };
             console.log(`⚠️ [建築] ${pos} 隔空放 ${name} 沒反應，改點底下方塊的頂面`);
             setSneak(bot, true);
             sneaking = true;
             await waitTicks(bot, ATTACHED_CONFIG.lookTicks);
             await bot._genericPlace(below, DIRECTIONS.up, { swingArm: 'right', delta: centerOf(DIRECTIONS.up), forceLook: 'ignore' });
             if (await waitForCondition(isPlaced, ATTACHED_CONFIG.placeWaitMs)) return { ok: true, method: 'support', ...(await writeSign(bot, target)) };
-            return { ok: false, reason: '隔空放、點底下都沒反應' };
+            return { ok: false, reason: `隔空放、點底下都沒反應${instead()}` };
         }
         setSneak(bot, true);
         sneaking = true;
@@ -227,23 +228,7 @@ async function placeAttached(bot, target) {
     } finally {
         if (sneaking) setSneak(bot, false);
     }
-    return { ok: false, reason: `點了撐它的方塊（${support.name}）沒反應` };
-}
-
-/**
- * 把 name 拿到手上，確認真的拿著了。12/31 22:32 放完告示牌馬上放發射器，兩次都「must be holding an item to place」：
- * 換手的點擊被伺服器退回、手上變空的。沒拿到就等一下再換一次。
- * @returns {Promise<boolean>}
- */
-async function holdItem(bot, name, tries = 3) {
-    for (let i = 0; i < tries; i++) {
-        if (bot.heldItem && bot.heldItem.name === name) return true;
-        const item = bot.inventory.items().find((it) => it.name === name);
-        if (!item) return false;
-        if (i > 0) await new Promise((resolve) => setTimeout(resolve, ATTACHED_CONFIG.equipRetryMs));
-        await bot.equip(item, 'hand');
-    }
-    return Boolean(bot.heldItem && bot.heldItem.name === name);
+    return { ok: false, reason: `點了撐它的方塊（${support.name}）沒反應${instead()}` };
 }
 
 /**
