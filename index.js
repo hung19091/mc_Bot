@@ -35,6 +35,7 @@ const testRun = require('./src/task/testRun');
 const { installDamageRetreat } = require('./src/core/damageRetreat');
 const { installAutoEat } = require('./src/core/autoEat');
 const { installKillAura } = require('./src/core/killAura');
+const { installNoFall } = require('./src/core/noFall');
 const { installDeathLog } = require('./src/core/deathLog');
 const { installLagMonitor } = require('./src/core/lagMonitor');
 const { installRecipeBook } = require('./src/task/recipeBook');
@@ -82,6 +83,7 @@ let damageRetreat = null;
 let autoEat = null;
 // 常駐殺戮光環（config.KILL_AURA）；每個 bot 實例各裝一個
 let killAura = null;
+let noFall = null;
 // 死亡記錄（logs/死亡/）、LAG 偵測；每個 bot 實例各裝一個
 let deathLog = null;
 let lagMonitor = null;
@@ -140,6 +142,7 @@ function createBotInstance() {
   });
   // 一邊做事一邊打身邊的敵對生物；任務的定點擊殺在跑時讓給它
   killAura = installKillAura(bot, { canAttack: () => !attack.isAttackRunning() });
+  noFall = installNoFall(bot); // 往下掉超過 2 格就跟伺服器說站在地上（防摔傷）
   deathLog = installDeathLog(bot, { getMode: currentMode });
   lagMonitor = installLagMonitor(bot);
   installRecipeBook(bot); // 記下合成書已解鎖的配方（登入時伺服器傳來），合成時讓伺服器一鍵擺材料
@@ -262,6 +265,7 @@ function installBotEventHandlers(bot) {
     }
     if (autoEat) autoEat.remove();
     if (killAura) killAura.remove();
+    if (noFall) noFall.remove();
     if (deathLog) deathLog.remove();
     if (lagMonitor) lagMonitor.remove();
     // 任務循環綁著舊的 bot，重連後會在新 bot 的 spawn 重新啟動
