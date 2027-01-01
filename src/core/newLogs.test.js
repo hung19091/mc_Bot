@@ -110,7 +110,7 @@ test('死亡記錄：記死前的掉血（被誰打、掉多少）、附近生�
         console.log = realLog;
         log.remove();
     }
-    assert.ok(logs.some((t) => /💀 \[死亡\] BOT 死了（最後被 slime 打）/.test(t)));
+    assert.ok(logs.some((t) => /💀 \[死亡\] BOT 死了（最後：被 slime 打）/.test(t)));
     assert.strictEqual(written[0].folder, '死亡');
     assert.match(written[0].content, /血量 20 → 14（-6），被 slime 打/);
     assert.match(written[0].content, /在做：sort/);
