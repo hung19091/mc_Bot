@@ -572,11 +572,12 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
 
     reportResult(bot, ending.last, ending.baselineEmeralds, endEmeralds);
     notices.clear(`step-failed:${label}`);
+    // 身上有修補附魔、耐久不到一半的：去經驗農場站著修（修不動就回裝備區換好一點的）。
+    // 要在歸還之前：借來的劍、鎬還完就不在身上了（1/1 17:24 借的鑽石劍 17:27 就放回箱子，一直沒修到快壞）
+    await mendAfterTask(bot, isActive, { notify: (text) => notifyMaster(bot, text) });
+    if (!isActive()) return;
     // 抽獎發完才歸還：箱子可能在別的傳送點（例如裝備區的劍），傳送走會錯過抽獎訊息
     await giveBack(bot, borrowed, isActive, notices);
-    if (!isActive()) return;
-    // 身上有修補附魔、耐久不到一半的：去經驗農場站著修（修不動就回裝備區換好一點的），之後照常回家
-    await mendAfterTask(bot, isActive, { notify: (text) => notifyMaster(bot, text) });
     if (!isActive()) return;
 
     if (rule.storeAfter) {
