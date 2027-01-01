@@ -17,7 +17,8 @@
 const config = require('../../config');
 const buildMode = require('./buildMode');
 const { describeBlueprint } = require('./blueprint');
-const { reportWrongBlocks, surveyShortage, describeShortage } = require('./wrongBlocks');
+const { reportWrongBlocks, surveyShortage, describeShortage, staleHint } = require('./wrongBlocks');
+const { surveyAlignment } = require('./survey');
 const { errorMessage } = require('../core/utils');
 const { loadWholeSite } = require('./loadSite');
 const { resolveBlockName, supportedText, NOTE_BLOCK, isAllWord } = require('./blockNames');
@@ -180,7 +181,11 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
                 // 現場像是還沒收到真的方塊（全是石頭）就重新傳送一次再比（已經飛去載入、讀快照的不用）
                 if (view === bot) await buildMode.refreshIfHidden(bot, bp, () => !buildMode.isBuildRunning(), say);
                 if (sub.toLowerCase() !== 'check') {
-                    say(reportWrongBlocks(view, bp).text);
+                    const reported = reportWrongBlocks(view, bp);
+                    say(reported.text);
+                    const alignment = surveyAlignment(view, bp);
+                    const hint = staleHint(bp, alignment.checked > 0 ? alignment.matched / alignment.checked : 0, reported.count);
+                    if (hint) say(hint);
                     return;
                 }
                 const report = buildMode.inspect(view, bp);
@@ -189,6 +194,8 @@ async function handleBuildCommand(bot, args, { reply, stopOtherModes }) {
                 if (report.offset) say(`⚠️ ${buildMode.offsetText(report.offset)}`);
                 say(`🔍 全部方塊吻合 ${alignment.matched}/${alignment.checked}（${Math.round(ratio * 100)}%）${wrong > 0 ? `｜蓋錯 ${wrong} 格（BOT 不拆，bp wrong 看座標）` : ''}`);
                 for (const text of describeShortage(surveyShortage(view, bp))) say(text);
+                const hint = staleHint(bp, ratio, wrong);
+                if (hint) say(hint);
                 return;
             }
             case 'test': {

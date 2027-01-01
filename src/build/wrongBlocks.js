@@ -9,7 +9,8 @@ const { shapedDifferences, isDoorTop } = require('./shapedBlock');
 
 const WRONG_CONFIG = {
     replyCount: 10,  // 私訊列出最近的幾格（太長會被截成精簡版）
-    logLimit: 300    // 小黑窗最多印幾格（位置整個對錯時可能上千格）
+    logLimit: 300,   // 小黑窗最多印幾格（位置整個對錯時可能上千格）
+    staleRatio: 0.3  // 沒有蓋錯、吻合不到這個比例時，提醒主人投影可能動過還沒存檔
 };
 
 const FACING_NAMES = { north: '北', south: '南', east: '東', west: '西' };
@@ -170,4 +171,21 @@ function wrongHint(count) {
     return count > 0 ? `蓋錯 ${count} 格（BOT 不拆，私訊 bp wrong 看座標）` : '';
 }
 
-module.exports = { WRONG_CONFIG, surveyWrongBlocks, reportWrongBlocks, wrongHint, shortText, longText, surveyShortage, describeShortage };
+/** Litematica 設定檔什麼時候存的（說給主人看）。 */
+function savedAtText(bp) {
+    const at = bp && bp.placement && bp.placement.savedAt;
+    return at instanceof Date ? at.toLocaleString('zh-TW', { hour12: false }) : '?';
+}
+
+/**
+ * 沒有蓋錯、進度又很低時提醒：遊戲裡動過投影（移動、換藍圖）還沒換維度或重登，Litematica 不會存檔，BOT 讀到的是舊位置。
+ * 1/2 00:09 刷怪塔 v4：主人移過投影沒換分流，BOT 照 1/1 23:46 存的舊位置蓋，bp wrong 卻說沒有蓋錯。
+ * @param {number} ratio 全部方塊的吻合比例（0～1）
+ */
+function staleHint(bp, ratio, wrongCount = 0) {
+    if (wrongCount > 0 || !(ratio < WRONG_CONFIG.staleRatio)) return '';
+    return `⚠️ 進度很低（吻合 ${Math.round(ratio * 100)}%）。在遊戲裡動過投影（移動、換藍圖）又還沒換維度或重登的話，BOT 讀到的是舊位置`
+        + `（投影設定檔存於 ${savedAtText(bp)}）：先去別的維度再回來（或重登），再 bp load`;
+}
+
+module.exports = { WRONG_CONFIG, staleHint, savedAtText, surveyWrongBlocks, reportWrongBlocks, wrongHint, shortText, longText, surveyShortage, describeShortage };

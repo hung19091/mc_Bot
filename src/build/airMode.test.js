@@ -71,3 +71,11 @@ test('floorRightBelow：腳下 4.3 格（reach）內有實心方塊', () => {
     assert.strictEqual(hover.floorRightBelow(hoveringBot(15)), true);  // 落差 4
     assert.strictEqual(hover.floorRightBelow(hoveringBot(14)), false); // 落差 5
 });
+
+test('staleHint：沒有蓋錯、吻合不到 30% 才提醒投影可能動過沒存檔', () => {
+    const { staleHint } = require('./wrongBlocks');
+    const bp = { placement: { savedAt: new Date(2027, 0, 1, 23, 46, 56) } };
+    assert.match(staleHint(bp, 0.02, 0), /進度很低（吻合 2%）.*投影設定檔存於 .*23:46:56.*bp load/);
+    assert.strictEqual(staleHint(bp, 0.02, 3), '');
+    assert.strictEqual(staleHint(bp, 0.8, 0), '');
+});

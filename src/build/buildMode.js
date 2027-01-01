@@ -436,7 +436,7 @@ async function runBuild(bot, options, isActive, reply) {
         return;
     }
     const multi = blocks.length > 1;
-    reply(`🏗️ 開始全部蓋${name}：${bp.file}，原點 (${bp.placement.origin.join(', ')}) ${bp.dimension}。私訊 bp status 看進度、bp stop 停止。`);
+    reply(`🏗️ 開始全部蓋${name}：${bp.file}，原點 (${bp.placement.origin.join(', ')}) ${bp.dimension}（投影設定檔存於 ${require('./wrongBlocks').savedAtText(bp)}，之後在遊戲裡動過投影要先換維度或重登再 bp load）。私訊 bp status 看進度、bp stop 停止。`);
     if (multi) reply(`要蓋：${blocks.map((b) => `${displayName(b)} ${bp.counts[b]}`).join('、')}`);
     if (unsupported.length > 0) {
         const list = unsupported.sort((a, b) => bp.counts[b] - bp.counts[a]).map((b) => `${b} ${bp.counts[b]}`);
