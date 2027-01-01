@@ -42,7 +42,7 @@ test('bp air：開關存進工地設定、跟工地分流互不影響', () => {
     assert.match(handleAirMode('xx'), /用法/);
 });
 
-test('afterPlace：一般模式飛過去就落地；空中模式腳下 1 格內有地板才落地，不然浮著', async () => {
+test('afterPlace：一般模式飛過去就落地；空中模式腳下 4 格內有地板才落地，不然浮著', async () => {
     const realLog = console.log;
     console.log = () => { };
     try {
@@ -66,8 +66,8 @@ test('afterPlace：一般模式飛過去就落地；空中模式腳下 1 格內�
     }
 });
 
-test('floorRightBelow：腳下 1 格內有實心方塊', () => {
-    assert.strictEqual(hover.floorRightBelow(hoveringBot(19)), true);
-    assert.strictEqual(hover.floorRightBelow(hoveringBot(18)), true);
-    assert.strictEqual(hover.floorRightBelow(hoveringBot(17)), false);
+test('floorRightBelow：腳下 4.3 格（reach）內有實心方塊', () => {
+    assert.strictEqual(hover.floorRightBelow(hoveringBot(19)), true);  // 落差 0
+    assert.strictEqual(hover.floorRightBelow(hoveringBot(15)), true);  // 落差 4
+    assert.strictEqual(hover.floorRightBelow(hoveringBot(14)), false); // 落差 5
 });

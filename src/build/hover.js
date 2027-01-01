@@ -25,7 +25,7 @@ const HOVER_CONFIG = {
     landSearchDown: 8,     // 找落地點時往下找幾層
     landSearchUp: 3,       // 往上找幾層
     landSpotCount: 12,     // 交給航道規劃的候選落地點數（最近的幾個）
-    airLandDrop: 1,        // 空中建築模式：放完只有腳下這麼近（格）就有地板才落地，不然浮著直接飛去下一格
+    airLandDrop: null,     // 空中建築模式：放完腳下這麼近（格）內有地板才落地，不然浮著直接飛去下一格；null＝跟 reach 一樣（手搆得到的距離）
     teleportSettleMs: 1500 // 浮著等傳送：被傳送後等這麼久（區塊載入）再看底下有沒有地板
 };
 
@@ -174,11 +174,11 @@ function isHovering(bot) {
     return hoverState.has(bot);
 }
 
-/** 腳下 airLandDrop 格內就有地板（關掉飛行馬上站穩、不用找落地點）。 */
+/** 腳下 airLandDrop 格內就有地板（沒設就用 reach：手搆得到的距離）。落差超過 3 格 endHover 會先往下飛，不會摔傷。 */
 function floorRightBelow(bot) {
     if (!bot.entity) return false;
     const floor = floorBelow(bot, bot.entity.position);
-    return Boolean(floor) && !floor.unknown && bot.entity.position.y - floor.feetY <= HOVER_CONFIG.airLandDrop + 1e-6;
+    return Boolean(floor) && !floor.unknown && bot.entity.position.y - floor.feetY <= (HOVER_CONFIG.airLandDrop ?? HOVER_CONFIG.reach) + 1e-6;
 }
 
 /**

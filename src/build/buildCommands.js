@@ -11,7 +11,7 @@
 //   bp status         目前進度
 //   bp ts [分流]      工地在第幾分流（bp 分流 也可以）：bp ts 37 設定、bp ts 這裡（或 bp ts here）用 BOT 現在的分流、bp ts 清除 改回照 SITE_COMMANDS、
 //                     bp ts 看目前設定。存在 build-site.json，馬上生效、重開 BOT 還記得
-//   bp air [on|off]   空中建築模式（bp 空中 也可以）：開著時放完不落地，除非腳下 1 格內就有地板；浮著直接飛去下一格
+//   bp air [on|off]   空中建築模式（bp 空中 也可以）：開著時放完不落地，除非腳下 4 格內（手搆得到的距離）就有地板；浮著直接飛去下一格
 //                     （懸空的建築只能這樣蓋，比較耗飛行時間）。每一輪做完、去材料站、停下時照樣落地。沒寫 on/off 看目前設定，重開 BOT 還記得
 //   bp stop           停止建築模式（stop 也會停）
 const config = require('../../config');
@@ -248,7 +248,7 @@ const AIR_OFF = ['off', '關', '關閉', '0', 'false'];
 function handleAirMode(arg) {
     const word = String(arg).trim().toLowerCase();
     const describe = (on) => (on
-        ? '🕊️ 空中建築模式：開。放完不落地（除非腳下 1 格內就有地板），浮著直接飛去下一格；每輪做完、去材料站、停下時才落地。比較耗飛行時間'
+        ? '🕊️ 空中建築模式：開。放完不落地（除非腳下 4 格內（手搆得到的距離）就有地板），浮著直接飛去下一格；每輪做完、去材料站、停下時才落地。比較耗飛行時間'
         : '🧱 空中建築模式：關。放完就落地（省飛行時間）');
     if (!word) return `${describe(siteShard.airMode())}（bp air on／bp air off 切換）`;
     const on = AIR_ON.includes(word) ? true : AIR_OFF.includes(word) ? false : null;
