@@ -307,11 +307,14 @@ test('放漏斗朝側面：隔空放沒反應就蹲著點它要送進去的那�
     }
 });
 
-test('立著的告示牌：會放（吊牌不會）、物品同名；屏障、光源是生存拿不到的', () => {
+test('立著的告示牌：會放（吊牌不會）、物品同名；屏障、光源照簡單方塊放，結構空位是生存拿不到的', () => {
     for (const id of ['oak_sign', 'spruce_sign', 'cherry_sign']) assert.ok(isBuildable(id), `${id} 應該會放`);
     assert.strictEqual(isBuildable('oak_hanging_sign'), false);
     assert.strictEqual(itemForBlock('oak_sign'), 'oak_sign');
-    assert.ok(isCreativeOnly('barrier') && isCreativeOnly('light'));
+    assert.ok(isCreativeOnly('structure_void'));
+    assert.ok(!isCreativeOnly('barrier') && !isCreativeOnly('light'));
+    assert.ok(isBuildable('barrier') && isBuildable('light'));
+    assert.deepStrictEqual([resolveBlockName('屏障'), resolveBlockName('光源'), displayName('light')], ['barrier', 'light', '光源']);
     assert.strictEqual(isCreativeOnly('oak_sign'), false);
 });
 

@@ -7,7 +7,8 @@
 //   照面向放的（mount: 'look6'、'crafter'、'hopper'）：活塞、黏性活塞、發射器、投擲器、偵測器、合成器、漏斗，見 attachedBlock.js
 //   告示牌（牆上的、立著的 16 個方向）：照藍圖寫字
 // 還不會放的：吊牌、盆栽（要兩種材料）、床之類，列給主人自己蓋。
-// 生存拿不到的（屏障、光源、結構空位…）：BOT 不放，回報時另外標「生存拿不到」。
+// 屏障、光源：廢土拿得到（材料站有），照簡單方塊放（隔空放）；光源的亮度看物品，放完比對 level。
+// 生存拿不到的（結構空位、指令方塊…）：BOT 不放，回報時另外標「生存拿不到」。
 // 活塞頭：活塞通電伸出就會自己出現，不用蓋（讀藍圖時就拿掉，見 blueprint.js）。
 
 // 簡單方塊：中文名稱（第一個是回報用的）
@@ -20,7 +21,10 @@ const SIMPLE_BLOCKS = {
     hay_block: ['乾草', '乾草捆', '稻草'],
     sand: ['沙子', '沙'],
     dirt: ['泥土', '土'],
-    blue_wool: ['藍色羊毛']
+    blue_wool: ['藍色羊毛'],
+    // 廢土有開放拿：屏障是看不見的完整方塊；光源沒有碰撞箱，一樣隔空放
+    barrier: ['屏障', '屏障方塊'],
+    light: ['光源', '光源方塊']
 };
 
 // 紅石類：要放在撐得住的方塊上面；中繼器要轉方向、調延遲。物品名稱和方塊不一樣的寫在 item
@@ -172,10 +176,10 @@ function isGravityBlock(id) {
 }
 
 // 生存模式拿不到的方塊（只有創造模式或指令給得到）
-const CREATIVE_ONLY = new Set(['barrier', 'light', 'structure_void', 'command_block', 'chain_command_block', 'repeating_command_block',
+const CREATIVE_ONLY = new Set(['structure_void', 'command_block', 'chain_command_block', 'repeating_command_block',
     'structure_block', 'jigsaw', 'bedrock', 'end_portal_frame', 'reinforced_deepslate', 'spawner', 'trial_spawner', 'vault', 'test_block', 'test_instance_block']);
 
-/** 生存拿不到的方塊（回報時標「生存拿不到」，不叫主人補貨）。 */
+/** 生存拿不到的方塊（回報時標「生存拿不到」，不叫主人補貨）。屏障、光源廢土拿得到，不算。 */
 function isCreativeOnly(id) {
     return CREATIVE_ONLY.has(id);
 }

@@ -93,8 +93,13 @@ async function placeSimpleBlock(bot, target) {
     return isPlaced() ? { ok: true, method: 'neighbour' } : { ok: false, reason: `隔空放沒反應，旁邊也沒有方塊可以點${placedInstead(bot, pos, name, AIR_NAMES)}` };
 }
 
-/** 放好後檢查方向（只有有軸向的方塊要看）；對的回傳空字串。 */
+/** 放好後檢查方向（只有有軸向的方塊要看）、光源的亮度（看物品，BOT 調不了）；對的回傳空字串。 */
 function describeStateProblem(bot, target) {
+    if (target.name === 'light' && target.props.level !== undefined) {
+        const block = bot.blockAt(target.pos);
+        const level = block ? worldProps(block).level : undefined;
+        return level === undefined || String(level) === String(target.props.level) ? '' : `（⚠️ 亮度是 ${level}，要 ${target.props.level}：材料站的光源亮度不對）`;
+    }
     if (!target.props.axis) return '';
     const block = bot.blockAt(target.pos);
     const axis = block ? worldProps(block).axis : undefined;

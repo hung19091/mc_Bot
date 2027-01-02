@@ -162,6 +162,21 @@ test('簡單方塊：乾草捆依軸向點對應的面；隔空放沒反應改�
     }
 });
 
+test('光源：照簡單方塊隔空放；亮度跟藍圖不一樣就說材料站的光源亮度不對', async () => {
+    const restore = override(simpleBlock.SIMPLE_CONFIG, { placeWaitMs: 30 });
+    try {
+        const pos = new Vec3(5, 5, 5);
+        const light = { pos, name: 'light', props: { level: '15', waterlogged: 'false' } };
+        const bot = worldBot({}, [{ name: 'light', count: 3 }]);
+        bot._genericPlace = async () => { bot.world[key(pos)] = { name: 'light', boundingBox: 'empty', getProperties: () => ({ level: 15, waterlogged: false }) }; };
+        assert.deepStrictEqual(await simpleBlock.placeSimpleBlock(bot, light), { ok: true, method: 'air' });
+        assert.strictEqual(simpleBlock.describeStateProblem(bot, light), '');
+        assert.match(simpleBlock.describeStateProblem(bot, { ...light, props: { level: '10' } }), /亮度是 15，要 10/);
+    } finally {
+        restore();
+    }
+});
+
 // ---------- 材料站 ----------
 
 /**

@@ -146,13 +146,13 @@ test('describeShortage：多的排前面、BOT 不會放的後面寫「要你蓋
         const list = [
             { block: 'cobblestone', missing: 10, wrong: 2, buildable: true },
             { block: 'red_bed', missing: 3, wrong: 0, buildable: false },
-            { block: 'barrier', missing: 5, wrong: 0, buildable: false, creative: true }
+            { block: 'structure_void', missing: 5, wrong: 0, buildable: false, creative: true }
         ];
         const itemNames = require('../core/itemNames');
-        itemNames.setItemNames({ red_bed: '紅色床', barrier: '屏障' }); // 自己的名稱表沒有的用遊戲的繁中名稱
+        itemNames.setItemNames({ red_bed: '紅色床', structure_void: '結構空位' }); // 自己的名稱表沒有的用遊戲的繁中名稱
         try {
-            // 屏障這種生存拿不到的標「生存拿不到」，不是「要你蓋」
-            assert.deepStrictEqual(wrongBlocks.describeShortage({ list, unloaded: 0 }), ['📋 還缺 3 種、共 20 個：鵝卵石 12（蓋錯 2）、紅色床 3（要你蓋）、屏障 5（生存拿不到）']);
+            // 結構空位這種生存拿不到的標「生存拿不到」，不是「要你蓋」
+            assert.deepStrictEqual(wrongBlocks.describeShortage({ list, unloaded: 0 }), ['📋 還缺 3 種、共 20 個：鵝卵石 12（蓋錯 2）、紅色床 3（要你蓋）、結構空位 5（生存拿不到）']);
         } finally {
             itemNames.setItemNames({});
         }
