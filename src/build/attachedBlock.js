@@ -11,6 +11,7 @@
 //   crafter（合成器）：orientation = 正面_頂面。正面跟 look6 一樣；正面朝上下時，頂面看玩家水平面向
 //   hopper（漏斗）：facing = 點的那一面的反方向（朝向被點的那格），點頂面、底面都是朝下；隔空放時也照「點哪一面」算
 //   牆上的告示牌：跟 wall 一樣放，放好照藍圖寫字
+//   standing（立著的告示牌）：點底下方塊的頂面；rotation 0～15 看玩家面向（正面朝向玩家），先轉到那個角度，放好照藍圖寫字
 // 點真的方塊時一律蹲著：底下是音階盒、中繼器、箱子這種右鍵會有反應的方塊，不蹲會變成調音／開箱而不是放方塊。
 // 箱子不蹲（蹲著放不會跟旁邊的箱子接成大箱子），所以用隔空放。
 const { Vec3 } = require('vec3');
@@ -24,7 +25,7 @@ const ATTACHED_CONFIG = {
     placeWaitMs: 1500, // 放了之後等伺服器回報那格變成目標方塊
     lookTicks: 2,      // 轉向、蹲下後等幾個 tick，確定已經送給伺服器再放
     // 放好後要跟藍圖一樣的狀態（沒列的像 lit、powered、waterlogged 是遊戲自己算的，不比）
-    stateKeys: ['facing', 'face', 'shape', 'orientation'],
+    stateKeys: ['facing', 'face', 'shape', 'orientation', 'rotation'],
     signWaitMs: 500    // 告示牌放好後等一下再寫字（伺服器先開編輯畫面）
 };
 
@@ -36,6 +37,15 @@ const OPPOSITE = { north: 'south', south: 'north', east: 'west', west: 'east', u
 const STEEP = 1.5; // 往上／往下看的仰角（弧度，接近垂直；最接近的面向才會是上下）
 // mineflayer 的 yaw：面向北（-z）是 0，西 π/2，南 π，東 -π/2
 const YAW = { north: 0, west: Math.PI / 2, south: Math.PI, east: -Math.PI / 2 };
+
+/**
+ * 立著的告示牌 rotation（0 = 正面朝南，每多 1 往西轉 22.5°）→ 放的時候 mineflayer 的 yaw。
+ * 正面朝向玩家：rotation 0 要面向北（yaw 0）、4（朝西）要面向東（-π/2），所以 yaw = -rotation × π/8。
+ */
+function yawForRotation(rotation) {
+    const r = ((Number(rotation) || 0) % 16 + 16) % 16;
+    return r === 0 ? 0 : -r * Math.PI / 8;
+}
 
 /** 面向 dir（north…、up、down）要怎麼轉頭：水平的轉 yaw、仰角 0；上下的不轉 yaw、抬頭或低頭。 */
 function lookToward(dir) {
@@ -78,6 +88,8 @@ function mountFor(target) {
             return { support: DIRECTIONS.down, face: DIRECTIONS.up, look: facing, air: false };
         case 'look':
             return { support: null, face: DIRECTIONS.up, look: OPPOSITE[facing] || null, air: true };
+        case 'standing':
+            return { support: DIRECTIONS.down, face: DIRECTIONS.up, look: null, yaw: yawForRotation(props.rotation), air: false };
         default: // floor
             return { support: DIRECTIONS.down, face: DIRECTIONS.up, look: null, air: false };
     }
@@ -182,8 +194,8 @@ async function placeAttached(bot, target) {
     let sneaking = false;
     try {
         if (!(await holdItem(bot, info.item))) return { ok: false, reason: `${info.item} 換不到手上（伺服器一直退回）` };
-        if (mount.look || mount.pitch !== undefined) {
-            const yaw = mount.look ? YAW[mount.look] : bot.entity.yaw;
+        if (mount.look || mount.pitch !== undefined || mount.yaw !== undefined) {
+            const yaw = mount.look ? YAW[mount.look] : (mount.yaw !== undefined ? mount.yaw : bot.entity.yaw);
             await bot.look(yaw, mount.pitch !== undefined ? mount.pitch : (mount.face === DIRECTIONS.down ? 0.5 : -0.5), true);
         }
         if (mount.air) {
@@ -259,6 +271,7 @@ function describeAttachedProblem(bot, target) {
 module.exports = {
     ATTACHED_CONFIG,
     mountFor,
+    yawForRotation,
     hasSupport,
     stateDifferences,
     surveyAttached,

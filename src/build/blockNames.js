@@ -5,8 +5,9 @@
 //   靠著別的方塊的（ATTACHED_BLOCKS）：火把、鐵軌、梯子、拉桿、按鈕、箱子…，見 attachedBlock.js
 //   形狀會變的（shapedKind）：樓梯、半磚、柵欄、玻璃片、牆、門、地板門、柵欄門、燈籠、木桶、樹葉、草地…，見 shapedBlock.js
 //   照面向放的（mount: 'look6'、'crafter'、'hopper'）：活塞、黏性活塞、發射器、投擲器、偵測器、合成器、漏斗，見 attachedBlock.js
-//   牆上的告示牌：照藍圖寫字
-// 還不會放的：立著的告示牌（16 個方向）、盆栽（要兩種材料）、床之類，列給主人自己蓋。
+//   告示牌（牆上的、立著的 16 個方向）：照藍圖寫字
+// 還不會放的：吊牌、盆栽（要兩種材料）、床之類，列給主人自己蓋。
+// 生存拿不到的（屏障、光源、結構空位…）：BOT 不放，回報時另外標「生存拿不到」。
 // 活塞頭：活塞通電伸出就會自己出現，不用蓋（讀藍圖時就拿掉，見 blueprint.js）。
 
 // 簡單方塊：中文名稱（第一個是回報用的）
@@ -124,6 +125,11 @@ function attachedInfo(id) {
         const item = id.replace(/_wall_sign$/, '_sign');
         if (blockRegistry().itemsByName[item]) return { names: [id], item, mount: 'wall', sign: true };
     }
+    // 立著的告示牌（oak_sign…）：放在底下方塊上面，方向（rotation 0～15）看 BOT 面向
+    if (typeof id === 'string' && id.endsWith('_sign') && !id.endsWith('_hanging_sign') && !id.endsWith('_wall_sign')
+        && blockRegistry().blocksByName[id] && blockRegistry().itemsByName[id]) {
+        return { names: [id], item: id, mount: 'standing', sign: true };
+    }
     return null;
 }
 
@@ -165,6 +171,15 @@ function isGravityBlock(id) {
     return GRAVITY_BLOCKS.has(id) || id.endsWith('_concrete_powder');
 }
 
+// 生存模式拿不到的方塊（只有創造模式或指令給得到）
+const CREATIVE_ONLY = new Set(['barrier', 'light', 'structure_void', 'command_block', 'chain_command_block', 'repeating_command_block',
+    'structure_block', 'jigsaw', 'bedrock', 'end_portal_frame', 'reinforced_deepslate', 'spawner', 'trial_spawner', 'vault', 'test_block', 'test_instance_block']);
+
+/** 生存拿不到的方塊（回報時標「生存拿不到」，不叫主人補貨）。 */
+function isCreativeOnly(id) {
+    return CREATIVE_ONLY.has(id);
+}
+
 /** BOT 會不會放這種方塊（全部蓋時，不會的列給主人自己蓋）。 */
 function isBuildable(id) {
     return id === NOTE_BLOCK || own(REDSTONE_BLOCKS, id) || Boolean(attachedInfo(id)) || Boolean(shapedKind(id)) || isPlainFullBlock(id);
@@ -199,6 +214,6 @@ function supportedText() {
 }
 
 module.exports = {
-    resolveBlockName, displayName, isGravityBlock, isBuildable, isRedstoneBlock, isAttachedBlock, attachedInfo, isPlainFullBlock, shapedKind, countsAsBuilt,
+    resolveBlockName, displayName, isGravityBlock, isCreativeOnly, isBuildable, isRedstoneBlock, isAttachedBlock, attachedInfo, isPlainFullBlock, shapedKind, countsAsBuilt,
     itemForBlock, isAllWord, supportedText, NOTE_BLOCK, SIMPLE_BLOCKS, REDSTONE_BLOCKS, ATTACHED_BLOCKS
 };

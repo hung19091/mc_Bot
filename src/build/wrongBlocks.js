@@ -3,7 +3,7 @@
 // bp check 另外列出每種方塊還缺幾個（還沒蓋＋蓋錯要換的），方便去材料站補貨。
 const { AIR_NAMES } = require('./placement');
 const { worldProps } = require('./survey');
-const { displayName, isBuildable, isAttachedBlock, shapedKind, countsAsBuilt } = require('./blockNames');
+const { displayName, isBuildable, isAttachedBlock, shapedKind, countsAsBuilt, isCreativeOnly } = require('./blockNames');
 const { stateDifferences } = require('./attachedBlock');
 const { shapedDifferences, isDoorTop } = require('./shapedBlock');
 
@@ -102,7 +102,8 @@ function reportWrongBlocks(bot, bp) {
  * bp check 用：藍圖裡每種方塊現場還缺幾個（不限 BOT 會不會放），讓主人知道要補哪些貨。
  *   missing：現場是空氣（還沒蓋）；wrong：現場是別的方塊（拆掉後要換成這種）
  * 中繼器只是方向不對不算缺（不用多拿材料）。多的排前面。
- * @returns {{list: {block: string, missing: number, wrong: number, buildable: boolean}[], unloaded: number}}
+ * creative：生存拿不到的（屏障、光源…），只標出來，不叫主人補貨。
+ * @returns {{list: {block: string, missing: number, wrong: number, buildable: boolean, creative: boolean}[], unloaded: number}}
  */
 function surveyShortage(bot, bp) {
     const byBlock = new Map();
@@ -114,7 +115,7 @@ function surveyShortage(bot, bp) {
             continue;
         }
         if (countsAsBuilt(target.name, block.name) || isDoorTop(target)) continue; // 門一個物品蓋兩格
-        if (!byBlock.has(target.name)) byBlock.set(target.name, { block: target.name, missing: 0, wrong: 0, buildable: isBuildable(target.name) });
+        if (!byBlock.has(target.name)) byBlock.set(target.name, { block: target.name, missing: 0, wrong: 0, buildable: isBuildable(target.name), creative: isCreativeOnly(target.name) });
         const entry = byBlock.get(target.name);
         if (AIR_NAMES.has(block.name)) entry.missing += 1;
         else entry.wrong += 1;
@@ -126,7 +127,7 @@ function surveyShortage(bot, bp) {
 
 /** 一種方塊的短格式：鵝卵石 12、音階盒 7（蓋錯 6）；BOT 不會放的後面寫「要你蓋」（遊戲聊天顯示不出 emoji，也不會被看成整串都不會放） */
 function shortageItemText(e) {
-    const notes = [e.wrong > 0 ? `蓋錯 ${e.wrong}` : '', e.buildable ? '' : '要你蓋'].filter(Boolean);
+    const notes = [e.wrong > 0 ? `蓋錯 ${e.wrong}` : '', e.creative ? '生存拿不到' : (e.buildable ? '' : '要你蓋')].filter(Boolean);
     return `${displayName(e.block)} ${e.missing + e.wrong}${notes.length ? `（${notes.join('，')}）` : ''}`;
 }
 
@@ -143,7 +144,7 @@ function describeShortage({ list, unloaded }, { maxChars = 200, maxMessages = 3 
     const count = list.reduce((sum, e) => sum + e.missing + e.wrong, 0);
     console.log(`📋 [建築] bp check：還缺 ${list.length} 種、共 ${count} 個${unloadedText}：`);
     for (const e of list) {
-        console.log(`  📋 ${displayName(e.block)}（${e.block}）：缺 ${e.missing + e.wrong}｜還沒蓋 ${e.missing}、蓋錯 ${e.wrong}${e.buildable ? '' : '｜🙋 BOT 不會放，要你蓋'}`);
+        console.log(`  📋 ${displayName(e.block)}（${e.block}）：缺 ${e.missing + e.wrong}｜還沒蓋 ${e.missing}、蓋錯 ${e.wrong}${e.creative ? '｜⛔ 生存拿不到（創造模式方塊），BOT 不放' : (e.buildable ? '' : '｜🙋 BOT 不會放，要你蓋')}`);
     }
     const messages = [];
     let current = `📋 還缺 ${list.length} 種、共 ${count} 個${unloadedText}：`;

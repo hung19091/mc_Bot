@@ -133,8 +133,8 @@ test('surveyShortage：每種方塊還缺幾個（還沒蓋＋蓋錯），不限
     const { list, unloaded } = wrongBlocks.surveyShortage(bot, bp);
     assert.strictEqual(unloaded, 1);
     assert.deepStrictEqual(list, [
-        { block: 'note_block', missing: 1, wrong: 1, buildable: true },
-        { block: 'red_bed', missing: 1, wrong: 0, buildable: false }
+        { block: 'note_block', missing: 1, wrong: 1, buildable: true, creative: false },
+        { block: 'red_bed', missing: 1, wrong: 0, buildable: false, creative: false }
     ]);
 });
 
@@ -145,12 +145,14 @@ test('describeShortage：多的排前面、BOT 不會放的後面寫「要你蓋
     try {
         const list = [
             { block: 'cobblestone', missing: 10, wrong: 2, buildable: true },
-            { block: 'red_bed', missing: 3, wrong: 0, buildable: false }
+            { block: 'red_bed', missing: 3, wrong: 0, buildable: false },
+            { block: 'barrier', missing: 5, wrong: 0, buildable: false, creative: true }
         ];
         const itemNames = require('../core/itemNames');
-        itemNames.setItemNames({ red_bed: '紅色床' }); // 自己的名稱表沒有的用遊戲的繁中名稱
+        itemNames.setItemNames({ red_bed: '紅色床', barrier: '屏障' }); // 自己的名稱表沒有的用遊戲的繁中名稱
         try {
-            assert.deepStrictEqual(wrongBlocks.describeShortage({ list, unloaded: 0 }), ['📋 還缺 2 種、共 15 個：鵝卵石 12（蓋錯 2）、紅色床 3（要你蓋）']);
+            // 屏障這種生存拿不到的標「生存拿不到」，不是「要你蓋」
+            assert.deepStrictEqual(wrongBlocks.describeShortage({ list, unloaded: 0 }), ['📋 還缺 3 種、共 20 個：鵝卵石 12（蓋錯 2）、紅色床 3（要你蓋）、屏障 5（生存拿不到）']);
         } finally {
             itemNames.setItemNames({});
         }

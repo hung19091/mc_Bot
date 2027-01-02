@@ -7,7 +7,7 @@ const attached = require('./attachedBlock');
 const redstone = require('./redstoneBlock');
 const wrongBlocks = require('./wrongBlocks');
 const { planJob } = require('./jobs');
-const { resolveBlockName, itemForBlock, displayName, isBuildable } = require('./blockNames');
+const { resolveBlockName, itemForBlock, displayName, isBuildable, isCreativeOnly } = require('./blockNames');
 require('../core/itemNames').setItemNames({}); // 方塊中文名稱不讀這台電腦的遊戲檔，測試結果跟有沒有裝遊戲無關
 
 const key = (p) => `${p.x},${p.y},${p.z}`;
@@ -54,7 +54,7 @@ test('名稱：鐵軌、紅石火把、梯子、拉桿、按鈕、箱子、比�
     for (const id of ['rail', 'powered_rail', 'redstone_torch', 'redstone_wall_torch', 'ladder', 'lever', 'stone_button', 'oak_button', 'chest', 'comparator', 'red_wool', 'oak_log', 'white_concrete']) {
         assert.ok(isBuildable(id), `${id} 應該會放`);
     }
-    for (const id of ['oak_sign', 'potted_bamboo', 'red_bed', 'oak_hanging_sign']) {
+    for (const id of ['potted_bamboo', 'red_bed', 'oak_hanging_sign']) {
         assert.ok(!isBuildable(id), `${id} 還不會放`);
     }
 });
@@ -301,6 +301,52 @@ test('放漏斗朝側面：隔空放沒反應就蹲著點它要送進去的那�
         const piston = await attached.placeAttached(bot, { pos: new Vec3(0, 2, 0), name: 'piston', props: { facing: 'up' } });
         assert.strictEqual(piston.ok, true);
         assert.ok(bot.entity.pitch < -1.4); // 朝上：低頭放
+    } finally {
+        Object.assign(attached.ATTACHED_CONFIG, config);
+        bot.close();
+    }
+});
+
+test('立著的告示牌：會放（吊牌不會）、物品同名；屏障、光源是生存拿不到的', () => {
+    for (const id of ['oak_sign', 'spruce_sign', 'cherry_sign']) assert.ok(isBuildable(id), `${id} 應該會放`);
+    assert.strictEqual(isBuildable('oak_hanging_sign'), false);
+    assert.strictEqual(itemForBlock('oak_sign'), 'oak_sign');
+    assert.ok(isCreativeOnly('barrier') && isCreativeOnly('light'));
+    assert.strictEqual(isCreativeOnly('oak_sign'), false);
+});
+
+test('立著的告示牌怎麼轉：正面朝向 BOT，rotation 0（朝南）面向北、4（朝西）面向東、8（朝北）面向南、12（朝東）面向西', () => {
+    const near = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) < 1e-9;
+    assert.ok(near(attached.yawForRotation(0), 0));
+    assert.ok(near(attached.yawForRotation(4), -Math.PI / 2));
+    assert.ok(near(attached.yawForRotation(8), Math.PI));
+    assert.ok(near(attached.yawForRotation(12), Math.PI / 2));
+    assert.ok(near(attached.yawForRotation(2), -Math.PI / 4)); // 西南：面向東北
+    const m = attached.mountFor({ name: 'oak_sign', props: { rotation: '6' } });
+    assert.deepStrictEqual([key(m.support), key(m.face), m.air], ['0,-1,0', '0,1,0', false]);
+    assert.ok(near(m.yaw, -6 * Math.PI / 8));
+});
+
+test('立著的告示牌：先轉到藍圖的角度，蹲著點底下方塊的頂面放，照藍圖寫字；放歪了會說 rotation 不對', async () => {
+    const config = { ...attached.ATTACHED_CONFIG };
+    Object.assign(attached.ATTACHED_CONFIG, { placeWaitMs: 30, signWaitMs: 1 });
+    const pos = new Vec3(0, 1, 0);
+    const bot = fakeBot({ '0,0,0': STONE }, [{ name: 'oak_sign', count: 1 }]);
+    const signs = [];
+    const calls = [];
+    bot.updateSign = (block, text) => signs.push([key(block.position), text]);
+    bot._genericPlace = async (ref, face) => {
+        calls.push({ ref: key(ref.position), face: key(face), yaw: bot.entity.yaw, sneaking: bot.sneaks.at(-1) === true });
+        bot.world[key(pos)] = state('oak_sign', { rotation: 4 }, 'empty');
+    };
+    try {
+        const target = { pos, name: 'oak_sign', props: { rotation: '4' }, text: ['往東', '', '', ''] };
+        assert.strictEqual((await attached.placeAttached(bot, target)).ok, true);
+        assert.deepStrictEqual(calls.map((c) => [c.ref, c.face, c.sneaking]), [['0,0,0', '0,1,0', true]]);
+        assert.ok(Math.abs(calls[0].yaw + Math.PI / 2) < 1e-9); // 朝西的告示牌：面向東放
+        assert.deepStrictEqual(signs, [['0,1,0', '往東\n\n\n']]);
+        assert.strictEqual(attached.describeAttachedProblem(bot, target), '');
+        assert.match(attached.describeAttachedProblem(bot, { ...target, props: { rotation: '5' } }), /rotation 是 4，要 5/);
     } finally {
         Object.assign(attached.ATTACHED_CONFIG, config);
         bot.close();

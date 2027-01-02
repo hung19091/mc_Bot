@@ -13,7 +13,7 @@ const { loadBlueprint, loadFromPlacement, describeBlueprint, posKey } = require(
 // materials、site、jobs 用模組物件呼叫（materials.fetchMaterial…），測試才換得掉
 const materials = require('./materials');
 const { endHover, bodyOverlapsCell } = require('./hover');
-const { displayName, isBuildable, itemForBlock, NOTE_BLOCK } = require('./blockNames');
+const { displayName, isBuildable, itemForBlock, NOTE_BLOCK, isCreativeOnly } = require('./blockNames');
 const site = require('./site');
 const jobs = require('./jobs');
 const spectator = require('./spectator');
@@ -445,8 +445,11 @@ async function runBuild(bot, options, isActive, reply) {
     reply(`🏗️ 開始全部蓋${name}：${bp.file}，原點 (${bp.placement.origin.join(', ')}) ${bp.dimension}（投影設定檔存於 ${require('./wrongBlocks').savedAtText(bp)}，之後在遊戲裡動過投影要先換維度或重登再 bp load）。私訊 bp status 看進度、bp stop 停止。`);
     if (multi) reply(`要蓋：${blocks.map((b) => `${displayName(b)} ${bp.counts[b]}`).join('、')}`);
     if (unsupported.length > 0) {
-        const list = unsupported.sort((a, b) => bp.counts[b] - bp.counts[a]).map((b) => `${b} ${bp.counts[b]}`);
-        reply(`🙋 BOT 還不會放、要你蓋的：${list.join('、')}`);
+        const text = (names) => names.sort((a, b) => bp.counts[b] - bp.counts[a]).map((b) => `${b} ${bp.counts[b]}`).join('、');
+        const creative = unsupported.filter(isCreativeOnly);
+        const manual = unsupported.filter((b) => !isCreativeOnly(b));
+        if (manual.length > 0) reply(`🙋 BOT 還不會放、要你蓋的：${text(manual)}`);
+        if (creative.length > 0) reply(`⛔ 生存拿不到的創造模式方塊，BOT 不放：${text(creative)}`);
     }
     if (absent.length > 0) reply(`藍圖裡沒有${absent.map(displayName).join('、')}，略過。`);
 
