@@ -22,6 +22,7 @@ const { checkAndSupply } = require('../mining/supplies');
 const { recentLines, recentLogLines, writeEventLog, logFileName } = require('../core/logFile');
 const { checkQuota } = require('./dailyQuota');
 const { mendAfterTask } = require('./mendRepair');
+const idleSpot = require('./idleSpot'); // 用 idleSpot.xxx 呼叫，測試才換得掉
 
 const state = {
     running: false,
@@ -418,12 +419,14 @@ async function runLoop(bot, isActive, notices) {
                 logWaiting('loading', '⏳ [任務] 任務資訊讀取中，等待...');
             } else if (info.status === 'none') {
                 logWaiting(`none:${info.taskName}`, `⏳ [任務] 目前不能接任務（${describeTask(info)}），等待中...`);
+                await idleSpot.goIdle(bot, isActive, `不能接任務：${describeTask(info)}`);
             } else if (info.status === 'cooldown') {
                 // 倒數每秒都在變，不能拿時間當成「同一件事」的判斷，不然會一直印
                 const waitMs = info.cooldownMs === null
                     ? TASK_CONFIG.pollMs
                     : Math.min(info.cooldownMs + TASK_CONFIG.cooldownExtraMs, TASK_CONFIG.cooldownMaxWaitMs);
                 logWaiting('cooldown', `⏳ [任務] 任務冷卻中，${Math.ceil(waitMs / 1000)} 秒後再看任務清單`);
+                await idleSpot.goIdle(bot, isActive, '任務冷卻中');
                 await pause(waitMs, isActive);
                 continue;
             } else if (info.status === 'limit') {
@@ -431,14 +434,18 @@ async function runLoop(bot, isActive, notices) {
                 if (!state.limitSince) state.limitSince = Date.now();
                 const limit = info.dailyLimit ? `（${info.dailyLimit} 個）` : '';
                 notices.once(`limit:${logFileName()}`, `🏁 已達每日任務上限${limit}，任務模式保持開著，任務重置後自動繼續。`);
+                await idleSpot.goIdle(bot, isActive, '已達每日任務上限');
                 await pause(LIMIT_WAIT_MS, isActive);
                 continue;
             } else if (info.status === 'available' && !takeQuota(notices)) {
                 // 今天解到 LIMIT - RESERVE 個，最後幾個留給鑽石時段：先等，一分鐘看一次
+                await idleSpot.goIdle(bot, isActive, '留額度給鑽石時段');
                 await pause(QUOTA_WAIT_MS, isActive);
                 continue;
             } else if (info.status === 'available') {
                 lastWaitingLog = '';
+                await idleSpot.leaveIdle(bot, isActive, '有任務可以接');
+                if (!isActive()) continue;
                 await acceptTask(bot, isActive, notices, { storeItems: () => storeAtBase(bot, isActive) });
                 continue;
             } else {
@@ -479,6 +486,7 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
 
     if (!rule) {
         handleUnknownTask(bot, info, label, notices);
+        await idleSpot.goIdle(bot, isActive, `沒設定的任務：${label}`);
         return;
     }
     state.unknownTask = null;
@@ -489,6 +497,7 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
     }
     if (state.abandonedKey === taskKey(info)) {
         logWaiting(`abandoned:${label}`, `💤 [任務] 「${label}」卡住過、跳不掉，等任務換掉（私訊 task 兩次可以重新開始）`);
+        await idleSpot.goIdle(bot, isActive, `卡住跳不掉：${label}`);
         return;
     }
 
@@ -497,6 +506,7 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
         if (blockedMs > 0) {
             logWaiting(`skip-exhausted:${label}`,
                 `💤 [任務] 想跳過「${label}」但次數用完，約 ${Math.ceil(blockedMs / 60000)} 分鐘後再試`);
+            await idleSpot.goIdle(bot, isActive, `跳過次數用完：${label}`);
             return;
         }
         if (Date.now() - state.lastSkipAt > TASK_CONFIG.skipCooldownMs) {
@@ -509,6 +519,7 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
 
     if (rule.idle) {
         logWaiting(`idle:${label}`, `💤 [任務] 設定為原地等待：${label}`);
+        await idleSpot.goIdle(bot, isActive, `設定為等待的任務：${label}`);
         return;
     }
 
@@ -518,6 +529,9 @@ async function handleActiveTask(bot, info, isActive, notices, logWaiting) {
         return;
     }
 
+    // 在待機點的話先回基地（步驟、借東西都從基地出發）
+    await idleSpot.leaveIdle(bot, isActive, `要做任務「${label}」`);
+    if (!isActive()) return;
     console.log(`📋 [任務] 開始執行：${label}`);
     // take 步驟從箱子借的東西，任務結束（或步驟失敗）後放回去；上次沒還成的（含重開 BOT 前借的）接著放進來一起還
     const borrowed = [...getBorrowed()];

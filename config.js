@@ -142,6 +142,11 @@ module.exports = buildConfig({
         CORNER_BLOCK: 'emerald_block'          // sortsetup 找的 L 型標記方塊
     },
 
+    // 閒置任務：沒事做時（任務模式沒任務可接、其他工作做完）不在基地等，切到 shard 分流、送 command 去待機點待機，
+    // 新任務來了再回基地（TASK_HOME_COMMAND）接。例如讓刷怪塔一直有玩家在附近。enabled: false 就照舊在基地等。
+    // 傳送失敗（帳號沒設這個 home）retryMs 內不再試，先原地待機
+    IDLE_SPOT: { enabled: true, shard: 37, command: '/homes tower', retryMs: 10 * 60 * 1000 },
+
     // 瞬移：分類倉儲走路、建築飛行（和材料站走路）時，路線上直線沒擋的那段一 tick 移動好幾格。
     // 先私訊 tptest 測伺服器准不准，成功才打開；被伺服器拉回多半只是 LAG，照樣瞬移；10 分鐘內被拉回 10 次印提醒，20 次才這次開機改用走的
     BLINK: false,
