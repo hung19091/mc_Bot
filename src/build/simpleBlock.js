@@ -1,5 +1,6 @@
 // 簡單方塊（石頭、玻璃、沙子…）：現場比對、放下去。
 // 有軸向的（乾草捆、原木）放的時候點的那一面決定方向：點上下面是直的（y），點東西面是 x，點南北面是 z。
+// 光源：放下去是物品的亮度（預設 15），跟藍圖不一樣就手拿光源右鍵它調（每按一下 +1，15 再按回到 0），跟調音階盒一樣。
 const { Vec3 } = require('vec3');
 const { AIR_NAMES } = require('./placement');
 const { isGravityBlock } = require('./blockNames');
@@ -9,8 +10,58 @@ const { withSneak } = require('./attachedBlock');
 const { holdItem, placedInstead } = require('./holdItem');
 
 const SIMPLE_CONFIG = {
-    placeWaitMs: 1500 // 放了之後等伺服器回報那格變成目標方塊
+    placeWaitMs: 1500,     // 放了之後等伺服器回報那格變成目標方塊
+    lightClickGapMs: 150,  // 調光源亮度每按一下之間等多久
+    lightVerifyMs: 1500,   // 按完等伺服器回報亮度
+    lightAttempts: 2       // 亮度不對重算再按幾輪
 };
+
+/** 現場光源的亮度（字串）；那格不是光源回傳 undefined。 */
+function lightLevel(bot, pos) {
+    const block = bot.blockAt(pos);
+    if (!block || block.name !== 'light') return undefined;
+    const level = worldProps(block).level;
+    return level === undefined ? '15' : String(level);
+}
+
+/** 光源要按幾下才會從 now 變成 want（每按一下 +1，15 之後回到 0）。 */
+function lightClicks(now, want) {
+    return ((Number(want) - Number(now)) % 16 + 16) % 16;
+}
+
+/** 這格光源亮度跟藍圖不一樣（藍圖沒寫亮度的不管）。 */
+function lightNeedsTune(bot, target) {
+    if (target.name !== 'light' || !target.props || target.props.level === undefined) return false;
+    const now = lightLevel(bot, target.pos);
+    return now !== undefined && now !== String(target.props.level);
+}
+
+/**
+ * 把 pos 的光源調到 want 亮度：手拿光源右鍵它，按完讀伺服器回報的亮度，不對就重算再按。
+ * @returns {Promise<{ok: boolean, clicks: number, reason?: string}>}
+ */
+async function setLightLevel(bot, pos, want, isActive = () => true) {
+    let total = 0;
+    if (!bot.inventory.items().some((it) => it.name === 'light')) return { ok: false, clicks: 0, reason: '身上沒有光源，調不了亮度' };
+    if (!(await holdItem(bot, 'light'))) return { ok: false, clicks: 0, reason: '光源換不到手上（伺服器一直退回），調不了亮度' };
+    for (let attempt = 1; attempt <= SIMPLE_CONFIG.lightAttempts; attempt++) {
+        const now = lightLevel(bot, pos);
+        if (now === undefined) return { ok: false, clicks: total, reason: '那格沒有光源' };
+        const clicks = lightClicks(now, want);
+        if (clicks === 0) return { ok: true, clicks: total };
+        for (let i = 0; i < clicks; i++) {
+            if (!isActive()) return { ok: false, clicks: total, reason: '已停止' };
+            await bot.activateBlock(bot.blockAt(pos), FACE_FOR_AXIS.y);
+            total += 1;
+            await new Promise((resolve) => setTimeout(resolve, SIMPLE_CONFIG.lightClickGapMs));
+        }
+        await waitForCondition(() => lightLevel(bot, pos) === String(want), SIMPLE_CONFIG.lightVerifyMs, () => !isActive());
+    }
+    const final = lightLevel(bot, pos);
+    return final === String(want)
+        ? { ok: true, clicks: total }
+        : { ok: false, clicks: total, reason: `調了 ${SIMPLE_CONFIG.lightAttempts} 輪，亮度是 ${final === undefined ? '?' : final}，要 ${want}` };
+}
 
 const FACE_FOR_AXIS = { y: new Vec3(0, 1, 0), x: new Vec3(1, 0, 0), z: new Vec3(0, 0, 1) };
 const NEIGHBOURS = [
@@ -33,7 +84,7 @@ function hasSupportBelow(bot, pos) {
  *   unloaded：區塊沒載入
  */
 function surveySimpleBlocks(bot, bp, name) {
-    const result = { name, total: 0, ok: [], placeable: [], floating: [], unsupported: [], blocked: [], unloaded: [] };
+    const result = { name, total: 0, ok: [], retune: [], placeable: [], floating: [], unsupported: [], blocked: [], unloaded: [] };
     for (const target of bp.blocks.values()) {
         if (target.name !== name) continue;
         result.total += 1;
@@ -41,7 +92,7 @@ function surveySimpleBlocks(bot, bp, name) {
         if (!block) {
             result.unloaded.push(target);
         } else if (block.name === name) {
-            result.ok.push(target);
+            (lightNeedsTune(bot, target) ? result.retune : result.ok).push(target);
         } else if (!AIR_NAMES.has(block.name)) {
             result.blocked.push({ ...target, current: block.name });
         } else if (isGravityBlock(name) && !hasSupportBelow(bot, target.pos)) {
@@ -55,7 +106,7 @@ function surveySimpleBlocks(bot, bp, name) {
 }
 
 function describeSimpleSurvey(s, label) {
-    return `${label} ${s.total} 個：已經有 ${s.ok.length}、可以放 ${s.placeable.length}、懸空 ${s.floating.length}、`
+    return `${label} ${s.total} 個：已經有 ${s.ok.length}、${s.retune.length > 0 ? `要調亮度 ${s.retune.length}、` : ''}可以放 ${s.placeable.length}、懸空 ${s.floating.length}、`
         + `底下沒撐住（會掉）${s.unsupported.length}、被別的方塊佔住 ${s.blocked.length}、沒載入 ${s.unloaded.length}`;
 }
 
@@ -98,7 +149,7 @@ function describeStateProblem(bot, target) {
     if (target.name === 'light' && target.props.level !== undefined) {
         const block = bot.blockAt(target.pos);
         const level = block ? worldProps(block).level : undefined;
-        return level === undefined || String(level) === String(target.props.level) ? '' : `（⚠️ 亮度是 ${level}，要 ${target.props.level}：材料站的光源亮度不對）`;
+        return level === undefined || String(level) === String(target.props.level) ? '' : `（⚠️ 亮度是 ${level}，要 ${target.props.level}，沒調好）`;
     }
     if (!target.props.axis) return '';
     const block = bot.blockAt(target.pos);
@@ -106,4 +157,4 @@ function describeStateProblem(bot, target) {
     return axis === target.props.axis ? '' : `（⚠️ 方向是 ${axis}，要 ${target.props.axis}）`;
 }
 
-module.exports = { SIMPLE_CONFIG, surveySimpleBlocks, describeSimpleSurvey, placeSimpleBlock, describeStateProblem, hasSupportBelow };
+module.exports = { SIMPLE_CONFIG, surveySimpleBlocks, describeSimpleSurvey, placeSimpleBlock, describeStateProblem, hasSupportBelow, lightClicks, lightNeedsTune, setLightLevel };

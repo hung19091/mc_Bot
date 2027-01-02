@@ -2,7 +2,7 @@
 const { surveyNoteBlocks, describeNoteSurvey, isAirBelow, worldProps } = require('./survey');
 const { afterPlace, getWithinReach } = require('./hover');
 const { placeNoteBlock, tuneNoteBlock, readNote } = require('./noteBlock');
-const { surveySimpleBlocks, describeSimpleSurvey, placeSimpleBlock, describeStateProblem } = require('./simpleBlock');
+const { surveySimpleBlocks, describeSimpleSurvey, placeSimpleBlock, describeStateProblem, lightNeedsTune, setLightLevel } = require('./simpleBlock');
 const { surveyRedstone, describeRedstoneSurvey, placeRedstone, setRepeaterDelay, setComparatorMode, describeFacingProblem } = require('./redstoneBlock');
 const { surveyAttached, describeAttachedSurvey, placeAttached, describeAttachedProblem } = require('./attachedBlock');
 const { surveyShaped, describeShapedSurvey, placeShaped, toggleOpen, needsToggle, describeShapedProblem } = require('./shapedBlock');
@@ -60,18 +60,24 @@ async function buildOneNote(bot, target, isActive, nav = {}) {
 async function buildOneSimple(bot, target, isActive, nav = {}) {
     const reach = await getWithinReach(bot, target.pos, isActive, nav);
     if (!reach.ok) return reach;
-    let placed;
+    let placed = { ok: true, method: 'tune' };
+    let tuned = null;
     try {
-        placed = await placeSimpleBlock(bot, target);
+        if (target.action !== 'tune') placed = await placeSimpleBlock(bot, target);
+        // 光源亮度不對（放下去是物品的亮度，或現場本來就不對）：趁還搆得到，手拿光源右鍵調
+        if (placed.ok && isActive() && lightNeedsTune(bot, target)) tuned = await setLightLevel(bot, target.pos, target.props.level, isActive);
     } finally {
         await afterPlace(bot, reach);
     }
     if (!placed.ok) return placed;
+    if (target.action === 'tune' && tuned && !tuned.ok) return tuned;
+    const tuneText = tuned ? (tuned.ok ? `、亮度 ${target.props.level}（按 ${tuned.clicks} 下）` : `（⚠️ 亮度沒調好：${tuned.reason}）`) : '';
+    const methodText = { air: ' 隔空放', tune: ' 調亮度' }[placed.method] || ' 點旁邊放';
     // 會掉的方塊放完再看一次還在不在
     if (isGravityBlock(target.name)) await pause(500, isActive);
     const block = bot.blockAt(target.pos);
     if (!block || block.name !== target.name) return { ok: false, reason: `放了但現在那格是 ${block ? block.name : '沒載入'}（掉下去了？）` };
-    return { ok: true, text: `${placed.method === 'air' ? ' 隔空放' : ' 點旁邊放'}${travelText(reach)}${describeStateProblem(bot, target)}` };
+    return { ok: true, text: `${methodText}${tuneText}${travelText(reach)}${tuned && !tuned.ok ? '' : describeStateProblem(bot, target)}` };
 }
 
 /**
@@ -252,7 +258,10 @@ function planJob(bot, bp, { block, onlyFloating = false }) {
     const places = onlyFloating ? survey.floating : [...survey.placeable, ...survey.floating];
     return {
         summary: describeSimpleSurvey(survey, displayName(block)),
-        pool: places.map((t) => ({ ...t, action: 'place' })),
+        pool: [
+            ...(onlyFloating ? [] : survey.retune.map((t) => ({ ...t, action: 'tune' }))), // 光源亮度不對：過去調
+            ...places.map((t) => ({ ...t, action: 'place' }))
+        ],
         placeLeft: places.length,
         done: survey.ok.length,
         total: survey.total,
