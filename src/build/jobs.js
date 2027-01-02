@@ -8,6 +8,7 @@ const { surveyAttached, describeAttachedSurvey, placeAttached, describeAttachedP
 const { surveyShaped, describeShapedSurvey, placeShaped, toggleOpen, needsToggle, describeShapedProblem } = require('./shapedBlock');
 const { NOTE_BLOCK, displayName, isGravityBlock, isRedstoneBlock, isAttachedBlock, shapedKind, genericInfo } = require('./blockNames');
 const { pause } = require('./site');
+const { WATER, surveyWater, describeWaterSurvey, placeWater } = require('./waterBlock');
 
 /**
  * 通用規則接手的方塊（旗幟、頭顱、鐵砧…還沒實測過）：放不上或放歪都記進 LOG，之後照著補例外。
@@ -207,8 +208,39 @@ async function buildOneShaped(bot, target, isActive, nav = {}) {
  * @returns {{summary: string, pool: any[], placeLeft: number, done: number, total: number, label: Function, buildOne: Function}}
  *   placeLeft：還要放幾個（要用材料的）；done：已經正確的個數
  */
+/** 倒一桶水：搆不到就飛過去，倒完落地。失敗記 LOG（水源意外多，附上 BOT 站哪、看哪）。 */
+async function buildOneWater(bot, target, isActive, nav = {}) {
+    const reach = await getWithinReach(bot, target.pos, isActive, nav);
+    if (!reach.ok) return reach;
+    let placed;
+    try {
+        placed = await placeWater(bot, target);
+    } finally {
+        await afterPlace(bot, reach);
+    }
+    if (!placed.ok) {
+        const p = bot.entity.position;
+        console.log(`🪣❌ [建築][水源] (${target.pos.x}, ${target.pos.y}, ${target.pos.z}) ${placed.reason}｜BOT 在 (${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})${reach.flying ? '（飛著）' : ''}`);
+        return placed;
+    }
+    return { ok: true, text: ` 倒水${travelText(reach)}` };
+}
+
 function planJob(bot, bp, { block, onlyFloating = false }) {
     const nav = { topY: bp.max.y }; // 飛遠一點時從藍圖最高點上方繞過去
+    if (block === WATER) {
+        const survey = surveyWater(bot, bp);
+        const places = onlyFloating ? [] : survey.placeable;
+        return {
+            summary: describeWaterSurvey(survey),
+            pool: places.map((t) => ({ ...t, action: 'place' })),
+            placeLeft: places.length,
+            done: survey.ok.length,
+            total: survey.total,
+            label: (t) => `(${t.pos.x}, ${t.pos.y}, ${t.pos.z}) 水源`,
+            buildOne: (b, t, active) => buildOneWater(b, t, active, nav)
+        };
+    }
     if (block === NOTE_BLOCK) {
         const notes = surveyNoteBlocks(bot, bp);
         const places = onlyFloating ? notes.floating : [...notes.placeable, ...notes.floating];
@@ -293,4 +325,4 @@ function planJob(bot, bp, { block, onlyFloating = false }) {
     };
 }
 
-module.exports = { planJob, buildOneNote, buildOneSimple, buildOneRedstone, buildOneAttached, buildOneShaped };
+module.exports = { planJob, buildOneWater, buildOneNote, buildOneSimple, buildOneRedstone, buildOneAttached, buildOneShaped };

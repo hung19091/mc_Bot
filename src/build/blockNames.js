@@ -75,6 +75,9 @@ const ATTACHED_BLOCKS = {
 };
 
 const NOTE_BLOCK = 'note_block';
+// 水源：拿水桶倒（waterBlock.js）；「全部蓋」不蓋，要主人單獨指定
+const WATER = 'water';
+const WATER_ALIASES = ['水', '水源', '水桶'];
 const NOTE_ALIASES = ['音階盒', '音符盒', 'note', 'noteblock'];
 
 // 底下是空氣會掉下去的方塊
@@ -87,6 +90,7 @@ const GRAVITY_BLOCKS = new Set(['sand', 'red_sand', 'gravel']);
 function resolveBlockName(word) {
     const text = String(word).trim().toLowerCase().replace(/^minecraft:/, '');
     if (text === NOTE_BLOCK || NOTE_ALIASES.includes(text)) return NOTE_BLOCK;
+    if (text === WATER || WATER_ALIASES.includes(text)) return WATER;
     if (SIMPLE_BLOCKS[text] || REDSTONE_BLOCKS[text]) return text;
     for (const [id, { names }] of Object.entries(REDSTONE_BLOCKS)) {
         if (names.includes(text)) return id;
@@ -103,6 +107,7 @@ function resolveBlockName(word) {
 
 function displayName(id) {
     if (id === NOTE_BLOCK) return '音階盒';
+    if (id === WATER) return '水源';
     if (REDSTONE_BLOCKS[id]) return REDSTONE_BLOCKS[id].names[0];
     if (ATTACHED_BLOCKS[id]) return ATTACHED_BLOCKS[id].names[0];
     if (SIMPLE_BLOCKS[id]) return SIMPLE_BLOCKS[id][0];
@@ -235,7 +240,7 @@ function genericInfo(id) {
 function classifyGeneric(id) {
     const reg = blockRegistry();
     const block = reg.blocksByName[id];
-    if (!block || CREATIVE_ONLY.has(id) || id === NOTE_BLOCK || own(REDSTONE_BLOCKS, id) || own(ATTACHED_BLOCKS, id)) return null;
+    if (!block || CREATIVE_ONLY.has(id) || id === NOTE_BLOCK || id === WATER || own(REDSTONE_BLOCKS, id) || own(ATTACHED_BLOCKS, id)) return null;
     if (GENERIC_CONFIG.never.has(id) || id.endsWith('shulker_box')) return null; // 界伏盒：BOT 身上裝材料的盒子可能被拿去放掉
     if (/_sign$/.test(id) || id.endsWith('_button') || shapedKind(id) || isPlainFullBlock(id)) return null; // 告示牌（吊牌）、按鈕、已經有放法的不接
     const item = reg.itemsByName[id] ? id : wallItemName(id);
@@ -266,7 +271,7 @@ function markerBlocksFor(item) {
 
 /** BOT 會不會放這種方塊（全部蓋時，不會的列給主人自己蓋）。 */
 function isBuildable(id) {
-    return id === NOTE_BLOCK || own(REDSTONE_BLOCKS, id) || Boolean(attachedInfo(id)) || Boolean(shapedKind(id)) || isPlainFullBlock(id) || Boolean(genericInfo(id));
+    return id === NOTE_BLOCK || id === WATER || own(REDSTONE_BLOCKS, id) || Boolean(attachedInfo(id)) || Boolean(shapedKind(id)) || isPlainFullBlock(id) || Boolean(genericInfo(id));
 }
 
 /** 這種方塊是不是通用規則接手的（放錯、放不上要多記 LOG）。 */
@@ -284,6 +289,7 @@ function isRedstoneBlock(id) {
 
 /** 方塊要用身上哪種物品放（紅石粉 → redstone），其他跟方塊同名。 */
 function itemForBlock(id) {
+    if (id === WATER) return 'water_bucket';
     if (REDSTONE_BLOCKS[id]) return REDSTONE_BLOCKS[id].item;
     const attached = attachedInfo(id);
     return attached ? attached.item : id;
@@ -304,5 +310,5 @@ function supportedText() {
 
 module.exports = {
     resolveBlockName, displayName, isGravityBlock, isCreativeOnly, genericInfo, isGenericBlock, markerBlocksFor, GENERIC_CONFIG, isBuildable, isRedstoneBlock, isAttachedBlock, attachedInfo, isPlainFullBlock, shapedKind, countsAsBuilt,
-    itemForBlock, isAllWord, supportedText, NOTE_BLOCK, SIMPLE_BLOCKS, REDSTONE_BLOCKS, ATTACHED_BLOCKS
+    itemForBlock, isAllWord, supportedText, NOTE_BLOCK, WATER, SIMPLE_BLOCKS, REDSTONE_BLOCKS, ATTACHED_BLOCKS
 };

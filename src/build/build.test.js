@@ -150,7 +150,8 @@ test('全部蓋要做哪些：全部 = 藍圖裡 BOT 會放的（音階盒第一
     assert.deepStrictEqual(resolveBuildBlocks(bp, { all: true }), {
         blocks: ['note_block', 'glass', 'stone', 'redstone_wire'],
         unsupported: ['red_bed', 'potted_bamboo'],
-        absent: []
+        absent: [],
+        water: 0
     });
     assert.deepStrictEqual(resolveBuildBlocks(bp, { blocks: ['stone', 'sand'] }), { blocks: ['stone'], unsupported: [], absent: ['sand'] });
 });

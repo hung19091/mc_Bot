@@ -2339,6 +2339,30 @@ async function finishTrip(ctx, stop) {
     return { ok: true, problems };
 }
 
+/**
+ * 建築用：把身上符合 predicate 的東西（例如空桶）送到地下倉儲的佇列區，佇列區滿了放暫存區。不分類，放完就走。
+ * @returns {Promise<{ok: boolean, queue: number, stash: number, reason?: string}>} queue／stash：各放了幾疊
+ */
+async function putIntoQueue(bot, isActive, predicate, label = '建築') {
+    if (!sortEnabled()) return { ok: false, queue: 0, stash: 0, reason: '沒有設定地下倉儲' };
+    const result = await withTrip(bot, isActive, async (ctx) => {
+        ctx.tripLabel = `${label}送回佇列區`;
+        const arrived = await arriveAtStorage(ctx);
+        if (arrived) return { ok: false, queue: 0, stash: 0, reason: arrived };
+        let queue = 0;
+        for (const pos of ctx.places.queues || []) {
+            if (!isActive() || !items(bot).some(predicate)) break;
+            queue += await putAllInto(ctx, pos, predicate, `${label}放進佇列區`);
+        }
+        let stash = 0;
+        if (isActive() && items(bot).some(predicate) && ctx.places.stash) stash = await putAllInto(ctx, ctx.places.stash, predicate, `${label}放進暫存區`);
+        const left = items(bot).some(predicate);
+        const where = [(ctx.places.queues || []).length === 0 ? '找不到佇列區' : '', !ctx.places.stash ? '找不到暫存區' : ''].filter(Boolean).join('、');
+        return { ok: !left, queue, stash, ...(left ? { reason: `佇列區、暫存區放不下${where ? `（${where}）` : ''}` } : {}) };
+    }, `${label}送回佇列區`);
+    return { queue: 0, stash: 0, ...result };
+}
+
 /** 身上分不完的放進佇列區（照順序一個箱子放滿換下一個）。回傳放了哪些（中文名×數量）。 */
 async function leftoversToQueue(ctx) {
     const { bot } = ctx;
@@ -2768,4 +2792,4 @@ async function setupFromCorner(bot, isActive, limit = {}) {
 
 module.exports = {
     placeItem, setupFromCorner, partnerOf, useDouble, doubleProblem, sortInventory, sortQueue, sortCheck, straySigns, unblockSlots, slotProblem, rebuildFromSigns, syncWithSigns, autoSetup, packedName, isMixedShulker, openSpot, withDenial, sortEnabled, settings, isJunk, isSortable, supplyKind, slotUsable, shulkerSpot,
-    woodNeed, woodNames, batchSize, placeSign, isBlankSign, markMixedSigns, pickStash, drainStash, takeFromStorage, craftFromStorage, identifyContents, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, takeItemHere, storedItemNames, deps, SORT_DEFAULTS, SORT_TIMING };
+    putIntoQueue, woodNeed, woodNames, batchSize, placeSign, isBlankSign, markMixedSigns, pickStash, drainStash, takeFromStorage, craftFromStorage, identifyContents, itemsDelta, stackCandidates, stackUnstackables, breakAndCollectShulker, pickUp, missingSigns, placeShulker, planStep, supplyFromWood, returnSupplies, takeItemHere, storedItemNames, deps, SORT_DEFAULTS, SORT_TIMING };

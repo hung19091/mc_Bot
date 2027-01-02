@@ -291,3 +291,9 @@ test('展開藍圖：活塞頭不列入（活塞伸出會自己出現）；告�
     assert.deepStrictEqual([...blocks.values()].map((b) => b.name), ['sticky_piston', 'oak_wall_sign']);
     assert.deepStrictEqual(blocks.get('12,20,30').text, ['甲', '乙', '', '']);
 });
+test('展開藍圖：流動的水（level 不是 0）不列入，水源留著', () => {
+    const palette = [{ name: 'air', props: {} }, { name: 'water', props: { level: '0' } }, { name: 'water', props: { level: '3' } }];
+    const region = { name: 'R', position: { x: 0, y: 0, z: 0 }, size: { x: 3, y: 1, z: 1 }, palette, bits: 2, longs: toBigLongs(packValues([1, 2, 0], 2)), tiles: [] };
+    const { blocks } = expandBlueprint({ regions: [region] }, { origin: [0, 0, 0], rotation: 'NONE', mirror: 'NONE', subs: [] });
+    assert.deepStrictEqual([...blocks.keys()], ['0,0,0']);
+});

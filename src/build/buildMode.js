@@ -13,7 +13,7 @@ const { loadBlueprint, loadFromPlacement, describeBlueprint, posKey } = require(
 // materials、site、jobs 用模組物件呼叫（materials.fetchMaterial…），測試才換得掉
 const materials = require('./materials');
 const { endHover, bodyOverlapsCell } = require('./hover');
-const { displayName, isBuildable, itemForBlock, NOTE_BLOCK, isCreativeOnly, genericInfo } = require('./blockNames');
+const { displayName, isBuildable, itemForBlock, NOTE_BLOCK, WATER, isCreativeOnly, genericInfo } = require('./blockNames');
 const site = require('./site');
 const jobs = require('./jobs');
 const spectator = require('./spectator');
@@ -161,7 +161,22 @@ function startJob(bot, kind, options, reply) {
     console.log(`🏗️ [建築] 建築模式啟動：${what}${options.onlyFloating ? '（只做懸空的）' : ''}`);
     const run = kind === 'test' ? runTest : runBuild;
     let restart = false;
-    run(bot, options, isActive, reply)
+    const usesWater = options.block === WATER || (options.blocks || []).includes(WATER);
+    const runJob = async () => {
+        try {
+            return await run(bot, options, isActive, reply);
+        } finally {
+            // 倒完水：空桶送回倉儲（佇列區 → 暫存區 → 基地倉儲區 → 丟掉）；主人 bp stop 的不送，留在身上
+            if (usesWater && isActive()) {
+                try {
+                    await require('./waterBlock').returnEmptyBuckets(bot, isActive, reply);
+                } catch (err) {
+                    console.error('❌ [建築] 送空桶出錯：', err);
+                }
+            }
+        }
+    };
+    runJob()
         .catch((err) => {
             console.error('❌ [建築] 意外結束：', err);
             if (!isActive()) return;
@@ -361,9 +376,10 @@ async function runTest(bot, options, isActive, reply) {
  */
 function resolveBuildBlocks(bp, options) {
     if (options.all) {
-        const blocks = Object.keys(bp.counts).filter(isBuildable)
+        // 水源不在「全部」裡：倒水意外多（沖掉紅石粉、火把），要主人單獨指定 bp build 水源
+        const blocks = Object.keys(bp.counts).filter((b) => isBuildable(b) && b !== WATER)
             .sort((a, b) => ((b === NOTE_BLOCK) - (a === NOTE_BLOCK)) || (bp.counts[b] - bp.counts[a]));
-        return { blocks, unsupported: Object.keys(bp.counts).filter((b) => !isBuildable(b)), absent: [] };
+        return { blocks, unsupported: Object.keys(bp.counts).filter((b) => !isBuildable(b)), absent: [], water: bp.counts[WATER] || 0 };
     }
     const wanted = options.blocks || [options.block];
     return { blocks: wanted.filter((b) => bp.counts[b]), unsupported: [], absent: wanted.filter((b) => !bp.counts[b]) };
@@ -435,7 +451,7 @@ function takeNext(bot, pool) {
 async function runBuild(bot, options, isActive, reply) {
     const bp = await blueprintOrReply(bot, reply, isActive);
     if (!bp) return;
-    const { blocks, unsupported, absent } = resolveBuildBlocks(bp, options);
+    const { blocks, unsupported, absent, water } = resolveBuildBlocks(bp, options);
     const name = buildName(options, blocks);
     if (blocks.length === 0) {
         reply(options.all ? `藍圖 ${bp.file} 裡沒有 BOT 會放的方塊。` : `藍圖 ${bp.file} 裡沒有${absent.map(displayName).join('、')}。`);
@@ -457,6 +473,7 @@ async function runBuild(bot, options, isActive, reply) {
         if (creative.length > 0) reply(`⛔ 生存拿不到的創造模式方塊，BOT 不放：${text(creative)}`);
     }
     if (absent.length > 0) reply(`藍圖裡沒有${absent.map(displayName).join('、')}，略過。`);
+    if (water > 0) reply(`💧 藍圖裡有水源 ${water} 個，全部蓋不倒水（怕沖掉紅石），其他蓋好後請另外下 bp build 水源。`);
 
     const failures = new Map(); // 格子 → { count, reason, label }
     const isSkipped = (t) => (failures.get(posKey(t.pos.x, t.pos.y, t.pos.z)) || { count: 0 }).count >= BUILD_CONFIG.maxFailuresPerCell;

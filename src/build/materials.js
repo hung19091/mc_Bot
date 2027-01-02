@@ -35,7 +35,9 @@ const MARKER_BLOCKS = {
     redstone: { blocks: ['redstone_wire'] },
     redstone_torch: { blocks: ['redstone_torch', 'redstone_wall_torch'] },
     torch: { blocks: ['torch', 'wall_torch'] },
-    soul_torch: { blocks: ['soul_torch', 'soul_wall_torch'] }
+    soul_torch: { blocks: ['soul_torch', 'soul_wall_torch'] },
+    // 水桶：樣品是裝滿水的鍋釜（水源會流，不能當樣品）
+    water_bucket: { blocks: ['water_cauldron'] }
 };
 
 function station() {

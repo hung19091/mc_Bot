@@ -114,10 +114,11 @@ function surveyShortage(bot, bp) {
             unloaded += 1;
             continue;
         }
-        if (countsAsBuilt(target.name, block.name) || isDoorTop(target)) continue; // 門一個物品蓋兩格
+        const flowing = target.name === 'water' && block.name === 'water' && String(worldProps(block).level ?? '0') !== '0'; // 要水源、現場是流動的水
+        if ((countsAsBuilt(target.name, block.name) && !flowing) || isDoorTop(target)) continue; // 門一個物品蓋兩格
         if (!byBlock.has(target.name)) byBlock.set(target.name, { block: target.name, missing: 0, wrong: 0, buildable: isBuildable(target.name), creative: isCreativeOnly(target.name) });
         const entry = byBlock.get(target.name);
-        if (AIR_NAMES.has(block.name)) entry.missing += 1;
+        if (AIR_NAMES.has(block.name) || flowing) entry.missing += 1;
         else entry.wrong += 1;
     }
     const total = (e) => e.missing + e.wrong;
@@ -127,7 +128,7 @@ function surveyShortage(bot, bp) {
 
 /** 一種方塊的短格式：鵝卵石 12、音階盒 7（蓋錯 6）；BOT 不會放的後面寫「要你蓋」（遊戲聊天顯示不出 emoji，也不會被看成整串都不會放） */
 function shortageItemText(e) {
-    const notes = [e.wrong > 0 ? `蓋錯 ${e.wrong}` : '', e.creative ? '生存拿不到' : (e.buildable ? '' : '要你蓋')].filter(Boolean);
+    const notes = [e.wrong > 0 ? `蓋錯 ${e.wrong}` : '', e.block === 'water' ? '要單獨指定 bp build 水源' : (e.creative ? '生存拿不到' : (e.buildable ? '' : '要你蓋'))].filter(Boolean);
     return `${displayName(e.block)} ${e.missing + e.wrong}${notes.length ? `（${notes.join('，')}）` : ''}`;
 }
 
@@ -144,7 +145,7 @@ function describeShortage({ list, unloaded }, { maxChars = 200, maxMessages = 3 
     const count = list.reduce((sum, e) => sum + e.missing + e.wrong, 0);
     console.log(`📋 [建築] bp check：還缺 ${list.length} 種、共 ${count} 個${unloadedText}：`);
     for (const e of list) {
-        console.log(`  📋 ${displayName(e.block)}（${e.block}）：缺 ${e.missing + e.wrong}｜還沒蓋 ${e.missing}、蓋錯 ${e.wrong}${e.creative ? '｜⛔ 生存拿不到（創造模式方塊），BOT 不放' : (e.buildable ? '' : '｜🙋 BOT 不會放，要你蓋')}`);
+        console.log(`  📋 ${displayName(e.block)}（${e.block}）：缺 ${e.missing + e.wrong}｜還沒蓋 ${e.missing}、蓋錯 ${e.wrong}${e.block === 'water' ? '｜💧 全部蓋不倒水，要單獨指定 bp build 水源（材料是水桶）' : (e.creative ? '｜⛔ 生存拿不到（創造模式方塊），BOT 不放' : (e.buildable ? '' : '｜🙋 BOT 不會放，要你蓋'))}`);
     }
     const messages = [];
     let current = `📋 還缺 ${list.length} 種、共 ${count} 個${unloadedText}：`;

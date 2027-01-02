@@ -28,6 +28,8 @@ function expandBlueprint(schematic, placement) {
             min = min ? new Vec3(Math.min(min.x, w.x), Math.min(min.y, w.y), Math.min(min.z, w.z)) : new Vec3(w.x, w.y, w.z);
             max = max ? new Vec3(Math.max(max.x, w.x), Math.max(max.y, w.y), Math.max(max.z, w.z)) : new Vec3(w.x, w.y, w.z);
             if (AIR_NAMES.has(state.name) || AUTO_BLOCKS.has(state.name)) return;
+            // 流動的水（level 1～15）：水源倒了會自己流出來，不用蓋，也不算缺
+            if (state.name === 'water' && state.props && String(state.props.level ?? '0') !== '0') return;
             const text = texts.get(posKey(x, y, z));
             blocks.set(posKey(w.x, w.y, w.z), { pos: new Vec3(w.x, w.y, w.z), name: state.name, props: state.props, ...(text ? { text } : {}) });
         });
