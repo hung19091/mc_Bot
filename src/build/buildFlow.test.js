@@ -680,7 +680,7 @@ test('全部蓋：飛行時間用完（連續 20 格因為不能飛而失敗）�
         const tries = Object.values(s.attempts).reduce((a, b) => a + b, 0);
         assert.strictEqual(tries, buildMode.BUILD_CONFIG.maxFlightFailures); // 第 20 格失敗就停，不再試下一格
         assert.strictEqual(remaining.size, 40);
-        assert.ok(replies.some((t) => t.includes('飛行時間好像用完了') && t.includes('回去做任務')));
+        assert.ok(replies.some((t) => t.includes('飛行時間用完了') && t.includes('讀不到側邊欄') && t.includes('回去做任務')));
         assert.match(buildMode.getProgress(), /飛行時間用完了/);
     } finally {
         restore();
@@ -692,7 +692,7 @@ test('全部蓋：一般的失敗（不是飛不過去）不算飛行時間用�
     const { s, restore } = fakeBuildSite({ cells, bad: cells, perTrip: 64 });
     try {
         const replies = await runBuildToEnd(buildBot());
-        assert.ok(!replies.some((t) => t.includes('飛行時間好像用完了')));
+        assert.ok(!replies.some((t) => t.includes('飛行時間用完了')));
         assert.strictEqual(s.attempts[1], 2); // 照舊每格試 2 次才跳過
     } finally {
         restore();
@@ -707,6 +707,16 @@ test('isFlightFailure：不准飛、被拉回、收回權限算；能飛時撞�
     assert.ok(buildMode.isFlightFailure(bot, '飛不過去（會撞到 stone_slab），走也走不到')); // 現在不能飛
     assert.ok(!buildMode.isFlightFailure(bot, '放不下去：must be holding an item to place'));
     assert.ok(!buildMode.isFlightFailure(bot, undefined));
+});
+
+test('flightTimeOut：側邊欄 0 天 0 秒第一格就停；還有時間不停；讀不到才看連續失敗格數', () => {
+    const read = (time) => () => time;
+    const max = buildMode.BUILD_CONFIG.maxFlightFailures;
+    assert.match(buildMode.flightTimeOut({}, 1, read({ days: 0, seconds: 0, max: 2520 })), /側邊欄：領地飛行 0 天 0\/2,520 秒/);
+    assert.strictEqual(buildMode.flightTimeOut({}, max + 5, read({ days: 0, seconds: 30, max: 2520 })), null);
+    assert.strictEqual(buildMode.flightTimeOut({}, max + 5, read({ days: 2, seconds: 0, max: 2520 })), null);
+    assert.strictEqual(buildMode.flightTimeOut({}, max - 1, read(null)), null);
+    assert.match(buildMode.flightTimeOut({}, max, read(null)), /讀不到側邊欄/);
 });
 
 test('全部蓋：沒有要做的就直接結束，不去拿材料', async () => {

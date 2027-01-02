@@ -19,6 +19,7 @@ const jobs = require('./jobs');
 const spectator = require('./spectator');
 const wrongBlocks = require('./wrongBlocks');
 const { canFly } = require('../task/flight');
+const { readFlightTime, isFlightTimeEmpty, describeFlightTime } = require('../core/flightTime');
 
 // 傳方塊名稱就好：紅石粉在身上是 redstone 物品，這裡會換算
 const countItem = (bot, block) => materials.countItem(bot, itemForBlock(block));
@@ -27,7 +28,8 @@ const BUILD_CONFIG = {
     maxFailuresPerCell: 2,    // 同一格失敗這麼多次就跳過，最後列給主人
     progressLogEvery: 50,     // 每做幾個在小黑窗印一次進度
     maxIdleRounds: 2,         // 連續幾輪一個都沒做成就停下（避免一直空轉）
-    // 飛行時間用完：連續這麼多格因為不能飛而失敗（中間一格都沒做成）就結束建築、回去做任務。
+    // 飛行時間用完就結束建築、回去做任務：因為不能飛而失敗時看側邊欄「領地飛行 0 天 0/2,520秒」；
+    // 讀不到側邊欄才改成連續這麼多格因為不能飛而失敗（中間一格都沒做成）就算用完。
     // 1/2 01:48 飛行時間用完，每格都「飛不過去、走也走不到」，偶爾走得到的格子讓上面那條一直不成立，空轉到 03:07
     maxFlightFailures: 20,
     fullInventory: 64 * 36,   // 不知道還差多少時，材料拿這麼多（實際會被背包空間限制）
@@ -620,9 +622,10 @@ async function runBuild(bot, options, isActive, reply) {
                     failures.set(key, { count, reason: result.reason, label });
                     console.log(`⚠️ [建築] ${label} 失敗（第 ${count} 次）：${result.reason}`);
                     if (isFlightFailure(bot, result.reason)) flightFails += 1;
-                    if (flightFails >= BUILD_CONFIG.maxFlightFailures) {
-                        setProgress(`飛行時間用完了：連續 ${flightFails} 格飛不過去（最後：${label}：${result.reason}）`);
-                        reply(`❌ 飛行時間好像用完了：連續 ${flightFails} 格因為不能飛而失敗，先結束建築、回去做任務。飛行時間恢復後再 bp build。`);
+                    const out = flightFails > 0 ? flightTimeOut(bot, flightFails) : null;
+                    if (out) {
+                        setProgress(`飛行時間用完了（${out}，最後：${label}：${result.reason}）`);
+                        reply(`❌ 飛行時間用完了（${out}），先結束建築、回去做任務。飛行時間恢復後再 bp build。`);
                         return false;
                     }
                     continue;
@@ -665,6 +668,18 @@ function isFlightFailure(bot, reason = '') {
     return !canFly(bot) && /飛不過去/.test(reason);
 }
 
+/**
+ * 因為不能飛而失敗了 fails 格之後，算不算飛行時間用完：回傳說明文字，還沒用完回傳 null。
+ * 側邊欄讀得到就照它（0 天 0 秒才算）；讀不到才看 fails 到了 maxFlightFailures 沒。
+ */
+function flightTimeOut(bot, fails, readTime = readFlightTime) {
+    const time = readTime(bot);
+    const empty = isFlightTimeEmpty(time);
+    if (empty === true) return `側邊欄：領地飛行 ${describeFlightTime(time)}`;
+    if (empty === false) return null;
+    return fails >= BUILD_CONFIG.maxFlightFailures ? `讀不到側邊欄的飛行時間，連續 ${fails} 格因為不能飛而失敗` : null;
+}
+
 function lastFailures(failures, limit) {
     return [...failures.values()].slice(-limit).map((f) => `${f.label}：${f.reason}`).join('｜') || '沒有';
 }
@@ -701,6 +716,7 @@ module.exports = {
     allocateMaterials,
     resolveBuildBlocks,
     isFlightFailure,
+    flightTimeOut,
     inspect: (...args) => site.inspect(...args),
     inspectFresh: (...args) => site.inspectFresh(...args),
     refreshIfHidden: (...args) => site.refreshIfHidden(...args),
