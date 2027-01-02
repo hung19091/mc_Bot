@@ -142,10 +142,11 @@ module.exports = buildConfig({
         CORNER_BLOCK: 'emerald_block'          // sortsetup 找的 L 型標記方塊
     },
 
-    // 閒置任務：沒事做時（任務模式沒任務可接、其他工作做完）不在基地等，切到 shard 分流、送 command 去待機點待機，
-    // 新任務來了再回基地（TASK_HOME_COMMAND）接。例如讓刷怪塔一直有玩家在附近。enabled: false 就照舊在基地等。
-    // 傳送失敗（帳號沒設這個 home）retryMs 內不再試，先原地待機
-    IDLE_SPOT: { enabled: true, shard: 37, command: '/homes tower', retryMs: 10 * 60 * 1000 },
+    // 閒置任務：沒事做時（任務模式沒任務可接、其他工作做完）不在基地等，去待機點待機，新任務來了再回基地（TASK_HOME_COMMAND）接。
+    // 例如讓刷怪塔一直有玩家在附近。待機點每個帳號分開寫在 config.local.js 的 BOTS：
+    //   { id: 'main', username: '帳號', idleSpot: { shard: 37, command: '/homes tower' } }（shard 不用切分流就不寫）
+    // 沒寫 idleSpot 的帳號沒有閒置任務，照舊在基地等。enabled: false 全部關掉。傳送失敗（沒設這個 home）retryMs 內不再試
+    IDLE_SPOT: { enabled: true, retryMs: 10 * 60 * 1000 },
 
     // 瞬移：分類倉儲走路、建築飛行（和材料站走路）時，路線上直線沒擋的那段一 tick 移動好幾格。
     // 先私訊 tptest 測伺服器准不准，成功才打開；被伺服器拉回多半只是 LAG，照樣瞬移；10 分鐘內被拉回 10 次印提醒，20 次才這次開機改用走的
@@ -198,6 +199,7 @@ module.exports = buildConfig({
     //   id：分頁代號（英文、數字），不能重複
     //   username：遊戲帳號（每個都要寫；舊設定第一個沒寫的話用 BOT_OPTIONS.username）
     //   autoStart：打開控制台時自動啟動；false 的話到分頁按「啟動 BOT」
+    //   idleSpot：閒置任務的待機點 { shard, command }（見 IDLE_SPOT）；不寫就在基地待命
     //   retreatOnDamage：true 的話只要掉一次血就回基地（任務 /qskip）、吃飽回滿血再出發，保護不能死的帳號；
     //                    不寫就照 DAMAGE_RETREAT.enabled
     // 其他設定（主人 ID、伺服器、tasks.js、箱子告示牌）兩個 BOT 共用。

@@ -1,4 +1,5 @@
-// 閒置任務：沒事做的時候不在基地等，切到 IDLE_SPOT.shard 分流、傳送 IDLE_SPOT.command（預設 37 分流 /homes tower）待機，
+// 閒置任務：沒事做的時候不在基地等，切到這個帳號的 idleSpot.shard 分流、傳送 idleSpot.command 待機
+// （config.local.js 的 BOTS 各帳號自己寫，例如 HIRO_NAGA：37 分流 /homes tower；沒寫的帳號照舊在基地等），
 // 例如讓刷怪塔一直有玩家在附近（區塊才會載入、怪才會生）。新任務來了再回基地接。
 //
 // 觸發：
@@ -24,13 +25,24 @@ const state = {
     going: false       // 正在前往（避免兩個地方同時觸發）
 };
 
-function settings() {
-    return config.IDLE_SPOT || {};
+/**
+ * 這個帳號的待機點：config.local.js 的 BOTS 裡自己那一項的 idleSpot（{ shard, command }），加上 IDLE_SPOT 的共用設定。
+ * 沒寫 idleSpot（或寫 false）的帳號沒有閒置任務，照舊在基地待命（不會去試別的帳號的 home）。
+ * IDLE_SPOT.enabled: false 就全部關掉。
+ * @returns {{shard?: number, command?: string, retryMs?: number}|null}
+ */
+function settings(bot) {
+    const common = config.IDLE_SPOT || {};
+    if (common.enabled === false) return null;
+    const name = String((bot && bot.username) || '').toLowerCase();
+    const entry = (Array.isArray(config.BOTS) ? config.BOTS : []).find((b) => b && typeof b === 'object' && String(b.username || '').toLowerCase() === name);
+    const own = entry && entry.idleSpot;
+    if (!own || typeof own !== 'object' || !own.command) return null;
+    return { retryMs: common.retryMs, ...own };
 }
 
-function isEnabled() {
-    const s = settings();
-    return Boolean(s.enabled && s.command);
+function isEnabled(bot) {
+    return Boolean(settings(bot));
 }
 
 /** 現在是不是在待機點：傳送到了，而且沒離開太遠、沒換維度。 */
@@ -47,9 +59,10 @@ function isAtIdleSpot(bot) {
  * @returns {Promise<boolean>} 現在在待機點
  */
 async function goIdle(bot, isActive, reason = '') {
-    if (!isEnabled() || !bot || !bot.entity) return false;
+    if (!bot || !bot.entity) return false;
+    const s = settings(bot);
+    if (!s) return false;
     if (isAtIdleSpot(bot)) return true;
-    const s = settings();
     if (state.going) return false;
     if (state.failedAt && Date.now() - state.failedAt < (s.retryMs || 0)) return false;
     state.going = true;
@@ -58,11 +71,11 @@ async function goIdle(bot, isActive, reason = '') {
         if (s.shard) {
             const switched = await shard.ensureShard(bot, s.shard, isActive, { label: '閒置' });
             if (!isActive()) return false;
-            if (!switched.ok) return fail(`${switched.reason}`);
+            if (!switched.ok) return fail(`${switched.reason}`, s.retryMs);
         }
         const arrived = await home.warpHome(bot, isActive, { command: s.command, label: '閒置：去待機點' });
         if (!isActive()) return false;
-        if (!arrived) return fail(`送了 ${s.command} 沒到（這個帳號有沒有設 home？）`);
+        if (!arrived) return fail(`送了 ${s.command} 沒到（這個帳號有沒有設 home？）`, s.retryMs);
         state.spot = { pos: bot.entity.position.clone(), dimension: bot.game && bot.game.dimension };
         state.failedAt = 0;
         console.log(`💤 [閒置] 在待機點 ${positionText(bot)} 待機，等新任務`);
@@ -72,10 +85,10 @@ async function goIdle(bot, isActive, reason = '') {
     }
 }
 
-function fail(reason) {
+function fail(reason, retryMs = 0) {
     state.failedAt = Date.now();
     state.spot = null;
-    const minutes = Math.round((settings().retryMs || 0) / 60000);
+    const minutes = Math.round(retryMs / 60000);
     console.log(`⚠️ [閒置] 去不了待機點：${reason}，${minutes} 分鐘內不再試，先原地待機`);
     return false;
 }

@@ -14,6 +14,7 @@ module.exports = {
     BOTS: [
         { id: 'main', username: '你的BOT帳號', autoStart: true },
         // { id: 'bot2', username: '第二個帳號', autoStart: false, retreatOnDamage: true },
+        // 閒置任務：沒事做時去這個帳號的待機點等（不寫就在基地等），例如 idleSpot: { shard: 37, command: '/homes tower' }
     ],
 
     // ===== 箱子告示牌 =====
