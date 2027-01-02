@@ -54,6 +54,32 @@ test('安全模式：回覆已開啟就好；回覆已關閉就再送一次', as
     assert.strictEqual((await ensureSafeMode(stuck, () => true)).ok, false);
 });
 
+test('安全模式：切成關閉後下一次回覆沒收到（只收到上一次的尾巴），再切一次看回覆，看到已開啟才停', async () => {
+    const { SAFE_TIMING } = require('./safeMode');
+    const config = require('../../config');
+    const saved = { ...SAFE_TIMING, wait: config.BUILD.SAFE_MODE.replyWaitMs };
+    Object.assign(SAFE_TIMING, { gapMs: 0 });
+    config.BUILD.SAFE_MODE.replyWaitMs = 50;
+    const origLog = console.log;
+    const logs = [];
+    console.log = (t) => logs.push(String(t));
+    try {
+        // 1/2 16:06：已關閉 → 只收到「套用範圍」→ 再切一次回已開啟（伺服器那邊第二次其實沒切到）
+        const bot = safeModeBot(['[領地] 領地安全模式已關閉', '[領地] 套用範圍：整塊領地（主領地＋4 塊子領地）。', '[領地] 領地安全模式已開啟']);
+        assert.deepStrictEqual(await ensureSafeMode(bot, () => true), { ok: true });
+        assert.deepStrictEqual(bot.chats, ['/csafe', '/csafe', '/csafe']);
+        // 一直看不懂：送滿次數，說安全模式可能是關的、請手動確認
+        const silent = safeModeBot(['[領地] 領地安全模式已關閉']);
+        const result = await ensureSafeMode(silent, () => true);
+        assert.strictEqual(silent.chats.length, SAFE_TIMING.maxToggles);
+        assert.match(result.reason, /最後一次看得懂的是「已關閉」.*請手動 \/csafe 確認/);
+    } finally {
+        console.log = origLog;
+        Object.assign(SAFE_TIMING, { maxToggles: saved.maxToggles, gapMs: saved.gapMs });
+        config.BUILD.SAFE_MODE.replyWaitMs = saved.wait;
+    }
+});
+
 test('bp test 參數：方塊、個數、懸空順序不拘；沒寫個數是 5、沒寫方塊是音階盒', () => {
     const { parseTestArgs } = require('./buildCommands');
     assert.deepStrictEqual(parseTestArgs([]), { block: 'note_block', count: 5, onlyFloating: false });
