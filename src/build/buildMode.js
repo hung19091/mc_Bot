@@ -18,6 +18,7 @@ const site = require('./site');
 const jobs = require('./jobs');
 const spectator = require('./spectator');
 const wrongBlocks = require('./wrongBlocks');
+const { canFly } = require('../task/flight');
 
 // 傳方塊名稱就好：紅石粉在身上是 redstone 物品，這裡會換算
 const countItem = (bot, block) => materials.countItem(bot, itemForBlock(block));
@@ -26,6 +27,9 @@ const BUILD_CONFIG = {
     maxFailuresPerCell: 2,    // 同一格失敗這麼多次就跳過，最後列給主人
     progressLogEvery: 50,     // 每做幾個在小黑窗印一次進度
     maxIdleRounds: 2,         // 連續幾輪一個都沒做成就停下（避免一直空轉）
+    // 飛行時間用完：連續這麼多格因為不能飛而失敗（中間一格都沒做成）就結束建築、回去做任務。
+    // 1/2 01:48 飛行時間用完，每格都「飛不過去、走也走不到」，偶爾走得到的格子讓上面那條一直不成立，空轉到 03:07
+    maxFlightFailures: 20,
     fullInventory: 64 * 36,   // 不知道還差多少時，材料拿這麼多（實際會被背包空間限制）
     // 被打死：重生後從拿材料、傳送重新開始；短時間死太多次就停下（那裡太危險）
     respawnWaitMs: 15000,
@@ -454,6 +458,7 @@ async function runBuild(bot, options, isActive, reply) {
     let firstRound = true;
     let idleRounds = 0;
     let doneTotal = 0;
+    let flightFails = 0; // 上次做成之後，因為不能飛而失敗的格數
     const deaths = watchDeaths(bot, reply);
     try {
         for (let round = 1; isActive(); round++) {
@@ -614,8 +619,15 @@ async function runBuild(bot, options, isActive, reply) {
                     const count = (failures.get(key) || { count: 0 }).count + 1;
                     failures.set(key, { count, reason: result.reason, label });
                     console.log(`⚠️ [建築] ${label} 失敗（第 ${count} 次）：${result.reason}`);
+                    if (isFlightFailure(bot, result.reason)) flightFails += 1;
+                    if (flightFails >= BUILD_CONFIG.maxFlightFailures) {
+                        setProgress(`飛行時間用完了：連續 ${flightFails} 格飛不過去（最後：${label}：${result.reason}）`);
+                        reply(`❌ 飛行時間好像用完了：連續 ${flightFails} 格因為不能飛而失敗，先結束建築、回去做任務。飛行時間恢復後再 bp build。`);
+                        return false;
+                    }
                     continue;
                 }
+                flightFails = 0;
                 doneThisRound += 1;
                 doneTotal += 1;
                 console.log(`🧱 [建築] ✅ ${label}${result.text}`);
@@ -645,6 +657,12 @@ async function runBuild(bot, options, isActive, reply) {
         }
         return true;
     }
+}
+
+/** 這格失敗是不是因為不能飛（伺服器收回飛行權限、不准飛、把 BOT 拉回去）。 */
+function isFlightFailure(bot, reason = '') {
+    if (/不准飛|拉回|收回飛行權限/.test(reason)) return true;
+    return !canFly(bot) && /飛不過去/.test(reason);
 }
 
 function lastFailures(failures, limit) {
@@ -682,6 +700,7 @@ module.exports = {
     wearPumpkin,
     allocateMaterials,
     resolveBuildBlocks,
+    isFlightFailure,
     inspect: (...args) => site.inspect(...args),
     inspectFresh: (...args) => site.inspectFresh(...args),
     refreshIfHidden: (...args) => site.refreshIfHidden(...args),

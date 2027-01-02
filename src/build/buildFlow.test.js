@@ -602,7 +602,7 @@ test('列出要做的格子：要調音的、底下有方塊的、懸空的；�
  * 假工地：cells 是還沒做的格子（x 座標），bad 是怎麼做都失敗的格子。
  * 換掉 materials、site、jobs，只測全部蓋的流程：拿材料、一輪一輪、失敗跳過、回報。
  */
-function fakeBuildSite({ cells, bad = [], perTrip = 3, buildOk = true }) {
+function fakeBuildSite({ cells, bad = [], perTrip = 3, buildOk = true, failReason = '放不下去' }) {
     const remaining = new Set(cells);
     const s = { inventory: 0, fetches: 0, arrivals: 0, attempts: {} };
     const restores = [
@@ -624,7 +624,7 @@ function fakeBuildSite({ cells, bad = [], perTrip = 3, buildOk = true }) {
                 label: (t) => `(${t.pos.x})`,
                 buildOne: async (bot, t) => {
                     s.attempts[t.pos.x] = (s.attempts[t.pos.x] || 0) + 1;
-                    if (!buildOk || bad.includes(t.pos.x)) return { ok: false, reason: '放不下去' };
+                    if (!buildOk || bad.includes(t.pos.x)) return { ok: false, reason: failReason };
                     s.inventory -= 1;
                     remaining.delete(t.pos.x);
                     return { ok: true, text: ' 隔空放' };
@@ -668,6 +668,45 @@ test('全部蓋：材料用完就回去拿，一輪一輪做到完成；一直�
     } finally {
         restore();
     }
+});
+
+test('全部蓋：飛行時間用完（連續 20 格因為不能飛而失敗）就結束建築', async () => {
+    const cells = Array.from({ length: 40 }, (_, i) => i + 1);
+    const { s, remaining, restore } = fakeBuildSite({
+        cells, bad: cells, perTrip: 64, failReason: '飛不過去（伺服器現在不准飛），走也走不到（沒有可以走的路）'
+    });
+    try {
+        const replies = await runBuildToEnd(buildBot());
+        const tries = Object.values(s.attempts).reduce((a, b) => a + b, 0);
+        assert.strictEqual(tries, buildMode.BUILD_CONFIG.maxFlightFailures); // 第 20 格失敗就停，不再試下一格
+        assert.strictEqual(remaining.size, 40);
+        assert.ok(replies.some((t) => t.includes('飛行時間好像用完了') && t.includes('回去做任務')));
+        assert.match(buildMode.getProgress(), /飛行時間用完了/);
+    } finally {
+        restore();
+    }
+});
+
+test('全部蓋：一般的失敗（不是飛不過去）不算飛行時間用完', async () => {
+    const cells = Array.from({ length: 25 }, (_, i) => i + 1);
+    const { s, restore } = fakeBuildSite({ cells, bad: cells, perTrip: 64 });
+    try {
+        const replies = await runBuildToEnd(buildBot());
+        assert.ok(!replies.some((t) => t.includes('飛行時間好像用完了')));
+        assert.strictEqual(s.attempts[1], 2); // 照舊每格試 2 次才跳過
+    } finally {
+        restore();
+    }
+});
+
+test('isFlightFailure：不准飛、被拉回、收回權限算；能飛時撞到方塊不算', () => {
+    const bot = {}; // 沒裝飛行監聽 = 不能飛
+    assert.ok(buildMode.isFlightFailure(bot, '飛不過去（伺服器現在不准飛），走也走不到'));
+    assert.ok(buildMode.isFlightFailure(bot, '飛往 (1, 2, 3) 失敗（伺服器把 BOT 拉回原位）'));
+    assert.ok(buildMode.isFlightFailure(bot, '飛到一半伺服器收回飛行權限'));
+    assert.ok(buildMode.isFlightFailure(bot, '飛不過去（會撞到 stone_slab），走也走不到')); // 現在不能飛
+    assert.ok(!buildMode.isFlightFailure(bot, '放不下去：must be holding an item to place'));
+    assert.ok(!buildMode.isFlightFailure(bot, undefined));
 });
 
 test('全部蓋：沒有要做的就直接結束，不去拿材料', async () => {
