@@ -193,7 +193,7 @@ async function runStepList(bot, steps, isActive, borrowed, { test = false } = {}
             }
             // 身上的已經夠任務用了：不開箱，但一樣記下箱子，結束後把剩的還回去
             const record = await takeFromChest(bot, {
-                names: step.take, chest: step.chest, sign: step.sign, count, need: detail.need,
+                names: step.take, chest: step.chest, sign: step.sign, count, need: detail.need, durability: detail.durability,
                 first: step.first, optional: step.optional, skipIfHave: step.skipIfHave || count === 0, via: step.via, warp: lastCmd, craft: step.craft, fromStorage: step.fromStorage
             }, isActive);
             if (record) borrowed.push(record);
@@ -266,6 +266,8 @@ function countDurableForTask(bot, names, info, per, durability, detail) {
         const uses = Math.ceil((info.total - info.progress) * per);
         want = Math.ceil(uses / durability) + DURABLE_SPARE;
         why = `任務還差 ${uses} 次（每個耐久 ${durability}），要 ${want - DURABLE_SPARE} 個＋備用 ${DURABLE_SPARE} 個`;
+        // 耐久總計（身上的＋拿的）至少要這麼多：箱子裡的用過一半，就多拿幾個湊夠
+        detail.durability = uses + durability * DURABLE_SPARE;
     }
     const count = Math.max(0, want - owned);
     detail.need = count > 0 ? Math.max(1, count - DURABLE_SPARE) : 0;

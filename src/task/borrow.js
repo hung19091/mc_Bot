@@ -20,7 +20,11 @@ const BORROW_CONFIG = {
     // 歸還前先把磨損嚴重的合成修好（兩個合一個，耐久加總＋5%）；只修這些、沒附魔的（合成會洗掉附魔）
     repairItems: ['fishing_rod'],
     repairWornRatio: 0.5,   // 剩下的耐久不到一半算磨損嚴重，找另一個合
-    repairMaxRounds: 10
+    repairMaxRounds: 10,
+    // 拿有耐久的東西（count: 'task' 算過耐久總計）：耐久總計不夠就多拿，最多拿到這麼多個
+    maxDurableTake: 6,
+    // 拿的時候箱子裡有兩個以上磨損嚴重的（repairItems 才算），順便拿出來現場合成修好，最多拿這麼多個
+    repairTakeMax: 4
 };
 
 // 測試換得掉：到地下倉儲拿材料做東西、直接拿東西、看倉儲清單
@@ -97,7 +101,7 @@ function planRepair(list, wornRatio = BORROW_CONFIG.repairWornRatio) {
 }
 
 /** 身上這種東西磨損嚴重的，兩兩合成修好（一次合一對，合完重看背包）。回傳合了幾次。 */
-async function repairWorn(bot, name) {
+async function repairWorn(bot, name, label = '歸還') {
     let merged = 0;
     for (let round = 0; round < BORROW_CONFIG.repairMaxRounds; round++) {
         const list = bot.inventory.items().filter((item) => item.name === name)
@@ -109,14 +113,14 @@ async function repairWorn(bot, name) {
         try {
             ok = await deps.combine(bot, a.slot, b.slot);
         } catch (err) {
-            console.log(`⚠️ [歸還] 合成修復${zhName(name)}出錯：${errorMessage(err)}`);
+            console.log(`⚠️ [${label}] 合成修復${zhName(name)}出錯：${errorMessage(err)}`);
         }
         if (!ok) {
-            console.log(`⚠️ [歸還] 合成修復${zhName(name)}沒成功（剩 ${a.remaining}＋${b.remaining}），照原樣還`);
+            console.log(`⚠️ [${label}] 合成修復${zhName(name)}沒成功（剩 ${a.remaining}＋${b.remaining}），照原樣用`);
             break;
         }
         merged++;
-        console.log(`🔧 [歸還] 兩把磨損的${zhName(name)}合成一把（耐久 ${a.remaining}＋${b.remaining} → 約 ${Math.min(a.max, a.remaining + b.remaining + Math.floor(a.max * 0.05))} / ${a.max}）`);
+        console.log(`🔧 [${label}] 兩把磨損的${zhName(name)}合成一把（耐久 ${a.remaining}＋${b.remaining} → 約 ${Math.min(a.max, a.remaining + b.remaining + Math.floor(a.max * 0.05))} / ${a.max}）`);
     }
     return merged;
 }
@@ -179,6 +183,8 @@ function missingAmount(bot, product) {
  *   整個沒有、又補不到：發出「做不下去」，任務模式寫卡住記錄（logs/卡住/）並跳過任務；只是不夠、補不到就用拿到的繼續。
  * - fromStorage: false 不去地下倉儲；craft: 0 只拿現成的不自己做，craft: 數量 自己做時做幾個
  * - need：至少要有幾個才夠（count: 'task' 時是任務真的還差的量，count 是補成整組的量）；沒寫就是 count
+ * - durability：有耐久的東西，身上＋拿的耐久總計至少要這麼多（count: 'task' 算的）；不夠就多拿（最多 maxDurableTake 個）
+ *   拿的時候箱子裡有兩個以上磨損嚴重的（repairItems），順便拿出來現場合成修好
  * @param {import('mineflayer').Bot} bot
  * @param {{names: string[], chest?: number[], sign?: string, count?: number, need?: number, first?: boolean, optional?: boolean, skipIfHave?: boolean, via?: string, warp?: string|null, craft?: number, fromStorage?: boolean}} options
  *   warp：拿東西前最後一個 cmd 步驟，歸還時人不在附近就用它傳送回來
@@ -186,7 +192,7 @@ function missingAmount(bot, product) {
  * @returns {Promise<{chest: number[]|null, sign?: string, names: string[], warp: string|null}|null>}
  *   借用紀錄（chest 為 null 代表還沒去過箱子，歸還時傳送過去用告示牌找）；沒拿到或任務停止時為 null
  */
-async function takeFromChest(bot, { names, chest: chestPos, sign, count, need, first = false, optional = false, skipIfHave = false, via = null, warp = null, craft, fromStorage }, isActive) {
+async function takeFromChest(bot, { names, chest: chestPos, sign, count, need, durability, first = false, optional = false, skipIfHave = false, via = null, warp = null, craft, fromStorage }, isActive) {
     if (via) warp = via;
     const single = names.length === 1;
     const useStorage = fromStorage !== false;
@@ -243,7 +249,7 @@ async function takeFromChest(bot, { names, chest: chestPos, sign, count, need, f
         if (nearby.length > 0) console.log(`🔍 [拿取] ${reason}；改翻伸手可得的 ${nearby.length} 個箱子找 ${names.join('、')}`);
         for (const block of nearby) {
             if (!isActive()) return null;
-            const tried = await withdrawFrom(bot, block, { names, count, first }, isActive);
+            const tried = await withdrawFrom(bot, block, { names, count, first, durability }, isActive);
             if (tried.result.reason === 'cancelled') return null;
             if (tried.result.ok) {
                 console.log(`✅ [拿取] 在 ${posText(block.position)} 的箱子找到了（告示牌找不到，用翻的）`);
@@ -262,7 +268,7 @@ async function takeFromChest(bot, { names, chest: chestPos, sign, count, need, f
         return null;
     }
 
-    const { result, empty, taken, gained } = outcome || await withdrawFrom(bot, chestBlock, { names, count, first }, isActive);
+    const { result, empty, taken, gained, worn } = outcome || await withdrawFrom(bot, chestBlock, { names, count, first, durability }, isActive);
     if (result.reason === 'cancelled') return null;
     const { x, y, z } = chestBlock.position;
     if (!result.ok) {
@@ -274,6 +280,8 @@ async function takeFromChest(bot, { names, chest: chestPos, sign, count, need, f
         return null;
     }
     const record = withCounts({ chest: [x, y, z], sign, names: [...taken], warp }, durableCounts(bot, gained));
+    // 順便從箱子拿出來的磨損品（見 withdrawDurable）：現場兩兩合成修好，任務結束一起還回去
+    for (const name of worn || []) if (countItems(bot, name) >= 2) await repairWorn(bot, name, '拿取');
     // 箱子裡有、但不夠：差的去地下倉儲補（只補現成的，不自己做）；補不到就用拿到的繼續
     const atLeast = need ?? count;
     if (single && useStorage && atLeast > 0) {
@@ -377,9 +385,10 @@ function reachableContainers(bot) {
 /**
  * 開箱拿 names。回傳 { result, empty, taken }：result.ok 代表身上真的多了；empty 代表箱子裡沒有這些東西。
  */
-async function withdrawFrom(bot, chestBlock, { names, count, first }, isActive) {
+async function withdrawFrom(bot, chestBlock, { names, count, first, durability }, isActive) {
     const before = new Map(names.map((name) => [name, countItems(bot, name)]));
     const taken = new Set();
+    const worn = new Set(); // 順便拿出來要合成修好的
     let empty = false;
     const result = await runChestTransaction(bot, chestBlock, {
         label: '拿取',
@@ -401,7 +410,7 @@ async function withdrawFrom(bot, chestBlock, { names, count, first }, isActive) 
             for (const [type, { name, count: available }] of entries) {
                 const amount = Math.min(count ?? (first ? 1 : available), available);
                 console.log(`📥 [拿取] 從箱子拿 ${name} x${amount}`);
-                if (!(await withdrawDurable(bot, container, name, amount))) await container.withdraw(type, null, amount);
+                if (!(await withdrawDurable(bot, container, name, amount, durability, () => worn.add(name)))) await container.withdraw(type, null, amount);
                 taken.add(name);
                 await sleep(BORROW_CONFIG.actionPauseMs);
             }
@@ -412,27 +421,70 @@ async function withdrawFrom(bot, chestBlock, { names, count, first }, isActive) 
     // 拿了哪些看身上實際多了什麼：拿到一半背包滿了（destination full）會丟錯誤，但其實已經拿到一部分
     for (const name of names) if (countItems(bot, name) > before.get(name)) taken.add(name);
     const gained = names.map((name) => [name, countItems(bot, name) - before.get(name)]);
-    return { result, empty, taken, gained };
+    return { result, empty, taken, gained, worn };
 }
 
 /**
  * 有耐久的東西從開著的箱子拿 amount 個：耐久剩最多的先拿（Shift 點箱子那段的格子）。
  * 不是有耐久的東西、或箱子視窗沒有格子資料（舊版、測試）回傳 false，照 mineflayer 的 withdraw 拿。
  */
-async function withdrawDurable(bot, container, name, amount) {
+async function withdrawDurable(bot, container, name, amount, durability = null, onWorn = () => { }) {
     const windowSlots = Array.isArray(container.slots) && container.inventoryStart != null && typeof bot.clickWindow === 'function';
     if (!isDurable(bot, name) || !windowSlots) return false;
-    const picks = container.slots.slice(0, container.inventoryStart)
+    const list = container.slots.slice(0, container.inventoryStart)
         .map((item, slot) => ({ item, slot }))
         .filter(({ item }) => item && item.name === name)
-        .sort((a, b) => remainingDurability(b.item) - remainingDurability(a.item))
-        .slice(0, amount);
+        .sort((a, b) => remainingDurability(b.item) - remainingDurability(a.item));
+    const { picks, total, extra } = pickDurable(list.map(({ item }) => item), amount, durability, ownedDurability(bot, name));
     if (picks.length === 0) return false;
-    for (const { slot } of picks) {
-        await bot.clickWindow(slot, 0, 1);
+    if (durability) {
+        const more = picks.length > amount ? `，耐久總計不夠多拿 ${picks.length - amount} 個` : '';
+        console.log(`🎒 [拿取] ${zhName(name)}耐久總計 ${total}（要 ${durability}${more}）${total < durability ? '，箱子裡的全拿了還是不夠' : ''}`);
+    }
+    if (extra > 0) {
+        console.log(`🔧 [拿取] 箱子裡有 ${extra} 個磨損嚴重的${zhName(name)}，一起拿出來合成修好`);
+        onWorn();
+    }
+    for (const index of picks) {
+        await bot.clickWindow(list[index].slot, 0, 1);
         await sleep(BORROW_CONFIG.actionPauseMs);
     }
     return true;
+}
+
+/** 身上這種東西剩下的耐久總計。 */
+const ownedDurability = (bot, name) => bot.inventory.items().filter((item) => item.name === name)
+    .reduce((sum, item) => sum + remainingDurability(item), 0);
+
+/**
+ * 從箱子裡（items 已照剩下的耐久由多到少排）挑要拿的：先拿 amount 個；有 durability 就拿到身上＋拿的耐久總計夠
+ * （最多 maxDurableTake 個）；剩下的裡磨損嚴重的（repairItems、沒附魔）有兩個以上，再拿出來合成修好（最多 repairTakeMax 個）。
+ * @returns {{picks: number[], total: number, extra: number}} picks：items 的索引；total：耐久總計（不含拿來修的）；extra：拿來修的個數
+ */
+function pickDurable(items, amount, durability = null, owned = 0) {
+    const picks = [];
+    let total = owned;
+    for (let i = 0; i < items.length; i++) {
+        const enough = picks.length >= amount && (!durability || total >= durability || picks.length >= BORROW_CONFIG.maxDurableTake);
+        if (enough) break;
+        picks.push(i);
+        total += remainingDurability(items[i]);
+    }
+    let extra = 0;
+    if (items[0] && BORROW_CONFIG.repairItems.includes(items[0].name)) {
+        const worn = [];
+        for (let i = picks.length; i < items.length; i++) {
+            const item = items[i];
+            if (!isEnchanted(item) && item.maxDurability > 0 && remainingDurability(item) < item.maxDurability * BORROW_CONFIG.repairWornRatio) worn.push(i);
+        }
+        if (worn.length >= 2) {
+            const n = Math.min(worn.length, BORROW_CONFIG.repairTakeMax);
+            const take = worn.slice(0, n - (n % 2)); // 成對拿，兩兩合成
+            picks.push(...take);
+            extra = take.length;
+        }
+    }
+    return { picks, total, extra };
 }
 
 /**
@@ -613,4 +665,4 @@ async function returnOne(bot, record, isActive, problems) {
     }
 }
 
-module.exports = { takeFromChest, returnToChests, findBorrowChest, supplyPlan, planRepair, repairWorn, BORROW_CONFIG, deps };
+module.exports = { takeFromChest, returnToChests, findBorrowChest, supplyPlan, planRepair, repairWorn, pickDurable, BORROW_CONFIG, deps };

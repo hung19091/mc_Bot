@@ -145,11 +145,11 @@ function installDeathRecovery(bot, isActive) {
  * 回傳移除監聽的函式。
  */
 function installToolWatcher(bot, isActive) {
-    const onNeedTool = ({ block, tool }) => {
+    const onNeedTool = ({ block, tool, what }) => {
         if (!isActive()) return;
         if (tool) {
             // harvest 指定的工具（例如剪刀）壞了：不用補鎬子，從第一步重來，開頭的 take 步驟會再去借一把
-            console.log(`✂️ [任務] ${tool} 壞了（採 ${block} 要用），從第一步重新開始（take 步驟會再去借）`);
+            console.log(`✂️ [任務] ${tool} 壞了（${what || `採 ${block} 要用`}），從第一步重新開始（take 步驟會再去借）`);
             state.resupplyRequested = { tool };
         } else {
             console.log(`🪓 [任務] 沒有挖得動 ${block} 的工具，回基地補給後從第一步重新開始`);

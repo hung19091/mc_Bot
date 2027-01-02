@@ -115,3 +115,16 @@ test('castOnce：浮標 biting 變成 true 就收竿，不用等水花', async (
     assert.strictEqual(bot.reeled, 1);
     assert.strictEqual(bot.listenerCount('entityUpdate'), 0);
 });
+
+test('釣魚：任務模式在跑時身上釣竿全壞了，發出 NEED_TOOL_EVENT（回去重新借），不原地等', async () => {
+    const { EventEmitter } = require('node:events');
+    const { startFishingLoop, stopFishingLoop } = require('./fishing');
+    const { NEED_TOOL_EVENT } = require('./harvest');
+    const bot = Object.assign(new EventEmitter(), { inventory: { items: () => [] }, entities: {}, heldItem: null, clearControlStates() { } });
+    const events = [];
+    bot.on(NEED_TOOL_EVENT, (e) => events.push(e));
+    startFishingLoop(bot, {});
+    await new Promise((r) => setTimeout(r, 30));
+    stopFishingLoop();
+    assert.deepStrictEqual(events.map((e) => e.tool), ['fishing_rod']);
+});

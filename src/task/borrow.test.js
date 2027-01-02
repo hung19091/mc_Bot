@@ -587,6 +587,7 @@ const rod = (used) => ({ name: 'fishing_rod', type: 5, count: 1, maxDurability: 
 test('拿釣竿：寫了數量就只拿這麼多，耐久剩最多的先拿', async () => {
     const saved = { ...borrow.BORROW_CONFIG };
     borrow.BORROW_CONFIG.actionPauseMs = 0;
+    borrow.BORROW_CONFIG.repairItems = []; // 這個測試不修（箱子裡磨損的不拿）
     try {
         const { bot, inventory } = createBot({ chestItems: [] });
         bot.registry.itemsByName = { fishing_rod: { name: 'fishing_rod', maxDurability: 64, stackSize: 1 } };
@@ -679,6 +680,71 @@ test('歸還釣竿：磨損嚴重的先兩把合成一把，再照借的數量�
         assert.strictEqual(chestItems.length, 2);                 // 借 3 把、合成後剩 2 把，全部還
         assert.deepStrictEqual(chestItems.map((it) => it.durabilityUsed).sort((a, b) => a - b), [0, 43]);
         assert.strictEqual(inventory.length, 0);
+    } finally {
+        Object.assign(borrow.BORROW_CONFIG, saved);
+        borrow.deps.combine = savedCombine;
+    }
+});
+
+test('pickDurable：先拿耐久好的；耐久總計不夠多拿；箱子裡兩個以上磨損嚴重的一起拿出來修', () => {
+    const r = (used) => ({ name: 'fishing_rod', maxDurability: 64, durabilityUsed: used });
+    const saved = { ...borrow.BORROW_CONFIG };
+    try {
+        // 全新兩把：32 次＋備用 64 = 96，128 夠了，只拿 2 把
+        assert.deepStrictEqual(borrow.pickDurable([r(0), r(0), r(0)], 2, 96).picks, [0, 1]);
+        // 剩 40、40、30：80 不夠 96，多拿第 3 把（110）
+        const more = borrow.pickDurable([r(24), r(24), r(34)], 2, 96);
+        assert.strictEqual(more.picks.length, 3);
+        // 身上已經有的算進去
+        assert.strictEqual(borrow.pickDurable([r(24), r(24), r(34)], 1, 96, 64).picks.length, 1);
+        // 最多拿 maxDurableTake 個
+        borrow.BORROW_CONFIG.maxDurableTake = 3;
+        borrow.BORROW_CONFIG.repairTakeMax = 0;
+        assert.strictEqual(borrow.pickDurable(Array(10).fill(r(60)), 1, 500).picks.length, 3);
+        Object.assign(borrow.BORROW_CONFIG, saved);
+        // 剩下的有 3 把磨損嚴重（剩 < 32）：拿 2 把出來修（成對）；只有 1 把就不拿
+        const worn = borrow.pickDurable([r(0), r(0), r(40), r(50), r(60)], 2, 96);
+        assert.deepStrictEqual(worn.picks, [0, 1, 2, 3]);
+        assert.strictEqual(worn.extra, 2);
+        assert.strictEqual(worn.total, 128);
+        assert.strictEqual(borrow.pickDurable([r(0), r(0), r(40)], 2, 96).extra, 0);
+        // 有附魔的不拿來修
+        const enchanted = { ...r(40), enchants: [{ name: 'lure', lvl: 1 }] };
+        assert.strictEqual(borrow.pickDurable([r(0), r(0), enchanted, r(50)], 2, 96).extra, 0);
+    } finally {
+        Object.assign(borrow.BORROW_CONFIG, saved);
+    }
+});
+
+test('拿釣竿：箱子裡有兩把以上磨損嚴重的，一起拿出來現場合成修好，結束後記得還', async () => {
+    const saved = { ...borrow.BORROW_CONFIG };
+    const savedCombine = borrow.deps.combine;
+    borrow.BORROW_CONFIG.actionPauseMs = 0;
+    try {
+        const { bot, inventory } = createBot({ chestItems: [] });
+        bot.registry.itemsByName = { fishing_rod: { name: 'fishing_rod', maxDurability: 64, stackSize: 1 } };
+        const box = [rod(50), rod(0), rod(60), rod(0)];
+        bot.openChest = async () => ({
+            containerItems: () => box.filter(Boolean),
+            inventoryStart: 4,
+            get slots() { return [...box, ...inventory]; },
+            async withdraw() { throw new Error('有耐久的東西不該整種拿'); },
+            close() { }
+        });
+        bot.clickWindow = async (slot) => { inventory.push({ ...box[slot], slot: 9 + inventory.length }); box[slot] = null; };
+        const combined = [];
+        borrow.deps.combine = async (b, slotA, slotB) => {
+            combined.push([slotA, slotB].sort());
+            const c = inventory.find((it) => it.slot === slotB);
+            inventory.splice(inventory.indexOf(c), 1);
+            inventory.find((it) => it.slot === slotA).durabilityUsed = 40;
+            return true;
+        };
+        const record = await takeFromChest(bot, { names: ['fishing_rod'], count: 2, durability: 96 }, () => true);
+        assert.strictEqual(box.filter(Boolean).length, 0);                 // 2 把好的＋2 把磨損的都拿了
+        assert.deepStrictEqual(combined, [[11, 12]]);                      // 磨損的兩把合成一把
+        assert.deepStrictEqual(inventory.map((it) => it.durabilityUsed).sort((a, b) => a - b), [0, 0, 40]);
+        assert.deepStrictEqual(record.counts, { fishing_rod: 4 });        // 合成後 3 把，結束時都還得回去
     } finally {
         Object.assign(borrow.BORROW_CONFIG, saved);
         borrow.deps.combine = savedCombine;

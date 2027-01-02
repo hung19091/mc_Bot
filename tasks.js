@@ -640,7 +640,7 @@ module.exports = [
         storeAfter: true,          // 釣到的雜物回基地存倉（釣竿已先放回箱子）
         steps: [
             { cmd: PLACES.animalArea, wait: 5 },
-            { take: ['fishing_rod'], count: 'task', skipIfHave: true },  // 身上沒釣竿才開箱拿，照任務還差幾次算幾把（一把 64 耐久＋1 把備用，32 次就拿 2 把）；結束後還借的數量（耐久好的先還，磨損的先合成修好），釣上來多的存進地下倉庫
+            { take: ['fishing_rod'], count: 'task', skipIfHave: true },  // 身上沒釣竿才開箱拿，照任務還差幾次算幾把（一把 64 耐久＋1 把備用，32 次就拿 2 把；耐久總計不夠多拿，箱子裡磨損的順便拿出來合成修好；途中全壞了回來重拿、從頭開始）；結束後還借的數量（耐久好的先還，磨損的先合成修好），釣上來多的存進地下倉庫
             { cmd: '/warp Gardnc', wait: 5 },
             { goto: [2720, 69, 8231], face: [88.6, 23.9] },
             { fish: true }              // 沒寫 face：自動找附近的水面拋竿

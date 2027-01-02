@@ -5,6 +5,7 @@
 // 沒用 face 指定方向時自動找水面：挑附近上方是空氣、四周也是水的水格轉過去拋；拋了沒反應就換下一格。
 const { sleep, errorMessage, haltBot, notifyMaster } = require('../core/utils');
 const { stepOnto, isOnBlock } = require('./movement');
+const { NEED_TOOL_EVENT } = require('./harvest');
 
 const FISHING_CONFIG = {
     castTimeoutMs: 60000,   // 原版魚上鉤最慢約 30 秒，超過這麼久沒反應就收竿重拋
@@ -95,6 +96,12 @@ async function fishingLoop(bot, { standAt, autoAim }, isActive) {
 
         const rod = bot.inventory.items().find((item) => item.name === FISHING_ROD);
         if (!rod) {
+            // 任務模式在跑（有人聽 NEED_TOOL_EVENT）：釣竿全壞了，這次作廢、回去重新借釣竿，從第一步重來
+            if (typeof bot.listenerCount === 'function' && bot.listenerCount(NEED_TOOL_EVENT) > 0) {
+                console.log(`🎣 [釣魚] 身上的釣竿全壞了（這次釣起 ${caught} 次），回去重新借釣竿`);
+                bot.emit(NEED_TOOL_EVENT, { block: '釣魚', tool: FISHING_ROD, what: '釣魚要用' });
+                return;
+            }
             if (!noRodNotified) {
                 notifyMaster(bot, '🎣 釣竿用完了（或身上沒有釣竿），釣魚任務暫停，請補釣竿給 BOT。');
                 noRodNotified = true;
