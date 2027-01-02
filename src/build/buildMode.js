@@ -13,7 +13,7 @@ const { loadBlueprint, loadFromPlacement, describeBlueprint, posKey } = require(
 // materials、site、jobs 用模組物件呼叫（materials.fetchMaterial…），測試才換得掉
 const materials = require('./materials');
 const { endHover, bodyOverlapsCell } = require('./hover');
-const { displayName, isBuildable, itemForBlock, NOTE_BLOCK, isCreativeOnly } = require('./blockNames');
+const { displayName, isBuildable, itemForBlock, NOTE_BLOCK, isCreativeOnly, genericInfo } = require('./blockNames');
 const site = require('./site');
 const jobs = require('./jobs');
 const spectator = require('./spectator');
@@ -444,6 +444,11 @@ async function runBuild(bot, options, isActive, reply) {
     const multi = blocks.length > 1;
     reply(`🏗️ 開始全部蓋${name}：${bp.file}，原點 (${bp.placement.origin.join(', ')}) ${bp.dimension}（投影設定檔存於 ${require('./wrongBlocks').savedAtText(bp)}，之後在遊戲裡動過投影要先換維度或重登再 bp load）。私訊 bp status 看進度、bp stop 停止。`);
     if (multi) reply(`要蓋：${blocks.map((b) => `${displayName(b)} ${bp.counts[b]}`).join('、')}`);
+    const generic = blocks.filter((b) => genericInfo(b));
+    if (generic.length > 0) {
+        console.log(`🧪 [建築] 通用規則接手（還沒實測過，放錯、放不上都會記 LOG）：${generic.map((b) => `${b}（${genericInfo(b).mount}）`).join('、')}`);
+        reply(`🧪 這幾種用通用規則放、還沒實測過，蓋完請看一下方向：${generic.map((b) => `${displayName(b)} ${bp.counts[b]}`).join('、')}`);
+    }
     if (unsupported.length > 0) {
         const text = (names) => names.sort((a, b) => bp.counts[b] - bp.counts[a]).map((b) => `${b} ${bp.counts[b]}`).join('、');
         const creative = unsupported.filter(isCreativeOnly);

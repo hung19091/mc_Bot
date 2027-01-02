@@ -6,8 +6,28 @@ const { surveySimpleBlocks, describeSimpleSurvey, placeSimpleBlock, describeStat
 const { surveyRedstone, describeRedstoneSurvey, placeRedstone, setRepeaterDelay, setComparatorMode, describeFacingProblem } = require('./redstoneBlock');
 const { surveyAttached, describeAttachedSurvey, placeAttached, describeAttachedProblem } = require('./attachedBlock');
 const { surveyShaped, describeShapedSurvey, placeShaped, toggleOpen, needsToggle, describeShapedProblem } = require('./shapedBlock');
-const { NOTE_BLOCK, displayName, isGravityBlock, isRedstoneBlock, isAttachedBlock, shapedKind } = require('./blockNames');
+const { NOTE_BLOCK, displayName, isGravityBlock, isRedstoneBlock, isAttachedBlock, shapedKind, genericInfo } = require('./blockNames');
 const { pause } = require('./site');
+
+/**
+ * 通用規則接手的方塊（旗幟、頭顱、鐵砧…還沒實測過）：放不上或放歪都記進 LOG，之後照著補例外。
+ * problem：放好後的方向問題文字（空字串是對的）。回傳原本的 result。
+ */
+function logGeneric(bot, target, result, problem = '') {
+    const info = genericInfo(target.name);
+    if (!info) return result;
+    const where = `(${target.pos.x}, ${target.pos.y}, ${target.pos.z}) ${target.name}`;
+    const rule = `規則 ${info.mount}${info.rotate ? `（${info.rotate}）` : ''}，藍圖狀態 ${JSON.stringify(target.props || {})}`;
+    if (!result.ok) {
+        const now = bot.blockAt(target.pos);
+        console.log(`🧪❌ [建築][通用] ${where} 放不上：${result.reason}｜${rule}｜現場是 ${now ? now.name : '沒載入'}`);
+    } else if (problem) {
+        console.log(`🧪⚠️ [建築][通用] ${where} 放好了但${problem.replace(/^（⚠️ |）$/g, '')}｜${rule}｜可能要在 GENERIC_CONFIG 加例外`);
+    } else {
+        console.log(`🧪✅ [建築][通用] ${where} 放好了｜${rule}`);
+    }
+    return result;
+}
 
 function travelText(reach) {
     if (reach.spectated) return '（/cgm 穿牆過去）';
@@ -69,14 +89,15 @@ async function buildOneSimple(bot, target, isActive, nav = {}) {
     } finally {
         await afterPlace(bot, reach);
     }
-    if (!placed.ok) return placed;
+    if (!placed.ok) return logGeneric(bot, target, placed);
     if (target.action === 'tune' && tuned && !tuned.ok) return tuned;
     const tuneText = tuned ? (tuned.ok ? `、亮度 ${target.props.level}（按 ${tuned.clicks} 下）` : `（⚠️ 亮度沒調好：${tuned.reason}）`) : '';
     const methodText = { air: ' 隔空放', tune: ' 調亮度' }[placed.method] || ' 點旁邊放';
     // 會掉的方塊放完再看一次還在不在
     if (isGravityBlock(target.name)) await pause(500, isActive);
     const block = bot.blockAt(target.pos);
-    if (!block || block.name !== target.name) return { ok: false, reason: `放了但現在那格是 ${block ? block.name : '沒載入'}（掉下去了？）` };
+    if (!block || block.name !== target.name) return logGeneric(bot, target, { ok: false, reason: `放了但現在那格是 ${block ? block.name : '沒載入'}（掉下去了？）` });
+    logGeneric(bot, target, placed);
     return { ok: true, text: `${methodText}${tuneText}${travelText(reach)}${tuned && !tuned.ok ? '' : describeStateProblem(bot, target)}` };
 }
 
@@ -150,8 +171,10 @@ async function buildOneAttached(bot, target, isActive, nav = {}) {
     } finally {
         await afterPlace(bot, reach);
     }
-    if (!placed.ok) return placed;
-    return { ok: true, text: `${placed.method === 'air' ? ' 隔空放' : ' 點旁邊的方塊放'}${travelText(reach)}${describeAttachedProblem(bot, target)}` };
+    if (!placed.ok) return logGeneric(bot, target, placed);
+    const problem = describeAttachedProblem(bot, target);
+    logGeneric(bot, target, placed, problem);
+    return { ok: true, text: `${placed.method === 'air' ? ' 隔空放' : ' 點旁邊的方塊放'}${travelText(reach)}${problem}` };
 }
 
 /**

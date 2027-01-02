@@ -9,6 +9,8 @@
 // 還不會放的：吊牌、盆栽（要兩種材料）、床之類，列給主人自己蓋。
 // 屏障、光源：廢土拿得到（材料站有），照簡單方塊放（隔空放）；光源的亮度看物品，放完比對 level。
 // 生存拿不到的（結構空位、指令方塊…）：BOT 不放，回報時另外標「生存拿不到」。
+// 通用規則（genericInfo）：上面都沒認到的方塊，照它的狀態值套現有的放法（旗幟、頭顱、壓力板、珊瑚、鐵砧、界伏盒…），
+//   預設開著；GENERIC_CONFIG.enabled = false 就全部回到「要你蓋」，exclude 可以只擋某幾種。
 // 活塞頭：活塞通電伸出就會自己出現，不用蓋（讀藍圖時就拿掉，見 blueprint.js）。
 
 // 簡單方塊：中文名稱（第一個是回報用的）
@@ -134,6 +136,9 @@ function attachedInfo(id) {
         && blockRegistry().blocksByName[id] && blockRegistry().itemsByName[id]) {
         return { names: [id], item: id, mount: 'standing', sign: true };
     }
+    // 通用規則（simple 的走簡單方塊，不算靠著放的）
+    const generic = genericInfo(id);
+    if (generic && generic.mount !== 'simple') return generic;
     return null;
 }
 
@@ -184,9 +189,89 @@ function isCreativeOnly(id) {
     return CREATIVE_ONLY.has(id);
 }
 
+// ---------- 通用規則 ----------
+const GENERIC_CONFIG = {
+    enabled: true,         // false：通用規則全部關掉，這些方塊回到「要你蓋」
+    exclude: new Set(),    // 只擋某幾種（方塊 ID），例如發現某種一直放錯
+    // 遊戲自己算的狀態（放下去不用管、也不比對）
+    ignoredStates: new Set(['waterlogged', 'powered', 'lit', 'snowy', 'power', 'signal_fire']),
+    // 朝向跟一般規則（正面朝向玩家）不一樣的（照原版放置規則，還沒實測）：
+    //   cw：facing = 玩家面向順時針轉 90°（鐵砧）；same：facing = 玩家面向（營火）
+    lookRotate: { anvil: 'cw', chipped_anvil: 'cw', damaged_anvil: 'cw', campfire: 'same', soul_campfire: 'same' },
+    // 頭顱的 rotation 跟告示牌、旗幟差 180°（原版告示牌、旗幟是玩家面向 +180°，頭顱沒加）
+    rotationOffset: { skeleton_skull: 8, wither_skeleton_skull: 8, zombie_head: 8, player_head: 8, creeper_head: 8, dragon_head: 8, piglin_head: 8 },
+    // 配得到規則但放法其實不對的：要在水裡（海草、蛙卵）、要吊在天花板下（垂根、孢子花）；界伏盒另外擋（見 classifyGeneric）
+    never: new Set(['air', 'cave_air', 'void_air', 'seagrass', 'frogspawn', 'hanging_roots', 'spore_blossom'])
+};
+const HORIZONTAL = ['north', 'south', 'east', 'west'];
+const genericCache = new Map();
+
+/** 牆上版本（white_wall_banner、skeleton_wall_skull、player_wall_head）用哪個物品；不是回傳 null。 */
+function wallItemName(id) {
+    if (!id.includes('_wall_')) return null;
+    const item = id.replace('_wall_', '_');
+    return blockRegistry().itemsByName[item] ? item : null;
+}
+
+/**
+ * 通用規則：前面的表都沒認到的方塊，照狀態值配現有的放法；配不到回傳 null。
+ *   simple：完整方塊、狀態都是遊戲自己算的（紅石燈、銅燈、標靶…）→ 照簡單方塊放
+ *   floor：不是完整方塊、狀態都是遊戲算的（壓力板、珊瑚、花、蜘蛛網…）→ 點底下方塊的頂面
+ *   standing：只有 rotation（旗幟、頭顱）→ 跟立著的告示牌一樣轉角度
+ *   wall：名字有 wall_、只有水平 facing（牆上的旗幟、頭顱）→ 跟牆上的火把一樣
+ *   wall6：facing 六個方向（界伏盒、終界燭、避雷針、紫水晶）→ 點撐它的方塊朝 facing 那一面
+ *   look：只有水平 facing（鐵砧、織布機、切石機、釉陶…）→ 正面朝向玩家（lookRotate 的例外另外轉）
+ *   face：face + facing（砂輪）→ 跟拉桿一樣
+ * @returns {{names: string[], item: string, mount: string, generic: true, rotate?: string}|null}
+ */
+function genericInfo(id) {
+    if (!GENERIC_CONFIG.enabled || typeof id !== 'string' || GENERIC_CONFIG.exclude.has(id)) return null;
+    if (genericCache.has(id)) return genericCache.get(id);
+    const info = classifyGeneric(id);
+    genericCache.set(id, info);
+    return info;
+}
+
+function classifyGeneric(id) {
+    const reg = blockRegistry();
+    const block = reg.blocksByName[id];
+    if (!block || CREATIVE_ONLY.has(id) || id === NOTE_BLOCK || own(REDSTONE_BLOCKS, id) || own(ATTACHED_BLOCKS, id)) return null;
+    if (GENERIC_CONFIG.never.has(id) || id.endsWith('shulker_box')) return null; // 界伏盒：BOT 身上裝材料的盒子可能被拿去放掉
+    if (/_sign$/.test(id) || id.endsWith('_button') || shapedKind(id) || isPlainFullBlock(id)) return null; // 告示牌（吊牌）、按鈕、已經有放法的不接
+    const item = reg.itemsByName[id] ? id : wallItemName(id);
+    if (!item) return null;
+    const states = (block.states || []).filter((s) => !GENERIC_CONFIG.ignoredStates.has(s.name));
+    const keys = states.map((s) => s.name).sort().join(',');
+    const facing = states.find((s) => s.name === 'facing');
+    const facingValues = facing && Array.isArray(facing.values) ? facing.values : [];
+    const base = { names: [id], item, generic: true };
+    if (keys === '') return { ...base, mount: block.boundingBox === 'block' ? 'simple' : 'floor' };
+    if (keys === 'rotation') return { ...base, mount: 'standing', ...(GENERIC_CONFIG.rotationOffset[id] ? { rotationOffset: GENERIC_CONFIG.rotationOffset[id] } : {}) };
+    if (keys === 'face,facing') return { ...base, mount: 'face' };
+    if (keys === 'facing' && facingValues.length === 6) return { ...base, mount: 'wall6' };
+    if (keys === 'facing' && facingValues.length === 4 && facingValues.every((v) => HORIZONTAL.includes(v))) {
+        if (id.includes('_wall_')) return { ...base, mount: 'wall' };
+        return { ...base, mount: 'look', ...(GENERIC_CONFIG.lookRotate[id] ? { rotate: GENERIC_CONFIG.lookRotate[id] } : {}) };
+    }
+    return null;
+}
+
+/** 材料站的樣品可能是哪幾種方塊：物品本身，有牆上版本的（旗幟、頭顱、告示牌）牆上的也算。 */
+function markerBlocksFor(item) {
+    const reg = blockRegistry();
+    const wall = [item.replace(/_banner$/, '_wall_banner'), item.replace(/_skull$/, '_wall_skull'), item.replace(/_head$/, '_wall_head'), item.replace(/_sign$/, '_wall_sign')]
+        .filter((n) => n !== item && reg.blocksByName[n] && !/_hanging_/.test(n));
+    return [item, ...wall];
+}
+
 /** BOT 會不會放這種方塊（全部蓋時，不會的列給主人自己蓋）。 */
 function isBuildable(id) {
-    return id === NOTE_BLOCK || own(REDSTONE_BLOCKS, id) || Boolean(attachedInfo(id)) || Boolean(shapedKind(id)) || isPlainFullBlock(id);
+    return id === NOTE_BLOCK || own(REDSTONE_BLOCKS, id) || Boolean(attachedInfo(id)) || Boolean(shapedKind(id)) || isPlainFullBlock(id) || Boolean(genericInfo(id));
+}
+
+/** 這種方塊是不是通用規則接手的（放錯、放不上要多記 LOG）。 */
+function isGenericBlock(id) {
+    return Boolean(genericInfo(id));
 }
 
 function isAttachedBlock(id) {
@@ -218,6 +303,6 @@ function supportedText() {
 }
 
 module.exports = {
-    resolveBlockName, displayName, isGravityBlock, isCreativeOnly, isBuildable, isRedstoneBlock, isAttachedBlock, attachedInfo, isPlainFullBlock, shapedKind, countsAsBuilt,
+    resolveBlockName, displayName, isGravityBlock, isCreativeOnly, genericInfo, isGenericBlock, markerBlocksFor, GENERIC_CONFIG, isBuildable, isRedstoneBlock, isAttachedBlock, attachedInfo, isPlainFullBlock, shapedKind, countsAsBuilt,
     itemForBlock, isAllWord, supportedText, NOTE_BLOCK, SIMPLE_BLOCKS, REDSTONE_BLOCKS, ATTACHED_BLOCKS
 };

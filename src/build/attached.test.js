@@ -356,6 +356,97 @@ test('立著的告示牌：先轉到藍圖的角度，蹲著點底下方塊的�
     }
 });
 
+test('通用規則：原本就會放的方塊，開著關著選到的放法完全一樣（只接手原本不會的）', () => {
+    const blockNames = require('./blockNames');
+    const reg = require('prismarine-registry')(require('../../config').BOT_OPTIONS.version);
+    const snapshot = () => Object.fromEntries(reg.blocksArray.map((b) => {
+        const info = blockNames.attachedInfo(b.name);
+        return [b.name, [blockNames.isBuildable(b.name), info ? `${info.mount}:${info.item}` : null, blockNames.shapedKind(b.name), blockNames.isPlainFullBlock(b.name)]];
+    }));
+    const config = blockNames.GENERIC_CONFIG.enabled;
+    try {
+        blockNames.GENERIC_CONFIG.enabled = false;
+        const before = snapshot();
+        assert.strictEqual(blockNames.genericInfo('white_banner'), null);
+        assert.strictEqual(isBuildable('white_banner'), false); // 關掉就回到「要你蓋」
+        blockNames.GENERIC_CONFIG.enabled = true;
+        const after = snapshot();
+        let taken = 0;
+        for (const [name, was] of Object.entries(before)) {
+            if (was[0]) assert.deepStrictEqual(after[name], was, `${name} 原本就會放，放法不能變`);
+            else if (after[name][0]) taken += 1;
+        }
+        assert.ok(taken > 100, `通用規則接手 ${taken} 種`);
+    } finally {
+        blockNames.GENERIC_CONFIG.enabled = config;
+    }
+});
+
+test('通用規則：照狀態值配放法；鐵砧、營火、頭顱照原版例外轉；空氣、海草、界伏盒、按鈕不接', () => {
+    const { genericInfo, GENERIC_CONFIG, markerBlocksFor } = require('./blockNames');
+    const mount = (id) => (genericInfo(id) || {}).mount || null;
+    assert.strictEqual(mount('stone_pressure_plate'), 'floor');
+    assert.strictEqual(mount('redstone_lamp'), 'simple');
+    assert.strictEqual(mount('white_banner'), 'standing');
+    assert.strictEqual(mount('white_wall_banner'), 'wall');
+    assert.strictEqual(itemForBlock('white_wall_banner'), 'white_banner');
+    assert.strictEqual(itemForBlock('tube_coral_wall_fan'), 'tube_coral_fan');
+    assert.strictEqual(mount('end_rod'), 'wall6');
+    assert.strictEqual(mount('loom'), 'look');
+    assert.strictEqual(mount('grindstone'), 'face');
+    for (const id of ['air', 'seagrass', 'shulker_box', 'red_shulker_box', 'oak_button', 'oak_hanging_sign', 'red_bed', 'candle', 'command_block']) {
+        assert.strictEqual(genericInfo(id), null, `${id} 不該用通用規則`);
+    }
+    assert.strictEqual(isBuildable('redstone_lamp'), true);
+    assert.strictEqual(isBuildable('red_bed'), false);
+    const m = (name, props) => attached.mountFor({ name, props });
+    assert.strictEqual(m('loom', { facing: 'east' }).look, 'west');    // 正面朝向 BOT
+    assert.strictEqual(m('anvil', { facing: 'east' }).look, 'north');  // 鐵砧：玩家面向順時針轉 90° = facing → 面向北
+    assert.strictEqual(m('campfire', { facing: 'east' }).look, 'east'); // 營火：跟玩家面向一樣
+    const rod = m('end_rod', { facing: 'west' });                        // 終界燭朝西：點東邊那格的西面
+    assert.deepStrictEqual([key(rod.support), key(rod.face)], ['1,0,0', '-1,0,0']);
+    const near = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) < 1e-9;
+    assert.ok(near(m('white_banner', { rotation: '0' }).yaw, 0));
+    assert.ok(near(m('zombie_head', { rotation: '0' }).yaw, Math.PI)); // 頭顱差 180°
+    assert.deepStrictEqual(markerBlocksFor('white_banner'), ['white_banner', 'white_wall_banner']);
+    assert.deepStrictEqual(markerBlocksFor('oak_sign'), ['oak_sign', 'oak_wall_sign']);
+    assert.deepStrictEqual(markerBlocksFor('stone'), ['stone']);
+    const excluded = new Set(GENERIC_CONFIG.exclude);
+    try {
+        GENERIC_CONFIG.exclude.add('loom');
+        assert.strictEqual(genericInfo('loom'), null); // 排除清單：只擋這種
+    } finally {
+        GENERIC_CONFIG.exclude = excluded;
+    }
+});
+
+test('通用規則的方塊：放好、放歪、放不上都記 LOG', async () => {
+    const jobs = require('./jobs');
+    const config = { ...attached.ATTACHED_CONFIG };
+    Object.assign(attached.ATTACHED_CONFIG, { placeWaitMs: 30 });
+    const logs = [];
+    const origLog = console.log;
+    const bot = fakeBot({ '0,0,0': STONE }, [{ name: 'loom', count: 2 }]);
+    bot.chat = () => { };
+    bot.entity.position = new Vec3(2.5, 1, 0.5); // 站在旁邊、搆得到
+    try {
+        console.log = (text) => logs.push(String(text));
+        bot._genericPlace = async () => { bot.world['0,1,0'] = state('loom', { facing: 'north' }, 'block'); };
+        const result = await jobs.buildOneAttached(bot, { pos: new Vec3(0, 1, 0), name: 'loom', props: { facing: 'east' } }, () => true, {});
+        assert.strictEqual(result.ok, true);
+        assert.ok(logs.some((l) => l.includes('[建築][通用]') && l.includes('facing 是 north，要 east') && l.includes('規則 look')), logs.join('\n'));
+        delete bot.world['0,1,0'];
+        bot._genericPlace = async () => { };
+        const failed = await jobs.buildOneAttached(bot, { pos: new Vec3(0, 1, 0), name: 'loom', props: { facing: 'east' } }, () => true, {});
+        assert.strictEqual(failed.ok, false);
+        assert.ok(logs.some((l) => l.startsWith('🧪❌ [建築][通用]') && l.includes('放不上')), logs.join('\n'));
+    } finally {
+        console.log = origLog;
+        Object.assign(attached.ATTACHED_CONFIG, config);
+        bot.close();
+    }
+});
+
 test('牆上的告示牌：點撐它的方塊（蹲著）放好，照藍圖寫字', async () => {
     const config = { ...attached.ATTACHED_CONFIG };
     Object.assign(attached.ATTACHED_CONFIG, { placeWaitMs: 30, signWaitMs: 1 });

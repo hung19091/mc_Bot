@@ -11,6 +11,8 @@
 //   crafter（合成器）：orientation = 正面_頂面。正面跟 look6 一樣；正面朝上下時，頂面看玩家水平面向
 //   hopper（漏斗）：facing = 點的那一面的反方向（朝向被點的那格），點頂面、底面都是朝下；隔空放時也照「點哪一面」算
 //   牆上的告示牌：跟 wall 一樣放，放好照藍圖寫字
+//   wall6（通用規則：界伏盒、終界燭…）：facing 六個方向都可以，點撐它的方塊（facing 反方向那格）朝 facing 那一面
+//   通用規則配到 look 的鐵砧：facing = 玩家面向順時針轉 90°（rotate: 'cw'），所以要面向 facing 逆時針轉 90° 那邊
 //   standing（立著的告示牌）：點底下方塊的頂面；rotation 0～15 看玩家面向（正面朝向玩家），先轉到那個角度，放好照藍圖寫字
 // 點真的方塊時一律蹲著：底下是音階盒、中繼器、箱子這種右鍵會有反應的方塊，不蹲會變成調音／開箱而不是放方塊。
 // 箱子不蹲（蹲著放不會跟旁邊的箱子接成大箱子），所以用隔空放。
@@ -34,6 +36,7 @@ const DIRECTIONS = {
     up: new Vec3(0, 1, 0), down: new Vec3(0, -1, 0)
 };
 const OPPOSITE = { north: 'south', south: 'north', east: 'west', west: 'east', up: 'down', down: 'up' };
+const COUNTER_CLOCKWISE = { north: 'west', west: 'south', south: 'east', east: 'north' };
 const STEEP = 1.5; // 往上／往下看的仰角（弧度，接近垂直；最接近的面向才會是上下）
 // mineflayer 的 yaw：面向北（-z）是 0，西 π/2，南 π，東 -π/2
 const YAW = { north: 0, west: Math.PI / 2, south: Math.PI, east: -Math.PI / 2 };
@@ -87,9 +90,14 @@ function mountFor(target) {
             if (props.face === 'ceiling') return { support: DIRECTIONS.up, face: DIRECTIONS.down, look: facing, air: false };
             return { support: DIRECTIONS.down, face: DIRECTIONS.up, look: facing, air: false };
         case 'look':
+            if (info.rotate === 'cw') return { support: null, face: DIRECTIONS.up, look: COUNTER_CLOCKWISE[facing] || null, air: true };
+            if (info.rotate === 'same') return { support: null, face: DIRECTIONS.up, look: DIRECTIONS[facing] ? facing : null, air: true };
             return { support: null, face: DIRECTIONS.up, look: OPPOSITE[facing] || null, air: true };
+        case 'wall6':
+            if (!DIRECTIONS[facing]) return { support: DIRECTIONS.down, face: DIRECTIONS.up, look: null, air: false };
+            return { support: DIRECTIONS[OPPOSITE[facing]], face: DIRECTIONS[facing], look: null, air: false };
         case 'standing':
-            return { support: DIRECTIONS.down, face: DIRECTIONS.up, look: null, yaw: yawForRotation(props.rotation), air: false };
+            return { support: DIRECTIONS.down, face: DIRECTIONS.up, look: null, yaw: yawForRotation(Number(props.rotation || 0) + (info.rotationOffset || 0)), air: false };
         default: // floor
             return { support: DIRECTIONS.down, face: DIRECTIONS.up, look: null, air: false };
     }
