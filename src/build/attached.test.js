@@ -249,6 +249,33 @@ test('材料站：火把的樣品可以是地上或牆上的火把，不是完�
     assert.match(findMaterialBox(bot, 'rail').reason, /Y=40\/41 找不到 rail 樣品/);
 });
 
+test('材料站：展示框當樣品（框裡放光源，盒子在正上方或框掛在盒子上）；樣品方塊挑上面真的有界伏盒的那格', () => {
+    const { findMaterialBox, frameItemName } = require('./materials');
+    const shulker = (pos) => ({ name: 'shulker_box', position: pos });
+    const boxes = { '5,45,5': shulker(new Vec3(5, 45, 5)), '9,45,9': shulker(new Vec3(9, 45, 9)), '12,41,3': shulker(new Vec3(12, 41, 3)) };
+    const frame = (x, y, z, itemId) => ({ name: 'item_frame', position: new Vec3(x + 0.5, y + 0.03, z + 0.5), metadata: { 8: { present: true, itemId, itemCount: 1 } } });
+    const bot = {
+        registry: { blocksByName: { light: { id: 10, boundingBox: 'empty' } }, items: { 7: { name: 'light' }, 8: { name: 'stone' } } },
+        entity: { position: new Vec3(0, 46, 0) },
+        entities: {},
+        findBlocks: () => [new Vec3(1, 40, 1), new Vec3(2, 41, 2), new Vec3(9, 40, 9)], // 地板照明的光源比樣品近
+        blockAt: (pos) => boxes[`${pos.x},${pos.y},${pos.z}`] || { name: 'air' }
+    };
+    assert.strictEqual(frameItemName(bot, frame(0, 0, 0, 7)), 'light');
+    // 沒展示框：最近的兩格光源上面沒盒子，挑上面有盒子的 (9, 40, 9)
+    assert.strictEqual(findMaterialBox(bot, 'light').box, boxes['9,45,9']);
+    // 有展示框放光源：照展示框（盒子在正上方）
+    bot.entities = { 1: frame(5, 40, 5, 7), 2: frame(1, 40, 1, 8) };
+    assert.strictEqual(findMaterialBox(bot, 'light').box, boxes['5,45,5']);
+    // 展示框掛在界伏盒側面
+    bot.entities = { 1: frame(12, 41, 4, 7) };
+    assert.strictEqual(findMaterialBox(bot, 'light').box, boxes['12,41,3']);
+    // 全部都沒盒子：說上面都沒有界伏盒，建議光源改用展示框
+    bot.entities = {};
+    bot.blockAt = () => ({ name: 'air' });
+    assert.match(findMaterialBox(bot, 'light').reason, /3 格 light 上面都沒有界伏盒.*改用展示框/);
+});
+
 test('漏斗、活塞、發射器、偵測器、合成器、牆上告示牌：認得中文、會放；活塞頭不用蓋', () => {
     assert.strictEqual(resolveBlockName('漏斗'), 'hopper');
     assert.strictEqual(resolveBlockName('黏性活塞'), 'sticky_piston');

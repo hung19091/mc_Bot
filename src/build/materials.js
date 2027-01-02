@@ -94,27 +94,76 @@ function watchPickups(bot) {
  * 在材料站找這種材料的界伏盒。
  * @returns {{box: any|null, boxPos?: any, reason?: string}} boxPos：找到樣品時盒子應該在的位置（盒子不在也有）
  */
+const FRAME_NAMES = new Set(['item_frame', 'glow_item_frame']);
+const FRAME_ITEM_INDEX = 8; // 1.20.4 展示框的 metadata：第 8 個是框裡的物品
+
+/** 展示框裡放的物品名稱；空的或讀不到回傳 null。 */
+function frameItemName(bot, entity) {
+    const meta = entity && entity.metadata;
+    if (!meta) return null;
+    const values = [meta[FRAME_ITEM_INDEX], ...Object.values(meta)];
+    for (const v of values) {
+        if (!v || typeof v !== 'object' || v.present === false) continue;
+        if (typeof v.name === 'string') return v.name;
+        const id = v.itemId !== undefined ? v.itemId : v.type;
+        if (id !== undefined && id !== null && id >= 0 && bot.registry.items && bot.registry.items[id]) return bot.registry.items[id].name;
+    }
+    return null;
+}
+
+const isShulker = (block) => Boolean(block) && block.name.endsWith('shulker_box');
+
+/**
+ * 展示框當樣品：材料站附近、框裡放著 name 的展示框。界伏盒在框的正上方 boxY 那層，或框就掛在界伏盒上（貼著的 6 格）。
+ * 地板到處都是光源這種（樣品方塊跟地板分不出來）就用展示框。沒有展示框回傳 null。
+ */
+function findFrameBox(bot, name) {
+    if (!bot.entities) return null;
+    const { boxY } = station();
+    const here = bot.entity.position;
+    const frames = Object.values(bot.entities)
+        .filter((e) => e && FRAME_NAMES.has(e.name) && e.position && e.position.distanceTo(here) <= STATION_CONFIG.searchDistance && frameItemName(bot, e) === name)
+        .sort((a, b) => a.position.distanceTo(here) - b.position.distanceTo(here));
+    if (frames.length === 0) return null;
+    const problems = [];
+    for (const frame of frames) {
+        const cell = frame.position.floored();
+        const above = new Vec3(cell.x, boxY, cell.z);
+        const candidates = [above, ...[[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].map(([x, y, z]) => cell.offset(x, y, z))];
+        const boxPos = candidates.find((p) => isShulker(bot.blockAt(p)));
+        if (boxPos) return { box: bot.blockAt(boxPos), boxPos, frame: cell };
+        const top = bot.blockAt(above);
+        problems.push(`展示框 (${cell.x}, ${cell.y}, ${cell.z}) 正上方 Y=${boxY} 和貼著的格子都不是界伏盒（正上方是 ${top ? top.name : '沒載入'}）`);
+    }
+    return { box: null, boxPos: new Vec3(frames[0].position.floored().x, boxY, frames[0].position.floored().z), reason: problems[0] };
+}
+
 function findMaterialBox(bot, name) {
+    // 先找展示框：框裡放什麼就是什麼的樣品（地板到處是光源時，樣品方塊分不出來）
+    const framed = findFrameBox(bot, name);
+    if (framed && framed.box) return framed;
     // 告示牌、旗幟、頭顱的樣品可能立著也可能貼在牆上（oak_sign、oak_wall_sign 都算）
     const markerNames = (MARKER_BLOCKS[name] || { blocks: markerBlocksFor(name) }).blocks;
     const blockTypes = markerNames.map((n) => bot.registry.blocksByName[n]).filter(Boolean);
-    if (blockTypes.length === 0) return { box: null, reason: `${name} 不是方塊，材料站用不了樣品方塊找` };
+    if (blockTypes.length === 0) return framed || { box: null, reason: `${name} 不是方塊，材料站用不了樣品方塊找` };
     const { markerY, boxY } = station();
     // 樓梯、半磚、柵欄、燈籠的樣品也可能擺在地板上面
     const fullBlock = blockTypes.every((t) => t.boundingBox === 'block') && !shapedKind(name);
     const levels = fullBlock ? [markerY] : [markerY, markerY + 1];
     const markers = bot.findBlocks({ matching: blockTypes.map((t) => t.id), maxDistance: STATION_CONFIG.searchDistance, count: STATION_CONFIG.searchCount })
         .filter((pos) => levels.includes(pos.y));
-    if (markers.length === 0) return { box: null, reason: `材料站 Y=${levels.join('/')} 找不到 ${markerNames[0]} 樣品` };
+    if (markers.length === 0) return framed || { box: null, reason: `材料站 Y=${levels.join('/')} 找不到 ${markerNames[0]} 樣品` };
     const here = bot.entity.position;
     markers.sort((a, b) => a.distanceTo(here) - b.distanceTo(here));
+    // 挑「正上方真的有界伏盒」的樣品：地板拿來照明的光源這種同名方塊上面沒有盒子，不算
+    const withBox = markers.find((m) => isShulker(bot.blockAt(m.offset(0, boxY - m.y, 0))));
+    if (withBox) return { box: bot.blockAt(withBox.offset(0, boxY - withBox.y, 0)), boxPos: withBox.offset(0, boxY - withBox.y, 0) };
+    if (framed) return framed; // 有展示框但盒子不在：照展示框的位置回報（補貨按鈕也照那裡找）
     const found = markers[0];
     const boxPos = found.offset(0, boxY - found.y, 0);
     const box = bot.blockAt(boxPos);
-    if (!box || !box.name.endsWith('shulker_box')) {
-        return { box: null, boxPos, reason: `樣品 (${found.x}, ${found.y}, ${found.z}) 上面 Y=${boxY} 不是界伏盒（是 ${box ? box.name : '沒載入'}）` };
-    }
-    return { box, boxPos };
+    const more = markers.length > 1 ? `；附近 ${markers.length} 格 ${markerNames[0]} 上面都沒有界伏盒${name === 'light' ? '（地板的照明光源分不出來，樣品請改用展示框放光源）' : ''}` : '';
+    return { box: null, boxPos, reason: `樣品 (${found.x}, ${found.y}, ${found.z}) 上面 Y=${boxY} 不是界伏盒（是 ${box ? box.name : '沒載入'}）${more}` };
 }
 
 /**
@@ -450,4 +499,4 @@ async function takeFromStation(bot, name, boxPos, before, goalTotal, isActive) {
     return { ok: false, got, reason: restock || error || '沒拿到材料', restock };
 }
 
-module.exports = { STATION_CONFIG, fetchMaterial, findMaterialBox, findRestockButton, findStandSpot, glassMovements, countItem, freeSpaceFor, MARKER_BLOCKS, nav };
+module.exports = { STATION_CONFIG, fetchMaterial, findMaterialBox, frameItemName, findRestockButton, findStandSpot, glassMovements, countItem, freeSpaceFor, MARKER_BLOCKS, nav };
