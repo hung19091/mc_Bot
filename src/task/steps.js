@@ -187,7 +187,8 @@ async function runStepList(bot, steps, isActive, borrowed, { test = false } = {}
             const detail = {};
             if (count === 'task') {
                 // 試跑時側邊欄沒有這個任務，直接拿固定數量
-                count = test ? TEST_TASK_COUNT : countForTask(bot, step.take, readTask(bot), step.per, detail);
+                const testCount = durabilityOf(bot, step.take) ? DURABLE_FALLBACK_COUNT : TEST_TASK_COUNT;
+                count = test ? testCount : countForTask(bot, step.take, readTask(bot), step.per, detail);
                 if (test) console.log(`🧪 [試跑] take 的 count 寫 task，試跑直接拿 ${count} 個 ${step.take.join('、')}`);
             }
             // 身上的已經夠任務用了：不開箱，但一樣記下箱子，結束後把剩的還回去
@@ -214,6 +215,15 @@ async function runStepList(bot, steps, isActive, borrowed, { test = false } = {}
 
 const STACK_SIZE = 64;
 const TEST_TASK_COUNT = 256; // 試跑時 count: 'task' 拿的數量
+// 有耐久的東西（釣竿、剪刀…）count: 'task'：照耐久算要幾個，再多拿這麼多個備用（箱子裡的可能用過一半）
+const DURABLE_SPARE = 1;
+const DURABLE_FALLBACK_COUNT = 2; // 讀不到側邊欄（或試跑）時拿幾個
+
+/** names 裡有耐久的東西的最大耐久（釣竿 64）；都不是有耐久的回傳 0。 */
+function durabilityOf(bot, names) {
+    const items = (bot.registry && bot.registry.itemsByName) || {};
+    return Math.max(0, ...names.map((name) => (items[name] && items[name].maxDurability) || 0));
+}
 
 /**
  * take 的 count: 'task'：照側邊欄任務還差多少來拿（例如「合成物品時消耗 鵝卵石 0 / 256」就是 256），
@@ -223,6 +233,8 @@ const TEST_TASK_COUNT = 256; // 試跑時 count: 'task' 拿的數量
  * @returns {number}
  */
 function countForTask(bot, names, info = readTask(bot), per = 1, detail = {}) {
+    const durability = durabilityOf(bot, names);
+    if (durability > 0) return countDurableForTask(bot, names, info, per, durability, detail);
     if (!info || info.progress == null || info.total == null) {
         throw new Error('take 的 count 寫 task，但讀不到側邊欄的任務進度（例如 0 / 256）');
     }
@@ -238,6 +250,26 @@ function countForTask(bot, names, info = readTask(bot), per = 1, detail = {}) {
     }
     const count = Math.ceil(need / STACK_SIZE) * STACK_SIZE;
     console.log(`🎒 [拿取] 任務還差 ${remaining}${wantText}，身上有 ${owned}，拿 ${count} 個 ${names.join('、')}（補成整組，多的結束後還回去）`);
+    return count;
+}
+
+/**
+ * 有耐久的東西（釣竿 64 耐久、一次釣起用 1 點）：任務還差的次數 ÷ 耐久，無條件進位，再加 DURABLE_SPARE 個備用，
+ * 扣掉身上已經有的；不補成整組（不能疊，整組會塞滿背包）。讀不到側邊欄就拿 DURABLE_FALLBACK_COUNT 個。
+ * 1/2 釣魚任務（釣起 32 個）每次把箱子裡 16 把釣竿全部拿走，佔掉 16 格背包。
+ */
+function countDurableForTask(bot, names, info, per, durability, detail) {
+    const owned = bot.inventory.items().filter((item) => names.includes(item.name)).reduce((sum, item) => sum + item.count, 0);
+    let want = DURABLE_FALLBACK_COUNT;
+    let why = '讀不到側邊欄的任務進度';
+    if (info && info.progress != null && info.total != null) {
+        const uses = Math.ceil((info.total - info.progress) * per);
+        want = Math.ceil(uses / durability) + DURABLE_SPARE;
+        why = `任務還差 ${uses} 次（每個耐久 ${durability}），要 ${want - DURABLE_SPARE} 個＋備用 ${DURABLE_SPARE} 個`;
+    }
+    const count = Math.max(0, want - owned);
+    detail.need = count > 0 ? Math.max(1, count - DURABLE_SPARE) : 0;
+    console.log(`🎒 [拿取] ${why}，身上有 ${owned}，${count > 0 ? `拿 ${count} 個` : '不用拿'} ${names.join('、')}`);
     return count;
 }
 

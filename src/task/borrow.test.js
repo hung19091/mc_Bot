@@ -584,6 +584,30 @@ function rodBot(chestRods) {
 }
 const rod = (used) => ({ name: 'fishing_rod', type: 5, count: 1, maxDurability: 64, durabilityUsed: used });
 
+test('拿釣竿：寫了數量就只拿這麼多，耐久剩最多的先拿', async () => {
+    const saved = { ...borrow.BORROW_CONFIG };
+    borrow.BORROW_CONFIG.actionPauseMs = 0;
+    try {
+        const { bot, inventory } = createBot({ chestItems: [] });
+        bot.registry.itemsByName = { fishing_rod: { name: 'fishing_rod', maxDurability: 64, stackSize: 1 } };
+        const box = [rod(50), rod(5), rod(60), rod(0), rod(30)]; // 箱子 5 格（槽 0–4），後面是背包
+        bot.openChest = async () => ({
+            containerItems: () => box.filter(Boolean),
+            inventoryStart: 5,
+            get slots() { return [...box, ...inventory]; },
+            async withdraw() { throw new Error('有耐久的東西不該整種拿'); },
+            close() { }
+        });
+        bot.clickWindow = async (slot) => { inventory.push(box[slot]); box[slot] = null; };
+        const record = await takeFromChest(bot, { names: ['fishing_rod'], count: 2 }, () => true);
+        assert.deepStrictEqual(inventory.map((it) => it.durabilityUsed).sort((a, b) => a - b), [0, 5]);
+        assert.deepStrictEqual(record.counts, { fishing_rod: 2 });
+        assert.strictEqual(box.filter(Boolean).length, 3);
+    } finally {
+        Object.assign(borrow.BORROW_CONFIG, saved);
+    }
+});
+
 test('歸還釣竿：只還借的數量、耐久好的先還；釣魚釣上來多的留在身上（存倉收進地下倉庫）', async () => {
     const saved = { ...borrow.BORROW_CONFIG };
     borrow.BORROW_CONFIG.actionPauseMs = 0;

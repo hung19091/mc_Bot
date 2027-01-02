@@ -401,7 +401,7 @@ async function withdrawFrom(bot, chestBlock, { names, count, first }, isActive) 
             for (const [type, { name, count: available }] of entries) {
                 const amount = Math.min(count ?? (first ? 1 : available), available);
                 console.log(`📥 [拿取] 從箱子拿 ${name} x${amount}`);
-                await container.withdraw(type, null, amount);
+                if (!(await withdrawDurable(bot, container, name, amount))) await container.withdraw(type, null, amount);
                 taken.add(name);
                 await sleep(BORROW_CONFIG.actionPauseMs);
             }
@@ -413,6 +413,26 @@ async function withdrawFrom(bot, chestBlock, { names, count, first }, isActive) 
     for (const name of names) if (countItems(bot, name) > before.get(name)) taken.add(name);
     const gained = names.map((name) => [name, countItems(bot, name) - before.get(name)]);
     return { result, empty, taken, gained };
+}
+
+/**
+ * 有耐久的東西從開著的箱子拿 amount 個：耐久剩最多的先拿（Shift 點箱子那段的格子）。
+ * 不是有耐久的東西、或箱子視窗沒有格子資料（舊版、測試）回傳 false，照 mineflayer 的 withdraw 拿。
+ */
+async function withdrawDurable(bot, container, name, amount) {
+    const windowSlots = Array.isArray(container.slots) && container.inventoryStart != null && typeof bot.clickWindow === 'function';
+    if (!isDurable(bot, name) || !windowSlots) return false;
+    const picks = container.slots.slice(0, container.inventoryStart)
+        .map((item, slot) => ({ item, slot }))
+        .filter(({ item }) => item && item.name === name)
+        .sort((a, b) => remainingDurability(b.item) - remainingDurability(a.item))
+        .slice(0, amount);
+    if (picks.length === 0) return false;
+    for (const { slot } of picks) {
+        await bot.clickWindow(slot, 0, 1);
+        await sleep(BORROW_CONFIG.actionPauseMs);
+    }
+    return true;
 }
 
 /**

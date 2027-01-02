@@ -12,6 +12,20 @@ test('countForTask：照任務還差多少拿，扣掉身上的，補成整組',
     assert.throws(() => countForTask(bot(0), ['cobblestone'], null), /讀不到側邊欄/);
 });
 
+test('countForTask：有耐久的東西照耐久算幾個＋1 個備用，不補成整組', () => {
+    const { countForTask } = require('./steps');
+    const registry = { itemsByName: { fishing_rod: { maxDurability: 64 } } };
+    const bot = (owned) => ({ registry, inventory: { items: () => (owned ? [{ name: 'fishing_rod', count: 1 }].concat(Array(owned - 1).fill({ name: 'fishing_rod', count: 1 })) : []) } });
+    const detail = {};
+    assert.strictEqual(countForTask(bot(0), ['fishing_rod'], { progress: 0, total: 32 }, 1, detail), 2); // 1 把夠用＋1 把備用
+    assert.strictEqual(detail.need, 1);
+    assert.strictEqual(countForTask(bot(0), ['fishing_rod'], { progress: 14, total: 32 }), 2);
+    assert.strictEqual(countForTask(bot(0), ['fishing_rod'], { progress: 0, total: 100 }), 3);  // 2 把＋1 把備用
+    assert.strictEqual(countForTask(bot(1), ['fishing_rod'], { progress: 0, total: 32 }), 1);
+    assert.strictEqual(countForTask(bot(2), ['fishing_rod'], { progress: 0, total: 32 }), 0);
+    assert.strictEqual(countForTask(bot(0), ['fishing_rod'], null), 2);                         // 讀不到側邊欄：拿 2 把，不出錯
+});
+
 test('試跑時 take 的 count: task 不讀側邊欄，直接拿 256 個', async () => {
     const { Vec3 } = require('vec3');
     const { runSteps } = require('./steps');

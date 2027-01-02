@@ -70,6 +70,7 @@
 //                                                 只拿幾個：count: 3（每種物品各拿這麼多）
 //                                                 count: 'task' 照側邊欄任務還差多少拿（例如 0 / 256 就拿 256，扣掉身上已有的、補成整組；test 試跑時一律拿 256）
 //                                                 per: 4 搭配 count: 'task'，任務每 1 個要用幾個（繁殖 24 隻 × 4 = 96，補成整組拿 128）
+//                                                 有耐久的東西（釣竿、剪刀…）寫 count: 'task' 是照耐久算幾個（任務還差 32 次、釣竿 64 耐久 → 1 把＋1 把備用），不補成整組
 //                                                 first: true 照清單順序只拿箱子裡有的第一種（沒寫 count 就拿 1 個）；
 //                                                 optional: true 箱子裡沒有就不拿，任務照常進行。
 //                                                 skipIfHave: true 身上已經有就不開箱，但結束後一樣把身上這些物品還進那個箱子。
@@ -639,7 +640,7 @@ module.exports = [
         storeAfter: true,          // 釣到的雜物回基地存倉（釣竿已先放回箱子）
         steps: [
             { cmd: PLACES.animalArea, wait: 5 },
-            { take: ['fishing_rod'], skipIfHave: true },  // 身上沒釣竿才開箱拿；結束後還借的數量（耐久好的先還，磨損的先合成修好），釣上來多的存進地下倉庫
+            { take: ['fishing_rod'], count: 'task', skipIfHave: true },  // 身上沒釣竿才開箱拿，照任務還差幾次算幾把（一把 64 耐久＋1 把備用，32 次就拿 2 把）；結束後還借的數量（耐久好的先還，磨損的先合成修好），釣上來多的存進地下倉庫
             { cmd: '/warp Gardnc', wait: 5 },
             { goto: [2720, 69, 8231], face: [88.6, 23.9] },
             { fish: true }              // 沒寫 face：自動找附近的水面拋竿
