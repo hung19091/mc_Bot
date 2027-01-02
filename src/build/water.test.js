@@ -192,3 +192,11 @@ test('倒水前看視線：第一個碰到的不是要點的那一面（被擋�
         Object.assign(water.WATER_CONFIG, restore);
     }
 });
+
+test('要水源、現場是氣泡柱（水源在氣泡柱正上方自己變的）：算已經有，不倒、bp check 不算缺', () => {
+    const pos = new Vec3(0, 26, 0);
+    const bp = fakeBp([{ pos, name: 'water' }]);
+    const bot = fakeBot({ '0,26,0': { name: 'bubble_column', boundingBox: 'empty', getProperties: () => ({ drag: false }) } });
+    assert.strictEqual(water.surveyWater(bot, bp).ok.length, 1);
+    assert.deepStrictEqual(wrongBlocks.surveyShortage(bot, bp).list, []);
+});

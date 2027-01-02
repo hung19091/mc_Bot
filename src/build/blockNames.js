@@ -167,9 +167,12 @@ function shapedKind(id) {
     return reg.blocksByName[id] && reg.itemsByName[id] ? kind : null;
 }
 
-/** 名稱不同但算蓋好了：要草地、現場是泥土（草會自己長過去，被蓋住的草也會變回泥土）。 */
+/**
+ * 名稱不同但算蓋好了：要草地、現場是泥土（草會自己長過去，被蓋住的草也會變回泥土）；
+ * 要水源、現場是氣泡柱（水源在靈魂沙／岩漿塊的氣泡柱正上方會自己變成氣泡柱，一樣是水源）。
+ */
 function countsAsBuilt(want, now) {
-    return want === now || (want === 'grass_block' && now === 'dirt');
+    return want === now || (want === 'grass_block' && now === 'dirt') || (want === 'water' && now === 'bubble_column');
 }
 
 /** 沒有方向（或只有軸向）的完整方塊，而且有同名的物品：照簡單方塊放（各色羊毛、混凝土、原木…）。 */

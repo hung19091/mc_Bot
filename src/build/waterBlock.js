@@ -24,7 +24,9 @@ const NEIGHBOURS = [
     new Vec3(0, -1, 0), new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1), new Vec3(0, 1, 0)
 ];
 
+/** 水源：level 0 的水，或氣泡柱（水源在氣泡柱正上方會自己變成氣泡柱，一樣是水源、一樣會往旁邊流）。 */
 function isSource(block) {
+    if (block && block.name === 'bubble_column') return true;
     return Boolean(block) && block.name === WATER && String(worldProps(block).level ?? '0') === '0';
 }
 
