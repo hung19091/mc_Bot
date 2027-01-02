@@ -177,11 +177,12 @@ test('光源：照簡單方塊隔空放；亮度跟藍圖不一樣就說材料�
     }
 });
 
-test('光源亮度：手拿光源右鍵一下 +1、15 之後回到 0，照差幾級按；按完讀伺服器回報的亮度', async () => {
+test('光源亮度：手拿光源右鍵一下 -1、0 之後回到 15（實測），照差幾級按；按完讀伺服器回報的亮度', async () => {
     assert.strictEqual(simpleBlock.lightClicks(15, 15), 0);
-    assert.strictEqual(simpleBlock.lightClicks(15, 0), 1);
-    assert.strictEqual(simpleBlock.lightClicks(15, 10), 11);
-    assert.strictEqual(simpleBlock.lightClicks('3', '5'), 2);
+    assert.strictEqual(simpleBlock.lightClicks(15, 14), 1);
+    assert.strictEqual(simpleBlock.lightClicks(15, 10), 5);
+    assert.strictEqual(simpleBlock.lightClicks(0, 15), 1);
+    assert.strictEqual(simpleBlock.lightClicks('3', '5'), 14);
     const restore = override(simpleBlock.SIMPLE_CONFIG, { lightClickGapMs: 0, lightVerifyMs: 30 });
     try {
         const pos = new Vec3(5, 5, 5);
@@ -189,11 +190,11 @@ test('光源亮度：手拿光源右鍵一下 +1、15 之後回到 0，照差幾
         const lightBlock = () => ({ name: 'light', boundingBox: 'empty', position: pos, getProperties: () => ({ level, waterlogged: false }) });
         const bot = worldBot({ '5,5,5': lightBlock() }, [{ name: 'light', count: 2 }]);
         let clicks = 0;
-        bot.activateBlock = async () => { clicks += 1; level = (level + 1) % 16; bot.world[key(pos)] = lightBlock(); };
+        bot.activateBlock = async () => { clicks += 1; level = (level + 15) % 16; bot.world[key(pos)] = lightBlock(); };
         const target = { pos, name: 'light', props: { level: '2' } };
         assert.strictEqual(simpleBlock.lightNeedsTune(bot, target), true);
         assert.strictEqual(simpleBlock.lightNeedsTune(bot, { pos, name: 'light', props: {} }), false); // 藍圖沒寫亮度不管
-        assert.deepStrictEqual(await simpleBlock.setLightLevel(bot, pos, '2'), { ok: true, clicks: 3 });
+        assert.deepStrictEqual(await simpleBlock.setLightLevel(bot, pos, '2'), { ok: true, clicks: 13 });
         assert.strictEqual(level, 2);
         // 現場比對：亮度不對的列在 retune（不算已經有）
         level = 7;

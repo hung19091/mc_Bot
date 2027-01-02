@@ -1,6 +1,6 @@
 // 簡單方塊（石頭、玻璃、沙子…）：現場比對、放下去。
 // 有軸向的（乾草捆、原木）放的時候點的那一面決定方向：點上下面是直的（y），點東西面是 x，點南北面是 z。
-// 光源：放下去是物品的亮度（預設 15），跟藍圖不一樣就手拿光源右鍵它調（每按一下 +1，15 再按回到 0），跟調音階盒一樣。
+// 光源：放下去是物品的亮度（預設 15），跟藍圖不一樣就手拿光源右鍵它調（每按一下 -1，0 再按回到 15；主人 1/2 在遊戲裡實測），跟調音階盒一樣。
 const { Vec3 } = require('vec3');
 const { AIR_NAMES } = require('./placement');
 const { isGravityBlock } = require('./blockNames');
@@ -24,9 +24,9 @@ function lightLevel(bot, pos) {
     return level === undefined ? '15' : String(level);
 }
 
-/** 光源要按幾下才會從 now 變成 want（每按一下 +1，15 之後回到 0）。 */
+/** 光源要按幾下才會從 now 變成 want（每按一下 -1，0 之後回到 15）。 */
 function lightClicks(now, want) {
-    return ((Number(want) - Number(now)) % 16 + 16) % 16;
+    return ((Number(now) - Number(want)) % 16 + 16) % 16;
 }
 
 /** 這格光源亮度跟藍圖不一樣（藍圖沒寫亮度的不管）。 */
