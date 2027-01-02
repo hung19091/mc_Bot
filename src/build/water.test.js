@@ -92,10 +92,18 @@ test('倒水：拿水桶、對準底下方塊的頂面按右鍵，那格變成�
         assert.match((await water.placeWater(bot, { pos: new Vec3(8, 1, 0), name: 'water' })).reason, /沒有水桶/);
         const floating = fakeBot({}, [{ name: 'water_bucket', count: 1 }]);
         assert.match((await water.placeWater(floating, { pos: new Vec3(8, 5, 0), name: 'water' })).reason, /不能隔空倒/);
-        // 倒了沒變水源：說明點了哪裡、多遠
+        // 按了沒反應（水桶還在）：不算倒錯
         const miss = fakeBot({ '3,0,0': STONE }, [{ name: 'water_bucket', count: 1 }]);
         miss.activateItem = async () => { };
-        assert.match((await water.placeWater(miss, { pos, name: 'water' })).reason, /倒了但那格是 air（點 stone/);
+        const noop = await water.placeWater(miss, { pos, name: 'water' });
+        assert.match(noop.reason, /倒了沒反應.*點 stone/);
+        assert.ok(!noop.misplaced);
+        // 水倒出去了（水桶變空桶）但那格不是水源：倒錯（misplaced）
+        const spill = fakeBot({ '3,0,0': STONE }, [{ name: 'water_bucket', count: 1 }]);
+        spill.activateItem = async () => { spill.inv[0].name = 'bucket'; spill.world['3,2,0'] = waterAt(0); };
+        const wrong = await water.placeWater(spill, { pos, name: 'water' });
+        assert.strictEqual(wrong.misplaced, true);
+        assert.match(wrong.reason, /水倒出去了但那格是 air/);
     } finally {
         Object.assign(water.WATER_CONFIG, restore);
     }
@@ -140,5 +148,47 @@ test('空桶：先送地下倉儲佇列區／暫存區，放不完且回不了�
         config.WARP_BASE_COMMAND = saved.base;
         config.TOSS_WARP_COMMAND = saved.toss;
         Object.assign(water.WATER_CONFIG, saved.cfg);
+    }
+});
+
+test('倒水前看視線：第一個碰到的不是要點的那一面（被擋住，水會倒到別格）就換瞄準點、換面，都被擋住就不倒', async () => {
+    const { RaycastIterator } = require('prismarine-world').iterators;
+    const pos = new Vec3(3, 1, 0);
+    // 目標格正上方 (3, 2, 0) 有一塊石頭擋住從上面往下看的視線；東邊 (4, 1, 0) 有石頭可以點側面
+    const world = { '3,0,0': STONE, '3,2,0': STONE };
+    const bot = fakeBot(world, [{ name: 'water_bucket', count: 1 }]);
+    bot.entity.position = new Vec3(3.5, 3, 0.5); // 站在擋住的石頭上面
+    const shapes = (b) => (b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : []);
+    bot.world = {
+        raycast(from, dir, range) {
+            const iter = new RaycastIterator(from, dir, range);
+            let p = from;
+            while (p) {
+                const position = new Vec3(p.x, p.y, p.z);
+                const block = bot.blockAt(position);
+                const hit = iter.intersect(shapes(block), position);
+                if (hit) return { ...block, position, face: hit.face, intersect: hit.pos };
+                p = iter.next();
+            }
+            return null;
+        }
+    };
+    let poured = 0;
+    bot.activateItem = async () => { poured += 1; };
+    const blocked = await water.placeWater(bot, { pos, name: 'water' });
+    assert.strictEqual(poured, 0); // 沒倒
+    assert.match(blocked.reason, /先不倒.*會先碰到 stone \(3, 2, 0\)/);
+    // 旁邊有一塊看得到側面的石頭：改點它
+    world['4,1,0'] = STONE;
+    bot.entity.position = new Vec3(5.5, 1, 1.5);
+    bot.activateItem = async () => { poured += 1; world['3,1,0'] = waterAt(0); bot.inv[0].name = 'bucket'; };
+    const restore = { ...water.WATER_CONFIG };
+    water.WATER_CONFIG.placeWaitMs = 30;
+    try {
+        assert.strictEqual((await water.placeWater(bot, { pos, name: 'water' })).ok, true);
+        assert.strictEqual(poured, 1);
+        assert.ok(bot.lookedAt.y <= 1.5); // 換了一個看得到的面（不是從上面穿過擋住的石頭）
+    } finally {
+        Object.assign(water.WATER_CONFIG, restore);
     }
 });

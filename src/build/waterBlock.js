@@ -15,7 +15,8 @@ const WATER_CONFIG = {
     lookTicks: 2,          // 轉頭後等幾個 tick 再倒，確定面向已經送給伺服器
     placeWaitMs: 1500,     // 倒了之後等伺服器回報那格變成水源
     warpWaitMs: 8000,      // 傳送後等多久
-    loadWaitMs: 1500       // 傳送到了再等區塊載入
+    loadWaitMs: 1500,      // 傳送到了再等區塊載入
+    reach: 4.5             // 眼睛到點的那一面最遠多遠（伺服器的手長）
 };
 
 // 找撐的方塊的順序：底下優先（點頂面最穩），再來四邊，最後上面
@@ -70,22 +71,77 @@ function describeWaterSurvey(s) {
         + `被別的方塊佔住 ${s.blocked.length}、沒載入 ${s.unloaded.length}`;
 }
 
+const FACE_NORMALS = { 0: [0, -1, 0], 1: [0, 1, 0], 2: [0, 0, -1], 3: [0, 0, 1], 4: [-1, 0, 0], 5: [1, 0, 0] };
+const EYE_HEIGHT = 1.62;
+
+/** 所有可以點的撐的方塊（順序同 NEIGHBOURS）。 */
+function supportsFor(bot, pos) {
+    return NEIGHBOURS.map((offset) => ({ block: bot.blockAt(pos.plus(offset)), offset })).filter((s) => isSturdy(s.block));
+}
+
+/** 撐的方塊朝目標格那一面上的幾個瞄準點：中心，再來往四個角內縮一點（中心被擋住時換角度）。 */
+function aimPoints(pos, offset) {
+    const center = pos.offset(0.5 + offset.x * 0.5, 0.5 + offset.y * 0.5, 0.5 + offset.z * 0.5);
+    const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].filter(([x, y, z]) => x * offset.x + y * offset.y + z * offset.z === 0);
+    const d = 0.3;
+    const [a, b] = axes;
+    return [center, ...[[d, d], [d, -d], [-d, d], [-d, -d]].map(([u, v]) => center.offset(a[0] * u + b[0] * v, a[1] * u + b[1] * v, a[2] * u + b[2] * v))];
+}
+
 /**
- * 在 target.pos 倒一桶水：拿水桶 → 轉頭對準旁邊實心方塊朝這格的那一面 → 右鍵 → 等那格變成水源。
- * @returns {Promise<{ok: boolean, method?: string, reason?: string}>}
+ * 從眼睛看 aim：第一個碰到的是不是 support 朝目標格的那一面、在不在手長內（伺服器倒水就是照這條視線找）。
+ * @returns {{clear: boolean, hit?: any, text?: string}}
+ */
+function sightTo(bot, eye, aim, support) {
+    if (!bot.world || typeof bot.world.raycast !== 'function') return { clear: true }; // 測試用的假 BOT
+    const dir = aim.minus(eye).normalize();
+    const hit = bot.world.raycast(eye, dir, WATER_CONFIG.reach + 1);
+    const want = support.offset.scaled(-1);
+    if (!hit) return { clear: false, text: '視線碰不到方塊' };
+    const normal = FACE_NORMALS[hit.face] || [0, 0, 0];
+    const rightFace = normal[0] === want.x && normal[1] === want.y && normal[2] === want.z;
+    if (!hit.position.equals(support.block.position) || !rightFace) {
+        const landing = hit.position.offset(normal[0], normal[1], normal[2]);
+        return { clear: false, hit, text: `會先碰到 ${hit.name} ${hit.position}，水會倒在 ${landing}` };
+    }
+    const dist = eye.distanceTo(hit.intersect || aim);
+    if (dist > WATER_CONFIG.reach) return { clear: false, hit, text: `離那一面 ${dist.toFixed(1)} 格，太遠` };
+    return { clear: true, hit };
+}
+
+/**
+ * 在 target.pos 倒一桶水：拿水桶 → 找一條沒被擋住的視線（旁邊實心方塊朝這格的那一面，換面、換瞄準點）→ 右鍵 → 等那格變成水源。
+ * 視線都被擋住就不倒（伺服器照視線找方塊，擋住的話水會倒到別格，例如地上）。
+ * 倒出去了（水桶少了）但那格不是水源：misplaced，呼叫端累計幾次就停下。
+ * @returns {Promise<{ok: boolean, method?: string, reason?: string, misplaced?: boolean}>}
  */
 async function placeWater(bot, target) {
     const { pos } = target;
-    if (!bot.inventory.items().some((it) => it.name === 'water_bucket')) return { ok: false, reason: '身上沒有水桶' };
-    const support = supportFor(bot, pos);
-    if (!support) return { ok: false, reason: '旁邊沒有實心方塊可以點（水桶不能隔空倒）' };
+    const waterBuckets = () => bot.inventory.items().filter((it) => it.name === 'water_bucket').reduce((n, it) => n + it.count, 0);
+    if (waterBuckets() === 0) return { ok: false, reason: '身上沒有水桶' };
+    const supports = supportsFor(bot, pos);
+    if (supports.length === 0) return { ok: false, reason: '旁邊沒有實心方塊可以點（水桶不能隔空倒）' };
     const before = bot.blockAt(pos);
     if (!isFillable(before)) return { ok: false, reason: `那格現在是 ${before ? before.name : '沒載入'}，倒不進去` };
+    const eye = bot.entity.position.offset(0, EYE_HEIGHT, 0);
+    let chosen = null;
+    let blocked = null;
+    for (const support of supports) {
+        for (const aim of aimPoints(pos, support.offset)) {
+            const sight = sightTo(bot, eye, aim, support);
+            if (sight.clear) {
+                chosen = { support, aim };
+                break;
+            }
+            if (!blocked) blocked = `點 ${support.block.name} ${support.block.position}：${sight.text}`;
+        }
+        if (chosen) break;
+    }
+    if (!chosen) return { ok: false, reason: `從這裡倒會倒錯地方，先不倒（${blocked}）` };
+    const count = waterBuckets();
     try {
         if (!(await holdItem(bot, 'water_bucket'))) return { ok: false, reason: '水桶換不到手上（伺服器一直退回）' };
-        // 對準撐的方塊朝目標格那一面的中心（從目標格往 offset 走半格）
-        const aim = pos.offset(0.5 + support.offset.x * 0.5, 0.5 + support.offset.y * 0.5, 0.5 + support.offset.z * 0.5);
-        await bot.lookAt(aim, true);
+        await bot.lookAt(chosen.aim, true);
         if (typeof bot.once === 'function') {
             for (let i = 0; i < WATER_CONFIG.lookTicks; i++) await new Promise((resolve) => bot.once('physicsTick', resolve));
         }
@@ -97,12 +153,11 @@ async function placeWater(bot, target) {
     }
     if (await waitForCondition(() => isSource(bot.blockAt(pos)), WATER_CONFIG.placeWaitMs)) return { ok: true, method: 'bucket' };
     const now = bot.blockAt(pos);
-    const eye = bot.entity.position.offset(0, 1.62, 0);
-    return {
-        ok: false,
-        reason: `倒了但那格是 ${now ? now.name : '沒載入'}（點 ${support.block.name} ${support.block.position}，眼睛到那一面 ${eye.distanceTo(pos.offset(0.5, 0.5, 0.5)).toFixed(1)} 格；`
-            + '可能中間有東西擋住、水倒到別格，或太遠）'
-    };
+    const where = `點 ${chosen.support.block.name} ${chosen.support.block.position}，眼睛到那一面 ${eye.distanceTo(chosen.aim).toFixed(1)} 格`;
+    if (waterBuckets() < count) {
+        return { ok: false, misplaced: true, reason: `水倒出去了但那格是 ${now ? now.name : '沒載入'}，不是藍圖的水源（${where}；水可能倒到別格）` };
+    }
+    return { ok: false, reason: `倒了沒反應，那格是 ${now ? now.name : '沒載入'}（${where}）` };
 }
 
 const isBucket = (it) => it.name === 'bucket';
@@ -190,4 +245,4 @@ async function returnEmptyBuckets(bot, isActive, reply = () => { }) {
     return { total, steps };
 }
 
-module.exports = { WATER, WATER_CONFIG, isSource, surveyWater, describeWaterSurvey, placeWater, supportFor, returnEmptyBuckets, bucketCount };
+module.exports = { WATER, WATER_CONFIG, isSource, surveyWater, describeWaterSurvey, placeWater, supportFor, aimPoints, sightTo, returnEmptyBuckets, bucketCount };

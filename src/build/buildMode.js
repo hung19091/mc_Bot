@@ -32,6 +32,8 @@ const BUILD_CONFIG = {
     // 讀不到側邊欄才改成連續這麼多格因為不能飛而失敗（中間一格都沒做成）就算用完。
     // 1/2 01:48 飛行時間用完，每格都「飛不過去、走也走不到」，偶爾走得到的格子讓上面那條一直不成立，空轉到 03:07
     maxFlightFailures: 20,
+    // 放下去跟藍圖不符（水倒出去了但不是藍圖的水源，倒到別格）累計幾次就停下：繼續下去會到處灑水
+    maxMisplaced: 3,
     fullInventory: 64 * 36,   // 不知道還差多少時，材料拿這麼多（實際會被背包空間限制）
     // 被打死：重生後從拿材料、傳送重新開始；短時間死太多次就停下（那裡太危險）
     respawnWaitMs: 15000,
@@ -344,6 +346,7 @@ async function runTest(bot, options, isActive, reply) {
 
     const done = [];
     const failed = [];
+    let misplaced = 0;
     try {
         for (let n = 0; n < count && pool.length > 0; n++) {
             if (!isActive()) return;
@@ -353,6 +356,12 @@ async function runTest(bot, options, isActive, reply) {
             if (!isActive()) return;
             if (!result.ok) {
                 failed.push(`${label}：${result.reason}`);
+                if (result.misplaced) misplaced += 1;
+                if (misplaced >= BUILD_CONFIG.maxMisplaced) {
+                    console.log(`🛑 [建築] 放下去跟藍圖不符 ${misplaced} 次，停下來`);
+                    reply(`🛑 放下去跟藍圖不符 ${misplaced} 次（${label}：${result.reason}），先停下來，請看現場。`);
+                    break;
+                }
                 continue;
             }
             const text = `${label}${result.text}`;
@@ -486,6 +495,7 @@ async function runBuild(bot, options, isActive, reply) {
     let idleRounds = 0;
     let doneTotal = 0;
     let flightFails = 0; // 上次做成之後，因為不能飛而失敗的格數
+    let misplaced = 0;   // 放下去跟藍圖不符的次數（水倒到別格），到 maxMisplaced 就停
     const deaths = watchDeaths(bot, reply);
     try {
         for (let round = 1; isActive(); round++) {
@@ -646,6 +656,15 @@ async function runBuild(bot, options, isActive, reply) {
                     const count = (failures.get(key) || { count: 0 }).count + 1;
                     failures.set(key, { count, reason: result.reason, label });
                     console.log(`⚠️ [建築] ${label} 失敗（第 ${count} 次）：${result.reason}`);
+                    if (result.misplaced) {
+                        misplaced += 1;
+                        console.log(`🪣⚠️ [建築] 放下去跟藍圖不符第 ${misplaced} 次：${label}：${result.reason}`);
+                        if (misplaced >= BUILD_CONFIG.maxMisplaced) {
+                            setProgress(`放下去跟藍圖不符 ${misplaced} 次，停下來（最後：${label}：${result.reason}）`);
+                            reply(`🛑 放下去跟藍圖不符 ${misplaced} 次（最後：${label}：${result.reason}），先停下來，請看現場清掉倒錯的水。`);
+                            return false;
+                        }
+                    }
                     if (isFlightFailure(bot, result.reason)) flightFails += 1;
                     const out = flightFails > 0 ? flightTimeOut(bot, flightFails) : null;
                     if (out) {
